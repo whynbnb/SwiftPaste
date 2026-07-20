@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import CryptoKit
+import ImageIO
 import UniformTypeIdentifiers
 
 /// All heavy content lives on disk. In-memory store only keeps lightweight metadata.
@@ -77,8 +78,48 @@ final class DiskStorage: @unchecked Sendable {
         return NSImage(contentsOf: url)
     }
 
+    /// Downsample via ImageIO — reliable for TIFF/PNG from pasteboard; keeps RAM low.
+    func readDownsampledImage(relativePath: String, maxPixel: CGFloat) -> NSImage? {
+        let url = absoluteURL(for: relativePath)
+        guard fileManager.fileExists(atPath: url.path) else { return nil }
+
+        let maxPx = max(maxPixel, 1)
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPx
+        ]
+
+        if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+           let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+            return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+        }
+
+        // Fallback: load data then decode (handles some exotic pasteboard dumps).
+        guard let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
+        if let source = CGImageSourceCreateWithData(data as CFData, nil),
+           let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+            return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+        }
+        return NSImage(data: data)
+    }
+
     func readData(relativePath: String) -> Data? {
         try? Data(contentsOf: absoluteURL(for: relativePath))
+    }
+
+    func payloadExists(relativePath: String?) -> Bool {
+        guard let relativePath else { return false }
+        return fileManager.fileExists(atPath: absoluteURL(for: relativePath).path)
+    }
+
+    func payloadByteSize(relativePath: String?) -> Int64? {
+        guard let relativePath else { return nil }
+        let url = absoluteURL(for: relativePath)
+        guard let attrs = try? fileManager.attributesOfItem(atPath: url.path),
+              let size = attrs[.size] as? NSNumber else { return nil }
+        return size.int64Value
     }
 
     func deletePayload(relativePath: String?) {

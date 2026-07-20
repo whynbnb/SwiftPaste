@@ -6,6 +6,8 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     private let statusItem: NSStatusItem
     private let store: ClipboardStore
     private var panel: NSPanel?
+    private var detailPopover: NSPopover?
+    private var hoveredItemID: UUID?
     private var localKeyMonitor: Any?
     private var localMouseMonitor: Any?
     private var globalMouseMonitor: Any?
@@ -55,6 +57,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     }
 
     func hidePanel() {
+        closeDetailPopover()
         guard panel?.isVisible == true else {
             removeDismissMonitors()
             return
@@ -63,7 +66,6 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         removeDismissMonitors()
     }
 
-    /// App lost focus (e.g. switched to another app) — hide immediately.
     func handleAppResignActive() {
         hidePanel()
     }
@@ -71,17 +73,81 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     // MARK: - NSWindowDelegate
 
     func windowDidResignKey(_ notification: Notification) {
-        // Clicking the status item also resigns key; ignore that so toggle still works.
         if isEventOnStatusItem() { return }
-        hidePanel()
+        // Popover becomes key briefly / steals focus — keep list open.
+        if isDetailPopoverVisible { return }
+        // Defer: if popover appears in the same event cycle, keep panel.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if self.isDetailPopoverVisible { return }
+            if self.panel?.isKeyWindow == true { return }
+            if self.isEventOnStatusItem() { return }
+            self.hidePanel()
+        }
+    }
+
+    // MARK: - Detail popover (system positions / flips)
+
+    private func handleHoverItem(_ item: ClipboardItem?) {
+        guard let item else {
+            closeDetailPopover()
+            return
+        }
+        showDetailPopover(for: item)
+    }
+
+    private func showDetailPopover(for item: ClipboardItem) {
+        guard let panel, let contentView = panel.contentView else { return }
+
+        if hoveredItemID == item.id, detailPopover?.isShown == true {
+            return
+        }
+        hoveredItemID = item.id
+
+        let hosting = NSHostingController(rootView: ItemDetailPane(item: item, store: store))
+        hosting.view.frame = NSRect(x: 0, y: 0, width: 300, height: 380)
+
+        if let popover = detailPopover, popover.isShown {
+            // Swap content without re-anchoring when possible.
+            popover.contentViewController = hosting
+            popover.contentSize = NSSize(width: 300, height: 380)
+            return
+        }
+
+        closeDetailPopover()
+
+        let popover = NSPopover()
+        popover.contentSize = NSSize(width: 300, height: 380)
+        popover.behavior = .applicationDefined
+        popover.animates = true
+        popover.contentViewController = hosting
+        // Preferred right of list; AppKit flips if not enough room.
+        popover.show(relativeTo: contentView.bounds, of: contentView, preferredEdge: .maxX)
+        detailPopover = popover
+    }
+
+    private func closeDetailPopover() {
+        detailPopover?.performClose(nil)
+        detailPopover = nil
+        hoveredItemID = nil
+    }
+
+    private var isDetailPopoverVisible: Bool {
+        detailPopover?.isShown == true
     }
 
     private func ensurePanel() -> NSPanel {
         if let panel { return panel }
 
-        let root = HistoryRootView(store: store, onClose: { [weak self] in
-            self?.hidePanel()
-        })
+        let root = HistoryRootView(
+            store: store,
+            onClose: { [weak self] in
+                self?.hidePanel()
+            },
+            onHoverItem: { [weak self] item in
+                self?.handleHoverItem(item)
+            }
+        )
         let hosting = NSHostingController(rootView: root)
         hosting.view.frame = NSRect(x: 0, y: 0, width: 360, height: 440)
 
@@ -127,7 +193,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
                 origin.y = screenRect.maxY + 6
             }
         }
-        panel.setFrameOrigin(origin)
+        panel.setFrame(NSRect(origin: origin, size: size), display: true)
     }
 
     private func showContextMenu() {
@@ -182,13 +248,11 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             return event
         }
 
-        // Clicks inside our app but outside the panel (e.g. desktop of same app).
         localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
             self?.handleLocalMouseDown(event)
             return event
         }
 
-        // Clicks in other apps — hide immediately.
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             Task { @MainActor in
                 self?.hidePanel()
@@ -215,14 +279,17 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         guard let panel, panel.isVisible else { return }
         if event.window === panel { return }
         if event.window === statusItem.button?.window { return }
+        // Clicks inside the detail popover window should not dismiss.
+        if let popoverWindow = detailPopover?.contentViewController?.view.window,
+           event.window === popoverWindow {
+            return
+        }
         hidePanel()
     }
 
     private func isEventOnStatusItem() -> Bool {
-        guard let event = NSApp.currentEvent else { return false }
         guard let button = statusItem.button, let buttonWindow = button.window else { return false }
-        if event.window === buttonWindow { return true }
-        // Mouse may already be reported in screen coords after resign.
+        if let event = NSApp.currentEvent, event.window === buttonWindow { return true }
         let screenPoint = NSEvent.mouseLocation
         let buttonRect = button.convert(button.bounds, to: nil)
         let screenRect = buttonWindow.convertToScreen(buttonRect)

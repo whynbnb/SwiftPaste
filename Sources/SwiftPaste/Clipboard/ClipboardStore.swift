@@ -97,34 +97,46 @@ final class ClipboardStore: ObservableObject {
     }
 
     private func makeImageItem(from pasteboard: NSPasteboard) -> ClipboardItem? {
-        // Prefer TIFF/PNG raw data over NSImage to avoid decoding into huge bitmaps longer than needed.
-        let data: Data?
-        let utType: UTType
-        if let tiff = pasteboard.data(forType: .tiff) {
-            data = tiff
-            utType = .tiff
-        } else if let png = pasteboard.data(forType: .png) {
-            data = png
-            utType = .png
+        // Prefer raw TIFF/PNG; normalize to PNG on disk for reliable later decoding.
+        let raw: Data?
+        if let tiff = pasteboard.data(forType: .tiff), !tiff.isEmpty {
+            raw = tiff
+        } else if let png = pasteboard.data(forType: .png), !png.isEmpty {
+            raw = png
+        } else if let img = NSImage(pasteboard: pasteboard),
+                  let tiff = img.tiffRepresentation {
+            raw = tiff
         } else {
             return nil
         }
-        guard let data, !data.isEmpty else { return nil }
+        guard let raw, !raw.isEmpty else { return nil }
 
         let id = UUID()
-        let hash = DiskStorage.hashData(data)
+        let hash = DiskStorage.hashData(raw)
         var w: Int?
         var h: Int?
-        if let img = NSImage(data: data) {
-            w = Int(img.size.width)
-            h = Int(img.size.height)
+        if let img = NSImage(data: raw) {
+            // pixel size if available
+            if let rep = img.representations.compactMap({ $0 as? NSBitmapImageRep }).first {
+                w = rep.pixelsWide
+                h = rep.pixelsHigh
+            } else {
+                w = Int(img.size.width)
+                h = Int(img.size.height)
+            }
         }
-        let path = storage.writeImageData(data, id: id, utType: utType)
+
+        let png = Self.pngData(from: raw)
+        let storeData = png ?? raw
+        let utType: UTType = png != nil ? .png : .tiff
+        let path = storage.writeImageData(storeData, id: id, utType: utType)
+        guard path != nil else { return nil }
+
         let sizeLabel: String
         if let w, let h {
-            sizeLabel = "Image \(w)×\(h)"
+            sizeLabel = "图片 \(w)×\(h)"
         } else {
-            sizeLabel = "Image"
+            sizeLabel = "图片"
         }
 
         return ClipboardItem(
@@ -139,6 +151,14 @@ final class ClipboardStore: ObservableObject {
             imagePixelWidth: w,
             imagePixelHeight: h
         )
+    }
+
+    /// Normalize pasteboard image bytes to PNG when possible.
+    private static func pngData(from data: Data) -> Data? {
+        guard let image = NSImage(data: data) else { return nil }
+        guard let tiff = image.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff) else { return nil }
+        return rep.representation(using: .png, properties: [:])
     }
 
     private func makeFileItem(from pasteboard: NSPasteboard) -> ClipboardItem? {
@@ -224,21 +244,31 @@ final class ClipboardStore: ObservableObject {
         return storage.readText(relativePath: rel)
     }
 
+    /// Loads text for hover preview; long text is truncated so RAM stays small.
+    func loadTextPreview(for item: ClipboardItem, maxChars: Int = 4000) -> String? {
+        guard let full = loadFullText(for: item) else { return nil }
+        if full.count <= maxChars { return full }
+        let idx = full.index(full.startIndex, offsetBy: maxChars)
+        return String(full[..<idx]) + "\n…（共 \(item.textLength) 字，已截断预览）"
+    }
+
     func loadThumbnail(for item: ClipboardItem, maxPixel: CGFloat = 64) -> NSImage? {
         guard item.type == .image, let rel = item.payloadRelativePath else { return nil }
-        guard let image = storage.readImage(relativePath: rel) else { return nil }
-        let size = image.size
-        guard size.width > 0, size.height > 0 else { return image }
-        let scale = min(maxPixel / size.width, maxPixel / size.height, 1)
-        let target = NSSize(width: size.width * scale, height: size.height * scale)
-        let thumb = NSImage(size: target)
-        thumb.lockFocus()
-        image.draw(in: NSRect(origin: .zero, size: target),
-                   from: NSRect(origin: .zero, size: size),
-                   operation: .copy,
-                   fraction: 1)
-        thumb.unlockFocus()
-        return thumb
+        return storage.readDownsampledImage(relativePath: rel, maxPixel: maxPixel)
+    }
+
+    /// Larger preview for hover detail; still downsampled — not full-res bitmap.
+    func loadHoverPreviewImage(for item: ClipboardItem, maxPixel: CGFloat = 420) -> NSImage? {
+        guard item.type == .image, let rel = item.payloadRelativePath else { return nil }
+        return storage.readDownsampledImage(relativePath: rel, maxPixel: maxPixel)
+    }
+
+    func payloadByteSize(for item: ClipboardItem) -> Int64? {
+        storage.payloadByteSize(relativePath: item.payloadRelativePath)
+    }
+
+    func payloadExists(for item: ClipboardItem) -> Bool {
+        storage.payloadExists(relativePath: item.payloadRelativePath)
     }
 
     private static func makePreview(_ text: String, limit: Int) -> String {
