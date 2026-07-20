@@ -21,6 +21,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationDidResignActive(_ notification: Notification) {
+        Task { @MainActor in
+            self.menuBar?.handleAppResignActive()
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         monitor.stop()
         hotkey.unregister()
