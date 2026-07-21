@@ -39,6 +39,9 @@ struct HistoryRootView: View {
         VStack(spacing: 0) {
             header
             Divider()
+            currentSection
+            Divider()
+            historyHeader
             if store.items.isEmpty {
                 emptyState
             } else {
@@ -79,6 +82,86 @@ struct HistoryRootView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
+    }
+
+    private var currentSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(L10n.t("current.title"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                currentBadge
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+
+            if let item = store.currentClipboard {
+                HistoryRow(
+                    item: item,
+                    store: store,
+                    isHighlighted: hoveredItemID == item.id,
+                    showsDelete: false
+                ) {
+                    // Already on pasteboard — still allow re-paste / close.
+                    store.paste(item)
+                    onClose()
+                } onDelete: {
+                } onHover: {
+                    hoveredItemID = item.id
+                    onHoverItem?(item)
+                }
+            } else {
+                HStack(spacing: 8) {
+                    Image(systemName: "clipboard")
+                        .foregroundStyle(.tertiary)
+                    Text(L10n.t("current.empty"))
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+            }
+        }
+        .padding(.bottom, 4)
+        .background(Color.accentColor.opacity(0.06))
+    }
+
+    @ViewBuilder
+    private var currentBadge: some View {
+        let text: String = {
+            if store.currentClipboard == nil { return "" }
+            if store.currentExistsInHistory { return L10n.t("current.in_history") }
+            if !store.recordingEnabled { return L10n.t("current.paused") }
+            return L10n.t("current.new")
+        }()
+        if !text.isEmpty {
+            Text(text)
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(store.currentExistsInHistory ? Color.secondary : Color.accentColor)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(
+                    (store.currentExistsInHistory ? Color.secondary : Color.accentColor)
+                        .opacity(0.12)
+                )
+                .clipShape(Capsule())
+        }
+    }
+
+    private var historyHeader: some View {
+        HStack {
+            Text(L10n.t("history.title"))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Spacer()
+            Text("\(store.items.count)")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
     }
 
     private var emptyState: some View {
@@ -154,6 +237,7 @@ struct HistoryRow: View {
     let item: ClipboardItem
     @ObservedObject var store: ClipboardStore
     var isHighlighted: Bool
+    var showsDelete: Bool = true
     var onPaste: () -> Void
     var onDelete: () -> Void
     var onHover: () -> Void
@@ -174,12 +258,14 @@ struct HistoryRow: View {
                     .foregroundStyle(.tertiary)
             }
             Spacer(minLength: 4)
-            Button(action: onDelete) {
-                Image(systemName: "xmark.circle.fill")
-                    .foregroundStyle(.tertiary)
+            if showsDelete {
+                Button(action: onDelete) {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+                .help(L10n.t("action.delete"))
             }
-            .buttonStyle(.plain)
-            .help(L10n.t("action.delete"))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -196,7 +282,9 @@ struct HistoryRow: View {
         }
         .contextMenu {
             Button(L10n.t("action.paste"), action: onPaste)
-            Button(L10n.t("action.delete"), role: .destructive, action: onDelete)
+            if showsDelete {
+                Button(L10n.t("action.delete"), role: .destructive, action: onDelete)
+            }
         }
         .task(id: item.id) {
             guard item.type == .image else {

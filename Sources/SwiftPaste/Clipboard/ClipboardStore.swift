@@ -9,6 +9,11 @@ final class ClipboardStore: ObservableObject {
 
     /// Metadata list only — never full text/images.
     @Published private(set) var items: [ClipboardItem] = []
+    /// Live system pasteboard snapshot (metadata only).
+    @Published private(set) var currentClipboard: ClipboardItem?
+    /// True when current content already exists in history (not re-recorded).
+    @Published private(set) var currentExistsInHistory = false
+
     @Published var recordingEnabled: Bool = AppSettings.recordingEnabled {
         didSet { AppSettings.recordingEnabled = recordingEnabled }
     }
@@ -22,42 +27,72 @@ final class ClipboardStore: ObservableObject {
     private let storage = DiskStorage.shared
     /// Suppress capture when we write to pasteboard ourselves.
     private(set) var isWritingPasteboard = false
+    private var knownHashes: Set<String> = []
+    /// Ephemeral payload used only for the live "current" strip when not in history.
+    private var ephemeralCurrentPath: String?
 
     private init() {}
 
     func bootstrap() {
         items = storage.loadIndex()
+        knownHashes = Set(items.map(\.contentHash))
         recordingEnabled = AppSettings.recordingEnabled
         hotkeyEnabled = AppSettings.hotkeyEnabled
+        refreshFromPasteboard(NSPasteboard.general, force: true)
     }
 
     func setRecordingEnabled(_ enabled: Bool) {
         recordingEnabled = enabled
     }
 
-    // MARK: - Capture (called off main from monitor, hops to main)
+    // MARK: - Capture
 
     func captureFromPasteboard(_ pasteboard: NSPasteboard) {
-        guard recordingEnabled, !isWritingPasteboard else { return }
+        refreshFromPasteboard(pasteboard, force: false)
+    }
 
-        if let item = makeFileItem(from: pasteboard) {
-            insert(item)
+    private func refreshFromPasteboard(_ pasteboard: NSPasteboard, force: Bool) {
+        if isWritingPasteboard && !force { return }
+
+        guard let draft = makeDraft(from: pasteboard) else {
+            currentClipboard = nil
+            currentExistsInHistory = false
             return
         }
-        if let item = makeImageItem(from: pasteboard) {
-            insert(item)
+
+        if let existing = items.first(where: { $0.contentHash == draft.contentHash }) {
+            // Already in history — show that entry as current, do not re-add / re-write payload.
+            currentClipboard = existing
+            currentExistsInHistory = true
+            discardDraftPayload(draft)
             return
         }
-        if let item = makeTextItem(from: pasteboard) {
-            insert(item)
+
+        currentExistsInHistory = false
+        clearEphemeralCurrent()
+
+        if recordingEnabled {
+            let item = persistDraft(draft)
+            insertNew(item)
+            currentClipboard = item
+        } else {
+            // Show live content without adding to history (ephemeral disk payload).
+            currentClipboard = persistDraft(draft, ephemeral: true)
         }
     }
 
-    private func insert(_ item: ClipboardItem) {
-        guard !item.isEmpty else { return }
-        if items.first?.contentHash == item.contentHash { return }
+    private func clearEphemeralCurrent() {
+        if let path = ephemeralCurrentPath {
+            storage.deletePayload(relativePath: path)
+            ephemeralCurrentPath = nil
+        }
+    }
 
+    private func insertNew(_ item: ClipboardItem) {
+        guard !item.isEmpty else { return }
+        guard !knownHashes.contains(item.contentHash) else { return }
         items.insert(item, at: 0)
+        knownHashes.insert(item.contentHash)
         trimIfNeeded()
         storage.saveIndex(items)
     }
@@ -67,37 +102,52 @@ final class ClipboardStore: ObservableObject {
         guard items.count > max else { return }
         let removed = Array(items.suffix(from: max))
         items = Array(items.prefix(max))
+        for item in removed {
+            knownHashes.remove(item.contentHash)
+        }
         storage.deletePayloads(for: removed)
     }
 
-    // MARK: - Builders (write heavy data to disk immediately)
+    // MARK: - Draft (parse pasteboard; may write temp payload for images)
 
-    private func makeTextItem(from pasteboard: NSPasteboard) -> ClipboardItem? {
+    private struct Draft {
+        let type: ClipboardContentType
+        let preview: String
+        let contentHash: String
+        let textLength: Int
+        let imagePixelWidth: Int?
+        let imagePixelHeight: Int?
+        let filePaths: [String]
+        /// Pending payload bytes to write only when we decide to keep the item.
+        let pendingText: String?
+        let pendingImageData: Data?
+        let pendingImageType: UTType?
+    }
+
+    private func makeDraft(from pasteboard: NSPasteboard) -> Draft? {
+        if let draft = makeFileDraft(from: pasteboard) { return draft }
+        if let draft = makeImageDraft(from: pasteboard) { return draft }
+        if let draft = makeTextDraft(from: pasteboard) { return draft }
+        return nil
+    }
+
+    private func makeTextDraft(from pasteboard: NSPasteboard) -> Draft? {
         guard let raw = pasteboard.string(forType: .string), !raw.isEmpty else { return nil }
-        let id = UUID()
-        let hash = DiskStorage.hashString(raw)
-        let preview = Self.makePreview(raw, limit: 80)
-
-        // Always persist full text to disk; never keep full body in the model.
-        let path = storage.writeText(raw, id: id)
-
-        // Explicitly drop large string from local scope ASAP (ARC).
-        return ClipboardItem(
-            id: id,
+        return Draft(
             type: .text,
-            createdAt: Date(),
-            preview: preview,
-            payloadRelativePath: path,
-            filePaths: [],
-            contentHash: hash,
+            preview: Self.makePreview(raw, limit: 80),
+            contentHash: DiskStorage.hashString(raw),
             textLength: raw.count,
             imagePixelWidth: nil,
-            imagePixelHeight: nil
+            imagePixelHeight: nil,
+            filePaths: [],
+            pendingText: raw,
+            pendingImageData: nil,
+            pendingImageType: nil
         )
     }
 
-    private func makeImageItem(from pasteboard: NSPasteboard) -> ClipboardItem? {
-        // Prefer raw TIFF/PNG; normalize to PNG on disk for reliable later decoding.
+    private func makeImageDraft(from pasteboard: NSPasteboard) -> Draft? {
         let raw: Data?
         if let tiff = pasteboard.data(forType: .tiff), !tiff.isEmpty {
             raw = tiff
@@ -111,12 +161,15 @@ final class ClipboardStore: ObservableObject {
         }
         guard let raw, !raw.isEmpty else { return nil }
 
-        let id = UUID()
-        let hash = DiskStorage.hashData(raw)
+        let png = Self.pngData(from: raw)
+        let storeData = png ?? raw
+        let utType: UTType = png != nil ? .png : .tiff
+        // Hash stored bytes so re-paste from history matches.
+        let hash = DiskStorage.hashData(storeData)
+
         var w: Int?
         var h: Int?
         if let img = NSImage(data: raw) {
-            // pixel size if available
             if let rep = img.representations.compactMap({ $0 as? NSBitmapImageRep }).first {
                 w = rep.pixelsWide
                 h = rep.pixelsHigh
@@ -126,12 +179,6 @@ final class ClipboardStore: ObservableObject {
             }
         }
 
-        let png = Self.pngData(from: raw)
-        let storeData = png ?? raw
-        let utType: UTType = png != nil ? .png : .tiff
-        let path = storage.writeImageData(storeData, id: id, utType: utType)
-        guard path != nil else { return nil }
-
         let sizeLabel: String
         if let w, let h {
             sizeLabel = L10n.format("image.label_size", w, h)
@@ -139,36 +186,26 @@ final class ClipboardStore: ObservableObject {
             sizeLabel = L10n.t("image.label")
         }
 
-        return ClipboardItem(
-            id: id,
+        return Draft(
             type: .image,
-            createdAt: Date(),
             preview: sizeLabel,
-            payloadRelativePath: path,
-            filePaths: [],
             contentHash: hash,
             textLength: 0,
             imagePixelWidth: w,
-            imagePixelHeight: h
+            imagePixelHeight: h,
+            filePaths: [],
+            pendingText: nil,
+            pendingImageData: storeData,
+            pendingImageType: utType
         )
     }
 
-    /// Normalize pasteboard image bytes to PNG when possible.
-    private static func pngData(from data: Data) -> Data? {
-        guard let image = NSImage(data: data) else { return nil }
-        guard let tiff = image.tiffRepresentation,
-              let rep = NSBitmapImageRep(data: tiff) else { return nil }
-        return rep.representation(using: .png, properties: [:])
-    }
-
-    private func makeFileItem(from pasteboard: NSPasteboard) -> ClipboardItem? {
+    private func makeFileDraft(from pasteboard: NSPasteboard) -> Draft? {
         guard let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [
             .urlReadingFileURLsOnly: true
         ]) as? [URL], !urls.isEmpty else { return nil }
 
         let paths = urls.map(\.path)
-        let id = UUID()
-        let hash = DiskStorage.hashPaths(paths)
         let names = urls.map(\.lastPathComponent)
         let preview: String
         if names.count == 1 {
@@ -177,30 +214,71 @@ final class ClipboardStore: ObservableObject {
             preview = L10n.format("file.multiple", names[0], names.count)
         }
 
-        return ClipboardItem(
-            id: id,
+        return Draft(
             type: .file,
-            createdAt: Date(),
             preview: preview,
-            payloadRelativePath: nil,
-            filePaths: paths,
-            contentHash: hash,
+            contentHash: DiskStorage.hashPaths(paths),
             textLength: 0,
             imagePixelWidth: nil,
-            imagePixelHeight: nil
+            imagePixelHeight: nil,
+            filePaths: paths,
+            pendingText: nil,
+            pendingImageData: nil,
+            pendingImageType: nil
         )
+    }
+
+    private func persistDraft(_ draft: Draft, ephemeral: Bool = false) -> ClipboardItem {
+        let id = UUID()
+        var path: String?
+
+        switch draft.type {
+        case .text:
+            if let text = draft.pendingText {
+                path = storage.writeText(text, id: id)
+            }
+        case .image:
+            if let data = draft.pendingImageData {
+                path = storage.writeImageData(data, id: id, utType: draft.pendingImageType ?? .png)
+            }
+        case .file:
+            break
+        }
+
+        if ephemeral {
+            ephemeralCurrentPath = path
+        }
+
+        return ClipboardItem(
+            id: id,
+            type: draft.type,
+            createdAt: Date(),
+            preview: draft.preview,
+            payloadRelativePath: path,
+            filePaths: draft.filePaths,
+            contentHash: draft.contentHash,
+            textLength: draft.textLength,
+            imagePixelWidth: draft.imagePixelWidth,
+            imagePixelHeight: draft.imagePixelHeight
+        )
+    }
+
+    private func discardDraftPayload(_ draft: Draft) {
+        // Nothing on disk yet — drafts only hold RAM briefly.
+        _ = draft
+    }
+
+    private static func pngData(from data: Data) -> Data? {
+        guard let image = NSImage(data: data) else { return nil }
+        guard let tiff = image.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff) else { return nil }
+        return rep.representation(using: .png, properties: [:])
     }
 
     // MARK: - Paste / delete
 
     func paste(_ item: ClipboardItem) {
         isWritingPasteboard = true
-        defer {
-            // Delay re-enable so changeCount observer ignores our write.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-                self?.isWritingPasteboard = false
-            }
-        }
 
         let pb = NSPasteboard.general
         pb.clearContents()
@@ -224,27 +302,49 @@ final class ClipboardStore: ObservableObject {
             let urls = item.filePaths.map { URL(fileURLWithPath: $0) as NSURL }
             pb.writeObjects(urls)
         }
+
+        currentClipboard = item
+        currentExistsInHistory = knownHashes.contains(item.contentHash)
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self else { return }
+            self.isWritingPasteboard = false
+            // Sync current strip without re-recording (hash already known).
+            self.refreshFromPasteboard(NSPasteboard.general, force: true)
+        }
     }
 
     func delete(_ item: ClipboardItem) {
         items.removeAll { $0.id == item.id }
+        knownHashes.remove(item.contentHash)
         storage.deletePayload(relativePath: item.payloadRelativePath)
         storage.saveIndex(items)
+
+        if currentClipboard?.id == item.id {
+            // Keep showing as current if still on pasteboard conceptually; mark not-in-history.
+            currentExistsInHistory = false
+        } else if let current = currentClipboard {
+            currentExistsInHistory = knownHashes.contains(current.contentHash)
+        }
     }
 
     func clearAll() {
+        // Keep ephemeral/current payloads if they are not part of history entries.
+        let historyPaths = Set(items.compactMap(\.payloadRelativePath))
         storage.deletePayloads(for: items)
         items.removeAll()
+        knownHashes.removeAll()
         storage.saveIndex(items)
+        // Re-read pasteboard: if recording is on, current content re-enters history once.
+        refreshFromPasteboard(NSPasteboard.general, force: true)
+        _ = historyPaths
     }
 
-    /// On-demand load for detail panel — do not cache result in store.
     func loadFullText(for item: ClipboardItem) -> String? {
         guard item.type == .text, let rel = item.payloadRelativePath else { return nil }
         return storage.readText(relativePath: rel)
     }
 
-    /// Loads text for hover preview; long text is truncated so RAM stays small.
     func loadTextPreview(for item: ClipboardItem, maxChars: Int = 4000) -> String? {
         guard let full = loadFullText(for: item) else { return nil }
         if full.count <= maxChars { return full }
@@ -257,7 +357,6 @@ final class ClipboardStore: ObservableObject {
         return storage.readDownsampledImage(relativePath: rel, maxPixel: maxPixel)
     }
 
-    /// Larger preview for hover detail; still downsampled — not full-res bitmap.
     func loadHoverPreviewImage(for item: ClipboardItem, maxPixel: CGFloat = 420) -> NSImage? {
         guard item.type == .image, let rel = item.payloadRelativePath else { return nil }
         return storage.readDownsampledImage(relativePath: rel, maxPixel: maxPixel)

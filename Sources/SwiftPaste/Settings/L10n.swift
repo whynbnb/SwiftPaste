@@ -66,6 +66,12 @@ enum L10n {
         "theme.light": "Light",
         "theme.dark": "Dark",
         "unit.items": "items",
+        "current.title": "Current Clipboard",
+        "current.in_history": "In history",
+        "current.new": "New",
+        "current.paused": "Not recording",
+        "current.empty": "Clipboard is empty",
+        "history.title": "History",
     ]
 
     private static let zh: [String: String] = [
@@ -125,6 +131,12 @@ enum L10n {
         "theme.light": "浅色",
         "theme.dark": "深色",
         "unit.items": "条",
+        "current.title": "当前剪切板",
+        "current.in_history": "已在历史",
+        "current.new": "新内容",
+        "current.paused": "未记录",
+        "current.empty": "剪切板为空",
+        "history.title": "历史记录",
     ]
 
     static func format(_ key: String, _ args: CVarArg...) -> String {

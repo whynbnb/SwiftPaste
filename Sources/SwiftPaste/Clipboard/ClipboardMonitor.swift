@@ -12,11 +12,12 @@ final class ClipboardMonitor {
 
     func start() {
         stop()
-        lastChangeCount = NSPasteboard.general.changeCount
+        // Force first sync so "current clipboard" is populated immediately.
+        lastChangeCount = -1
+        tick()
         timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             self?.tick()
         }
-        // Keep timer alive under common runloop modes (menu tracking etc.)
         if let timer {
             RunLoop.main.add(timer, forMode: .common)
         }
