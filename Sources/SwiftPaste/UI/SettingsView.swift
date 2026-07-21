@@ -5,6 +5,9 @@ struct SettingsView: View {
     @ObservedObject var prefs: AppPreferences
     var onBack: () -> Void
 
+    @State private var confirmClearHistory = false
+    @State private var confirmClearFavorites = false
+
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -13,12 +16,34 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     appearanceSection
                     generalSection
+                    dataSection
                 }
                 .padding(16)
             }
         }
-        // Force rebuild of titles when language changes.
         .id(prefs.localizationRevision)
+        .alert(
+            L10n.t("settings.clear_history_confirm_title"),
+            isPresented: $confirmClearHistory
+        ) {
+            Button(L10n.t("action.cancel"), role: .cancel) {}
+            Button(L10n.t("action.confirm"), role: .destructive) {
+                store.clearAll()
+            }
+        } message: {
+            Text(L10n.t("settings.clear_history_confirm_message"))
+        }
+        .alert(
+            L10n.t("settings.clear_favorites_confirm_title"),
+            isPresented: $confirmClearFavorites
+        ) {
+            Button(L10n.t("action.cancel"), role: .cancel) {}
+            Button(L10n.t("action.confirm"), role: .destructive) {
+                store.clearFavorites()
+            }
+        } message: {
+            Text(L10n.t("settings.clear_favorites_confirm_message"))
+        }
     }
 
     private var header: some View {
@@ -35,7 +60,6 @@ struct SettingsView: View {
             Text(L10n.t("settings.title"))
                 .font(.headline)
             Spacer()
-            // Balance trailing space with back button width.
             Color.clear.frame(width: 52, height: 1)
         }
         .padding(.horizontal, 12)
@@ -98,6 +122,44 @@ struct SettingsView: View {
                 .labelsHidden()
                 .pickerStyle(.menu)
                 .frame(maxWidth: 120)
+            }
+        }
+    }
+
+    private var dataSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionTitle(L10n.t("settings.data"))
+
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.t("settings.clear_history"))
+                    Text(L10n.format("settings.max_items_value", store.items.count))
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+                Spacer()
+                Button(L10n.t("action.clear")) {
+                    confirmClearHistory = true
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(store.items.isEmpty)
+            }
+
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.t("settings.clear_favorites"))
+                    Text(L10n.format("settings.max_items_value", store.favorites.count))
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+                Spacer()
+                Button(L10n.t("action.clear")) {
+                    confirmClearFavorites = true
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(store.favorites.isEmpty)
             }
         }
     }

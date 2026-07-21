@@ -79,6 +79,15 @@ enum L10n {
         "action.favorite": "Favorite",
         "action.unfavorite": "Unfavorite",
         "action.clear_favorites": "Clear favorites",
+        "settings.data": "Data",
+        "settings.clear_history": "Clear all history",
+        "settings.clear_favorites": "Clear all favorites",
+        "settings.clear_history_confirm_title": "Clear all history?",
+        "settings.clear_history_confirm_message": "This permanently deletes all history items and their stored files. Favorites are not affected.",
+        "settings.clear_favorites_confirm_title": "Clear all favorites?",
+        "settings.clear_favorites_confirm_message": "This permanently deletes all favorites and their stored files. History is not affected.",
+        "action.confirm": "Confirm",
+        "action.cancel": "Cancel",
     ]
 
     private static let zh: [String: String] = [
@@ -151,6 +160,15 @@ enum L10n {
         "action.favorite": "收藏",
         "action.unfavorite": "取消收藏",
         "action.clear_favorites": "清空收藏",
+        "settings.data": "数据",
+        "settings.clear_history": "清空全部历史",
+        "settings.clear_favorites": "清空全部收藏",
+        "settings.clear_history_confirm_title": "清空全部历史？",
+        "settings.clear_history_confirm_message": "将永久删除所有历史记录及其本地文件。收藏不会受影响。",
+        "settings.clear_favorites_confirm_title": "清空全部收藏？",
+        "settings.clear_favorites_confirm_message": "将永久删除所有收藏及其本地文件。历史记录不会受影响。",
+        "action.confirm": "确认",
+        "action.cancel": "取消",
     ]
 
     static func format(_ key: String, _ args: CVarArg...) -> String {
