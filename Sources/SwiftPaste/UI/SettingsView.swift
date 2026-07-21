@@ -113,6 +113,18 @@ struct SettingsView: View {
             .toggleStyle(.switch)
             .controlSize(.small)
 
+            Toggle(isOn: $prefs.favoritesEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.t("settings.favorites_enabled"))
+                    Text(L10n.t("settings.favorites_enabled_help"))
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .toggleStyle(.switch)
+            .controlSize(.small)
+
             labeledRow(L10n.t("settings.max_items")) {
                 Picker("", selection: $prefs.maxItems) {
                     ForEach(AppPreferences.maxItemOptions, id: \.self) { count in
@@ -146,20 +158,22 @@ struct SettingsView: View {
                 .disabled(store.items.isEmpty)
             }
 
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L10n.t("settings.clear_favorites"))
-                    Text(L10n.format("settings.max_items_value", store.favorites.count))
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
+            if prefs.favoritesEnabled {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L10n.t("settings.clear_favorites"))
+                        Text(L10n.format("settings.max_items_value", store.favorites.count))
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                    Spacer()
+                    Button(L10n.t("action.clear")) {
+                        confirmClearFavorites = true
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(store.favorites.isEmpty)
                 }
-                Spacer()
-                Button(L10n.t("action.clear")) {
-                    confirmClearFavorites = true
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(store.favorites.isEmpty)
             }
         }
     }

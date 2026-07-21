@@ -63,6 +63,7 @@ enum AppSettings {
     private enum Key {
         static let recordingEnabled = "recordingEnabled"
         static let hotkeyEnabled = "hotkeyEnabled"
+        static let favoritesEnabled = "favoritesEnabled"
         static let maxItems = "maxItems"
         static let largeTextThreshold = "largeTextThreshold"
         static let language = "appLanguage"
@@ -83,6 +84,14 @@ enum AppSettings {
             return defaults.bool(forKey: Key.hotkeyEnabled)
         }
         set { defaults.set(newValue, forKey: Key.hotkeyEnabled) }
+    }
+
+    static var favoritesEnabled: Bool {
+        get {
+            if defaults.object(forKey: Key.favoritesEnabled) == nil { return true }
+            return defaults.bool(forKey: Key.favoritesEnabled)
+        }
+        set { defaults.set(newValue, forKey: Key.favoritesEnabled) }
     }
 
     static var maxItems: Int {

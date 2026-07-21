@@ -60,11 +60,20 @@ struct HistoryRootView: View {
             Divider()
             currentSection
             Divider()
-            tabBar
-            Divider()
+            if prefs.favoritesEnabled {
+                tabBar
+                Divider()
+            }
             tabBody
             Divider()
             footer
+        }
+        .onChange(of: prefs.favoritesEnabled) { enabled in
+            if !enabled {
+                selectedTab = .history
+                hoveredItemID = nil
+                onHoverItem?(nil)
+            }
         }
     }
 
@@ -118,7 +127,7 @@ struct HistoryRootView: View {
                     store: store,
                     isHighlighted: hoveredItemID == item.id,
                     showsDelete: false,
-                    showsFavorite: true
+                    showsFavorite: prefs.favoritesEnabled
                 ) {
                     store.paste(item)
                     onClose()
@@ -207,7 +216,8 @@ struct HistoryRootView: View {
 
     @ViewBuilder
     private var tabBody: some View {
-        switch selectedTab {
+        let tab = prefs.favoritesEnabled ? selectedTab : .history
+        switch tab {
         case .history:
             if store.items.isEmpty {
                 emptyState(
@@ -263,7 +273,7 @@ struct HistoryRootView: View {
                         store: store,
                         isHighlighted: hoveredItemID == item.id,
                         showsDelete: allowsDelete,
-                        showsFavorite: true
+                        showsFavorite: prefs.favoritesEnabled
                     ) {
                         store.paste(item)
                         onClose()
@@ -296,7 +306,7 @@ struct HistoryRootView: View {
                 .toggleStyle(.checkbox)
                 .font(.caption)
             Spacer()
-            if selectedTab == .favorites {
+            if prefs.favoritesEnabled && selectedTab == .favorites {
                 Button(L10n.t("action.clear_favorites")) {
                     hoveredItemID = nil
                     onHoverItem?(nil)
@@ -470,7 +480,7 @@ struct ItemDetailPane: View {
                 Text(typeTitle)
                     .font(.subheadline.weight(.semibold))
                 Spacer()
-                if store.isFavorite(item) {
+                if AppPreferences.shared.favoritesEnabled, store.isFavorite(item) {
                     Image(systemName: "star.fill")
                         .foregroundStyle(.yellow)
                         .font(.caption)

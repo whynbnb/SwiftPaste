@@ -32,6 +32,10 @@ final class AppPreferences: ObservableObject {
         }
     }
 
+    @Published var favoritesEnabled: Bool {
+        didSet { AppSettings.favoritesEnabled = favoritesEnabled }
+    }
+
     /// Preset history limits selectable in settings.
     static let maxItemOptions: [Int] = [20, 50, 100, 150, 200]
 
@@ -42,12 +46,14 @@ final class AppPreferences: ObservableObject {
         language = AppSettings.language
         theme = AppSettings.theme
         maxItems = Self.nearestOption(AppSettings.maxItems)
+        favoritesEnabled = AppSettings.favoritesEnabled
     }
 
     func bootstrap() {
         language = AppSettings.language
         theme = AppSettings.theme
         maxItems = Self.nearestOption(AppSettings.maxItems)
+        favoritesEnabled = AppSettings.favoritesEnabled
         theme.apply()
         localizationRevision &+= 1
     }
