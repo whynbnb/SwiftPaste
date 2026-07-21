@@ -90,13 +90,14 @@ struct SettingsView: View {
             .controlSize(.small)
 
             labeledRow(L10n.t("settings.max_items")) {
-                Stepper(value: $prefs.maxItems, in: 10...200, step: 10) {
-                    Text(L10n.format("settings.max_items_value", prefs.maxItems))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(minWidth: 56, alignment: .trailing)
+                Picker("", selection: $prefs.maxItems) {
+                    ForEach(AppPreferences.maxItemOptions, id: \.self) { count in
+                        Text(L10n.format("settings.max_items_value", count)).tag(count)
+                    }
                 }
-                .controlSize(.small)
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .frame(maxWidth: 120)
             }
         }
     }

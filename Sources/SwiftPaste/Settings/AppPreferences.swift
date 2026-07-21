@@ -23,14 +23,17 @@ final class AppPreferences: ObservableObject {
 
     @Published var maxItems: Int {
         didSet {
-            let clamped = min(max(maxItems, 10), 200)
-            if clamped != maxItems {
-                maxItems = clamped
+            let value = Self.nearestOption(maxItems)
+            if value != maxItems {
+                maxItems = value
                 return
             }
             AppSettings.maxItems = maxItems
         }
     }
+
+    /// Preset history limits selectable in settings.
+    static let maxItemOptions: [Int] = [20, 50, 100, 150, 200]
 
     /// Incremented when language changes so SwiftUI re-reads L10n strings.
     @Published private(set) var localizationRevision: UInt = 0
@@ -38,14 +41,18 @@ final class AppPreferences: ObservableObject {
     private init() {
         language = AppSettings.language
         theme = AppSettings.theme
-        maxItems = AppSettings.maxItems
+        maxItems = Self.nearestOption(AppSettings.maxItems)
     }
 
     func bootstrap() {
         language = AppSettings.language
         theme = AppSettings.theme
-        maxItems = AppSettings.maxItems
+        maxItems = Self.nearestOption(AppSettings.maxItems)
         theme.apply()
         localizationRevision &+= 1
+    }
+
+    static func nearestOption(_ value: Int) -> Int {
+        maxItemOptions.min(by: { abs($0 - value) < abs($1 - value) }) ?? 50
     }
 }
