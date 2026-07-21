@@ -9,6 +9,8 @@ final class ClipboardStore: ObservableObject {
 
     /// Metadata list only — never full text/images.
     @Published private(set) var items: [ClipboardItem] = []
+    /// Favorites metadata only — payloads stay on disk under favorites/.
+    @Published private(set) var favorites: [ClipboardItem] = []
     /// Live system pasteboard snapshot (metadata only).
     @Published private(set) var currentClipboard: ClipboardItem?
     /// True when current content already exists in history (not re-recorded).
@@ -28,6 +30,7 @@ final class ClipboardStore: ObservableObject {
     /// Suppress capture when we write to pasteboard ourselves.
     private(set) var isWritingPasteboard = false
     private var knownHashes: Set<String> = []
+    private var favoriteHashes: Set<String> = []
     /// Ephemeral payload used only for the live "current" strip when not in history.
     private var ephemeralCurrentPath: String?
 
@@ -35,10 +38,83 @@ final class ClipboardStore: ObservableObject {
 
     func bootstrap() {
         items = storage.loadIndex()
+        favorites = storage.loadFavorites()
         knownHashes = Set(items.map(\.contentHash))
+        favoriteHashes = Set(favorites.map(\.contentHash))
         recordingEnabled = AppSettings.recordingEnabled
         hotkeyEnabled = AppSettings.hotkeyEnabled
         refreshFromPasteboard(NSPasteboard.general, force: true)
+    }
+
+    func isFavorite(_ item: ClipboardItem) -> Bool {
+        favoriteHashes.contains(item.contentHash)
+    }
+
+    func isFavoriteHash(_ hash: String) -> Bool {
+        favoriteHashes.contains(hash)
+    }
+
+    /// Toggle favorite. Stores a disk-backed metadata copy; heavy body never stays in RAM.
+    @discardableResult
+    func toggleFavorite(_ item: ClipboardItem) -> Bool {
+        if favoriteHashes.contains(item.contentHash) {
+            removeFavorite(hash: item.contentHash)
+            return false
+        } else {
+            addFavorite(from: item)
+            return true
+        }
+    }
+
+    private func addFavorite(from item: ClipboardItem) {
+        guard !item.isEmpty else { return }
+        guard !favoriteHashes.contains(item.contentHash) else { return }
+
+        let id = UUID()
+        var path: String?
+        switch item.type {
+        case .text, .image:
+            path = storage.copyPayloadToFavorites(from: item.payloadRelativePath, id: id)
+            // If source payload missing, still keep metadata for files; for text/image skip if no body.
+            if path == nil, item.type != .file { return }
+        case .file:
+            path = nil
+        }
+
+        let fav = ClipboardItem(
+            id: id,
+            type: item.type,
+            createdAt: Date(),
+            preview: item.preview,
+            payloadRelativePath: path,
+            filePaths: item.filePaths,
+            contentHash: item.contentHash,
+            textLength: item.textLength,
+            imagePixelWidth: item.imagePixelWidth,
+            imagePixelHeight: item.imagePixelHeight
+        )
+        favorites.insert(fav, at: 0)
+        favoriteHashes.insert(fav.contentHash)
+        storage.saveFavorites(favorites)
+    }
+
+    private func removeFavorite(hash: String) {
+        let removed = favorites.filter { $0.contentHash == hash }
+        favorites.removeAll { $0.contentHash == hash }
+        favoriteHashes.remove(hash)
+        storage.deletePayloads(for: removed)
+        storage.saveFavorites(favorites)
+    }
+
+    func removeFavorite(_ item: ClipboardItem) {
+        removeFavorite(hash: item.contentHash)
+    }
+
+    func clearFavorites() {
+        storage.deletePayloads(for: favorites)
+        favorites.removeAll()
+        favoriteHashes.removeAll()
+        storage.saveFavorites(favorites)
     }
 
     func setRecordingEnabled(_ enabled: Bool) {
@@ -317,11 +393,11 @@ final class ClipboardStore: ObservableObject {
     func delete(_ item: ClipboardItem) {
         items.removeAll { $0.id == item.id }
         knownHashes.remove(item.contentHash)
+        // History payload can go; favorites keep their own copy under favorites/.
         storage.deletePayload(relativePath: item.payloadRelativePath)
         storage.saveIndex(items)
 
         if currentClipboard?.id == item.id {
-            // Keep showing as current if still on pasteboard conceptually; mark not-in-history.
             currentExistsInHistory = false
         } else if let current = currentClipboard {
             currentExistsInHistory = knownHashes.contains(current.contentHash)
@@ -329,15 +405,12 @@ final class ClipboardStore: ObservableObject {
     }
 
     func clearAll() {
-        // Keep ephemeral/current payloads if they are not part of history entries.
-        let historyPaths = Set(items.compactMap(\.payloadRelativePath))
         storage.deletePayloads(for: items)
         items.removeAll()
         knownHashes.removeAll()
         storage.saveIndex(items)
-        // Re-read pasteboard: if recording is on, current content re-enters history once.
+        // Favorites untouched. Re-sync current pasteboard.
         refreshFromPasteboard(NSPasteboard.general, force: true)
-        _ = historyPaths
     }
 
     func loadFullText(for item: ClipboardItem) -> String? {

@@ -72,6 +72,13 @@ enum L10n {
         "current.paused": "Not recording",
         "current.empty": "Clipboard is empty",
         "history.title": "History",
+        "tab.history": "History",
+        "tab.favorites": "Favorites",
+        "favorites.empty": "No favorites yet",
+        "favorites.empty.hint": "Tap the star on any item to pin it here",
+        "action.favorite": "Favorite",
+        "action.unfavorite": "Unfavorite",
+        "action.clear_favorites": "Clear favorites",
     ]
 
     private static let zh: [String: String] = [
@@ -137,6 +144,13 @@ enum L10n {
         "current.paused": "未记录",
         "current.empty": "剪切板为空",
         "history.title": "历史记录",
+        "tab.history": "历史",
+        "tab.favorites": "收藏",
+        "favorites.empty": "暂无收藏",
+        "favorites.empty.hint": "点击条目的星标即可加入收藏",
+        "action.favorite": "收藏",
+        "action.unfavorite": "取消收藏",
+        "action.clear_favorites": "清空收藏",
     ]
 
     static func format(_ key: String, _ args: CVarArg...) -> String {

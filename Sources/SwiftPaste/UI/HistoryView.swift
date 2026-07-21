@@ -1,6 +1,20 @@
 import SwiftUI
 import AppKit
 
+enum MainTab: String, CaseIterable, Identifiable {
+    case history
+    case favorites
+
+    var id: String { rawValue }
+
+    var titleKey: String {
+        switch self {
+        case .history: return "tab.history"
+        case .favorites: return "tab.favorites"
+        }
+    }
+}
+
 struct HistoryRootView: View {
     @ObservedObject var store: ClipboardStore
     @ObservedObject var prefs: AppPreferences
@@ -9,6 +23,7 @@ struct HistoryRootView: View {
 
     @State private var hoveredItemID: UUID?
     @State private var showSettings = false
+    @State private var selectedTab: MainTab = .history
 
     var body: some View {
         Group {
@@ -17,7 +32,7 @@ struct HistoryRootView: View {
                     showSettings = false
                 }
             } else {
-                historyContent
+                mainContent
             }
         }
         .frame(width: 360, height: 440)
@@ -33,20 +48,21 @@ struct HistoryRootView: View {
                 onHoverItem?(nil)
             }
         }
+        .onChange(of: selectedTab) { _ in
+            hoveredItemID = nil
+            onHoverItem?(nil)
+        }
     }
 
-    private var historyContent: some View {
+    private var mainContent: some View {
         VStack(spacing: 0) {
             header
             Divider()
             currentSection
             Divider()
-            historyHeader
-            if store.items.isEmpty {
-                emptyState
-            } else {
-                list
-            }
+            tabBar
+            Divider()
+            tabBody
             Divider()
             footer
         }
@@ -101,12 +117,14 @@ struct HistoryRootView: View {
                     item: item,
                     store: store,
                     isHighlighted: hoveredItemID == item.id,
-                    showsDelete: false
+                    showsDelete: false,
+                    showsFavorite: true
                 ) {
-                    // Already on pasteboard — still allow re-paste / close.
                     store.paste(item)
                     onClose()
                 } onDelete: {
+                } onFavorite: {
+                    store.toggleFavorite(item)
                 } onHover: {
                     hoveredItemID = item.id
                     onHoverItem?(item)
@@ -150,45 +168,102 @@ struct HistoryRootView: View {
         }
     }
 
-    private var historyHeader: some View {
-        HStack {
-            Text(L10n.t("history.title"))
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-            Spacer()
-            Text("\(store.items.count)")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
+    private var tabBar: some View {
+        HStack(spacing: 0) {
+            ForEach(MainTab.allCases) { tab in
+                tabButton(tab)
+            }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+        .frame(height: 36)
+        .background(Color.primary.opacity(0.03))
     }
 
-    private var emptyState: some View {
+    private func tabButton(_ tab: MainTab) -> some View {
+        let selected = selectedTab == tab
+        return Button {
+            selectedTab = tab
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: tab == .history ? "clock" : "star.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                Text(L10n.t(tab.titleKey))
+                    .font(.system(size: 12, weight: .semibold))
+                Text(tab == .history ? "\(store.items.count)" : "\(store.favorites.count)")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(selected ? Color.accentColor.opacity(0.7) : Color.secondary.opacity(0.6))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+            .background(selected ? Color.accentColor.opacity(0.12) : Color.clear)
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(selected ? Color.accentColor : Color.clear)
+                    .frame(height: 2)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var tabBody: some View {
+        switch selectedTab {
+        case .history:
+            if store.items.isEmpty {
+                emptyState(
+                    icon: "clipboard",
+                    title: L10n.t("empty.title"),
+                    hint: L10n.t("empty.hint"),
+                    subhint: L10n.t("empty.hover")
+                )
+            } else {
+                itemList(store.items, allowsDelete: true)
+            }
+        case .favorites:
+            if store.favorites.isEmpty {
+                emptyState(
+                    icon: "star",
+                    title: L10n.t("favorites.empty"),
+                    hint: L10n.t("favorites.empty.hint"),
+                    subhint: nil
+                )
+            } else {
+                itemList(store.favorites, allowsDelete: false)
+            }
+        }
+    }
+
+    private func emptyState(icon: String, title: String, hint: String, subhint: String?) -> some View {
         VStack(spacing: 8) {
-            Image(systemName: "clipboard")
+            Image(systemName: icon)
                 .font(.system(size: 36))
                 .foregroundStyle(.tertiary)
-            Text(L10n.t("empty.title"))
+            Text(title)
                 .foregroundStyle(.secondary)
-            Text(L10n.t("empty.hint"))
+            Text(hint)
                 .font(.caption)
                 .foregroundStyle(.tertiary)
-            Text(L10n.t("empty.hover"))
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 16)
+            if let subhint {
+                Text(subhint)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var list: some View {
+    private func itemList(_ items: [ClipboardItem], allowsDelete: Bool) -> some View {
         ScrollView {
             LazyVStack(spacing: 0) {
-                ForEach(store.items) { item in
+                ForEach(items) { item in
                     HistoryRow(
                         item: item,
                         store: store,
-                        isHighlighted: hoveredItemID == item.id
+                        isHighlighted: hoveredItemID == item.id,
+                        showsDelete: allowsDelete,
+                        showsFavorite: true
                     ) {
                         store.paste(item)
                         onClose()
@@ -198,6 +273,13 @@ struct HistoryRootView: View {
                             onHoverItem?(nil)
                         }
                         store.delete(item)
+                    } onFavorite: {
+                        if selectedTab == .favorites {
+                            // Unfavorite removes from this list.
+                            store.toggleFavorite(item)
+                        } else {
+                            store.toggleFavorite(item)
+                        }
                     } onHover: {
                         hoveredItemID = item.id
                         onHoverItem?(item)
@@ -214,14 +296,26 @@ struct HistoryRootView: View {
                 .toggleStyle(.checkbox)
                 .font(.caption)
             Spacer()
-            Button(L10n.t("action.clear")) {
-                hoveredItemID = nil
-                onHoverItem?(nil)
-                store.clearAll()
+            if selectedTab == .favorites {
+                Button(L10n.t("action.clear_favorites")) {
+                    hoveredItemID = nil
+                    onHoverItem?(nil)
+                    store.clearFavorites()
+                }
+                .font(.caption)
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .disabled(store.favorites.isEmpty)
+            } else {
+                Button(L10n.t("action.clear")) {
+                    hoveredItemID = nil
+                    onHoverItem?(nil)
+                    store.clearAll()
+                }
+                .font(.caption)
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
             }
-            .font(.caption)
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
             Button(L10n.t("action.close")) {
                 onClose()
             }
@@ -238,14 +332,20 @@ struct HistoryRow: View {
     @ObservedObject var store: ClipboardStore
     var isHighlighted: Bool
     var showsDelete: Bool = true
+    var showsFavorite: Bool = true
     var onPaste: () -> Void
     var onDelete: () -> Void
+    var onFavorite: () -> Void
     var onHover: () -> Void
 
     @State private var thumb: NSImage?
 
+    private var favorited: Bool {
+        store.isFavorite(item)
+    }
+
     var body: some View {
-        HStack(alignment: .center, spacing: 10) {
+        HStack(alignment: .center, spacing: 8) {
             icon
                 .frame(width: 28, height: 28)
 
@@ -258,6 +358,17 @@ struct HistoryRow: View {
                     .foregroundStyle(.tertiary)
             }
             Spacer(minLength: 4)
+
+            if showsFavorite {
+                Button(action: onFavorite) {
+                    Image(systemName: favorited ? "star.fill" : "star")
+                        .foregroundStyle(favorited ? Color.yellow : Color.secondary.opacity(0.7))
+                        .font(.system(size: 12))
+                }
+                .buttonStyle(.plain)
+                .help(favorited ? L10n.t("action.unfavorite") : L10n.t("action.favorite"))
+            }
+
             if showsDelete {
                 Button(action: onDelete) {
                     Image(systemName: "xmark.circle.fill")
@@ -282,6 +393,9 @@ struct HistoryRow: View {
         }
         .contextMenu {
             Button(L10n.t("action.paste"), action: onPaste)
+            if showsFavorite {
+                Button(favorited ? L10n.t("action.unfavorite") : L10n.t("action.favorite"), action: onFavorite)
+            }
             if showsDelete {
                 Button(L10n.t("action.delete"), role: .destructive, action: onDelete)
             }
@@ -356,6 +470,11 @@ struct ItemDetailPane: View {
                 Text(typeTitle)
                     .font(.subheadline.weight(.semibold))
                 Spacer()
+                if store.isFavorite(item) {
+                    Image(systemName: "star.fill")
+                        .foregroundStyle(.yellow)
+                        .font(.caption)
+                }
             }
 
             content

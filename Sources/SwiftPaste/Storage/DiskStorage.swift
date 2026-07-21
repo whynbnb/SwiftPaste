@@ -10,6 +10,7 @@ final class DiskStorage: @unchecked Sendable {
 
     let rootURL: URL
     private let indexURL: URL
+    private let favoritesURL: URL
     private let fileManager = FileManager.default
     private let ioQueue = DispatchQueue(label: "com.swiftpaste.disk", qos: .utility)
 
@@ -17,26 +18,67 @@ final class DiskStorage: @unchecked Sendable {
         let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         rootURL = base.appendingPathComponent("SwiftPaste", isDirectory: true)
         indexURL = rootURL.appendingPathComponent("index.json")
+        favoritesURL = rootURL.appendingPathComponent("favorites.json")
         try? fileManager.createDirectory(at: rootURL, withIntermediateDirectories: true)
         try? fileManager.createDirectory(at: payloadsDir, withIntermediateDirectories: true)
+        try? fileManager.createDirectory(at: favoritesPayloadsDir, withIntermediateDirectories: true)
     }
 
     private var payloadsDir: URL {
         rootURL.appendingPathComponent("payloads", isDirectory: true)
     }
 
+    private var favoritesPayloadsDir: URL {
+        rootURL.appendingPathComponent("favorites", isDirectory: true)
+    }
+
     func loadIndex() -> [ClipboardItem] {
-        guard fileManager.fileExists(atPath: indexURL.path),
-              let data = try? Data(contentsOf: indexURL),
+        loadItems(from: indexURL)
+    }
+
+    func saveIndex(_ items: [ClipboardItem]) {
+        saveItems(items, to: indexURL)
+    }
+
+    func loadFavorites() -> [ClipboardItem] {
+        loadItems(from: favoritesURL)
+    }
+
+    func saveFavorites(_ items: [ClipboardItem]) {
+        saveItems(items, to: favoritesURL)
+    }
+
+    private func loadItems(from url: URL) -> [ClipboardItem] {
+        guard fileManager.fileExists(atPath: url.path),
+              let data = try? Data(contentsOf: url),
               let items = try? JSONDecoder().decode([ClipboardItem].self, from: data)
         else { return [] }
         return items
     }
 
-    func saveIndex(_ items: [ClipboardItem]) {
-        ioQueue.async { [indexURL] in
+    private func saveItems(_ items: [ClipboardItem], to url: URL) {
+        ioQueue.async {
             guard let data = try? JSONEncoder().encode(items) else { return }
-            try? data.write(to: indexURL, options: .atomic)
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    /// Copy payload into favorites/ so history trim/delete cannot remove it.
+    func copyPayloadToFavorites(from relativePath: String?, id: UUID) -> String? {
+        guard let relativePath else { return nil }
+        let source = absoluteURL(for: relativePath)
+        guard fileManager.fileExists(atPath: source.path) else { return nil }
+        let ext = source.pathExtension.isEmpty ? "bin" : source.pathExtension
+        let name = "\(id.uuidString).\(ext)"
+        let dest = favoritesPayloadsDir.appendingPathComponent(name)
+        do {
+            if fileManager.fileExists(atPath: dest.path) {
+                try fileManager.removeItem(at: dest)
+            }
+            try fileManager.copyItem(at: source, to: dest)
+            return "favorites/\(name)"
+        } catch {
+            return nil
         }
     }
 
