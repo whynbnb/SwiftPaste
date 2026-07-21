@@ -134,9 +134,9 @@ final class ClipboardStore: ObservableObject {
 
         let sizeLabel: String
         if let w, let h {
-            sizeLabel = "图片 \(w)×\(h)"
+            sizeLabel = L10n.format("image.label_size", w, h)
         } else {
-            sizeLabel = "图片"
+            sizeLabel = L10n.t("image.label")
         }
 
         return ClipboardItem(
@@ -174,7 +174,7 @@ final class ClipboardStore: ObservableObject {
         if names.count == 1 {
             preview = names[0]
         } else {
-            preview = "\(names[0]) 等 \(names.count) 个文件"
+            preview = L10n.format("file.multiple", names[0], names.count)
         }
 
         return ClipboardItem(
@@ -249,7 +249,7 @@ final class ClipboardStore: ObservableObject {
         guard let full = loadFullText(for: item) else { return nil }
         if full.count <= maxChars { return full }
         let idx = full.index(full.startIndex, offsetBy: maxChars)
-        return String(full[..<idx]) + "\n…（共 \(item.textLength) 字，已截断预览）"
+        return String(full[..<idx]) + L10n.format("detail.truncated", item.textLength)
     }
 
     func loadThumbnail(for item: ClipboardItem, maxPixel: CGFloat = 64) -> NSImage? {

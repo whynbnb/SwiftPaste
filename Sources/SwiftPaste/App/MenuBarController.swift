@@ -141,6 +141,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
 
         let root = HistoryRootView(
             store: store,
+            prefs: AppPreferences.shared,
             onClose: { [weak self] in
                 self?.hidePanel()
             },
@@ -157,7 +158,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        panel.title = "SwiftPaste"
+        panel.title = L10n.t("app.name")
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
         panel.isFloatingPanel = true
@@ -200,14 +201,17 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         hidePanel()
         let menu = NSMenu()
 
-        let recordTitle = store.recordingEnabled ? "暂停记录" : "继续记录"
+        let recordTitle = store.recordingEnabled ? L10n.t("menu.pause") : L10n.t("menu.resume")
         menu.addItem(NSMenuItem(title: recordTitle, action: #selector(toggleRecording), keyEquivalent: ""))
-        menu.addItem(NSMenuItem(title: store.hotkeyEnabled ? "关闭快捷键 ⌘⇧C" : "开启快捷键 ⌘⇧C",
-                                action: #selector(toggleHotkey), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(
+            title: store.hotkeyEnabled ? L10n.t("menu.hotkey.off") : L10n.t("menu.hotkey.on"),
+            action: #selector(toggleHotkey),
+            keyEquivalent: ""
+        ))
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "清空历史", action: #selector(clearHistory), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: L10n.t("menu.clear"), action: #selector(clearHistory), keyEquivalent: ""))
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "退出", action: #selector(quit), keyEquivalent: "q"))
+        menu.addItem(NSMenuItem(title: L10n.t("action.quit"), action: #selector(quit), keyEquivalent: "q"))
 
         for item in menu.items {
             item.target = self

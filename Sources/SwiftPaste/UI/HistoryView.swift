@@ -3,12 +3,39 @@ import AppKit
 
 struct HistoryRootView: View {
     @ObservedObject var store: ClipboardStore
+    @ObservedObject var prefs: AppPreferences
     var onClose: () -> Void
     var onHoverItem: ((ClipboardItem?) -> Void)? = nil
 
     @State private var hoveredItemID: UUID?
+    @State private var showSettings = false
 
     var body: some View {
+        Group {
+            if showSettings {
+                SettingsView(store: store, prefs: prefs) {
+                    showSettings = false
+                }
+            } else {
+                historyContent
+            }
+        }
+        .frame(width: 360, height: 440)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .id(prefs.localizationRevision)
+        .onDisappear {
+            hoveredItemID = nil
+            onHoverItem?(nil)
+        }
+        .onChange(of: showSettings) { open in
+            if open {
+                hoveredItemID = nil
+                onHoverItem?(nil)
+            }
+        }
+    }
+
+    private var historyContent: some View {
         VStack(spacing: 0) {
             header
             Divider()
@@ -20,32 +47,35 @@ struct HistoryRootView: View {
             Divider()
             footer
         }
-        .frame(width: 360, height: 440)
-        .background(Color(nsColor: .windowBackgroundColor))
-        .onDisappear {
-            hoveredItemID = nil
-            onHoverItem?(nil)
-        }
     }
 
     private var header: some View {
         HStack(spacing: 8) {
             Image(systemName: "doc.on.clipboard")
                 .foregroundStyle(.secondary)
-            Text("剪切板历史")
+            Text(L10n.t("app.title"))
                 .font(.headline)
             Spacer()
             Toggle(isOn: Binding(
                 get: { store.recordingEnabled },
                 set: { store.setRecordingEnabled($0) }
             )) {
-                Text(store.recordingEnabled ? "记录中" : "已暂停")
+                Text(store.recordingEnabled ? L10n.t("recording.on") : L10n.t("recording.off"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             .toggleStyle(.switch)
             .controlSize(.mini)
-            .help("临时停用/启用剪切板记录")
+            .help(L10n.t("recording.help"))
+
+            Button {
+                showSettings = true
+            } label: {
+                Image(systemName: "gearshape")
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help(L10n.t("action.settings"))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
@@ -56,12 +86,12 @@ struct HistoryRootView: View {
             Image(systemName: "clipboard")
                 .font(.system(size: 36))
                 .foregroundStyle(.tertiary)
-            Text("暂无记录")
+            Text(L10n.t("empty.title"))
                 .foregroundStyle(.secondary)
-            Text("复制文字、图片或文件后会出现在这里")
+            Text(L10n.t("empty.hint"))
                 .font(.caption)
                 .foregroundStyle(.tertiary)
-            Text("悬停条目查看详情")
+            Text(L10n.t("empty.hover"))
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
         }
@@ -97,11 +127,11 @@ struct HistoryRootView: View {
 
     private var footer: some View {
         HStack {
-            Toggle("快捷键 ⌘⇧C", isOn: $store.hotkeyEnabled)
+            Toggle(L10n.t("hotkey.toggle"), isOn: $store.hotkeyEnabled)
                 .toggleStyle(.checkbox)
                 .font(.caption)
             Spacer()
-            Button("清空") {
+            Button(L10n.t("action.clear")) {
                 hoveredItemID = nil
                 onHoverItem?(nil)
                 store.clearAll()
@@ -109,7 +139,7 @@ struct HistoryRootView: View {
             .font(.caption)
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
-            Button("关闭") {
+            Button(L10n.t("action.close")) {
                 onClose()
             }
             .font(.caption)
@@ -149,7 +179,7 @@ struct HistoryRow: View {
                     .foregroundStyle(.tertiary)
             }
             .buttonStyle(.plain)
-            .help("删除")
+            .help(L10n.t("action.delete"))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -165,8 +195,8 @@ struct HistoryRow: View {
             }
         }
         .contextMenu {
-            Button("粘贴", action: onPaste)
-            Button("删除", role: .destructive, action: onDelete)
+            Button(L10n.t("action.paste"), action: onPaste)
+            Button(L10n.t("action.delete"), role: .destructive, action: onDelete)
         }
         .task(id: item.id) {
             guard item.type == .image else {
@@ -207,14 +237,14 @@ struct HistoryRow: View {
         let time = item.createdAt.formatted(date: .omitted, time: .shortened)
         switch item.type {
         case .text:
-            return "文字 · \(item.textLength) 字 · \(time)"
+            return L10n.format("row.text", item.textLength, time)
         case .image:
             if let w = item.imagePixelWidth, let h = item.imagePixelHeight {
-                return "图片 · \(w)×\(h) · \(time)"
+                return L10n.format("row.image", "\(w)×\(h)", time)
             }
-            return "图片 · \(time)"
+            return L10n.format("row.image_plain", time)
         case .file:
-            return "文件 · \(item.filePaths.count) 项 · \(time)"
+            return L10n.format("row.file", item.filePaths.count, time)
         }
     }
 }
@@ -222,6 +252,7 @@ struct HistoryRow: View {
 struct ItemDetailPane: View {
     let item: ClipboardItem
     @ObservedObject var store: ClipboardStore
+    @ObservedObject private var prefs = AppPreferences.shared
 
     @State private var textBody: String?
     @State private var previewImage: NSImage?
@@ -249,6 +280,7 @@ struct ItemDetailPane: View {
         }
         .padding(12)
         .frame(width: 300, height: 380)
+        .id(prefs.localizationRevision)
         .task(id: item.id) {
             await loadDetail()
         }
@@ -268,7 +300,7 @@ struct ItemDetailPane: View {
             } else if isLoading {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                placeholder("无法加载文字")
+                placeholder(L10n.t("detail.missing_text"))
             }
         case .image:
             if let previewImage {
@@ -280,7 +312,7 @@ struct ItemDetailPane: View {
             } else if isLoading {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                placeholder(loadFailed ? "图片文件缺失或损坏" : "无预览")
+                placeholder(loadFailed ? L10n.t("detail.missing_image") : L10n.t("detail.no_preview"))
             }
         case .file:
             ScrollView {
@@ -312,13 +344,13 @@ struct ItemDetailPane: View {
         var parts: [String] = []
         switch item.type {
         case .text:
-            parts.append("\(item.textLength) 字")
+            parts.append(L10n.format("detail.chars", item.textLength))
         case .image:
             if let w = item.imagePixelWidth, let h = item.imagePixelHeight {
                 parts.append("\(w)×\(h)")
             }
         case .file:
-            parts.append("\(item.filePaths.count) 个文件")
+            parts.append(L10n.format("detail.files_count", item.filePaths.count))
         }
         if let byteSize {
             parts.append(Self.formatBytes(byteSize))
@@ -337,9 +369,9 @@ struct ItemDetailPane: View {
 
     private var typeTitle: String {
         switch item.type {
-        case .text: return "文字详情"
-        case .image: return "图片预览"
-        case .file: return "文件路径"
+        case .text: return L10n.t("detail.text")
+        case .image: return L10n.t("detail.image")
+        case .file: return L10n.t("detail.file")
         }
     }
 

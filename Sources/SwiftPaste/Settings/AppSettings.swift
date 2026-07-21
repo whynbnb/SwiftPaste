@@ -1,4 +1,61 @@
 import Foundation
+import AppKit
+
+enum AppLanguage: String, CaseIterable, Identifiable {
+    case system
+    case zhHans
+    case en
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .system: return L10n.t("lang.system")
+        case .zhHans: return "简体中文"
+        case .en: return "English"
+        }
+    }
+
+    /// Resolved language code used for string lookup.
+    var resolvedCode: String {
+        switch self {
+        case .zhHans: return "zh-Hans"
+        case .en: return "en"
+        case .system:
+            let preferred = Locale.preferredLanguages.first ?? "en"
+            if preferred.hasPrefix("zh") { return "zh-Hans" }
+            return "en"
+        }
+    }
+}
+
+enum AppTheme: String, CaseIterable, Identifiable {
+    case system
+    case light
+    case dark
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .system: return L10n.t("theme.system")
+        case .light: return L10n.t("theme.light")
+        case .dark: return L10n.t("theme.dark")
+        }
+    }
+
+    var nsAppearance: NSAppearance? {
+        switch self {
+        case .system: return nil
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
+        }
+    }
+
+    func apply() {
+        NSApp.appearance = nsAppearance
+    }
+}
 
 enum AppSettings {
     private static let defaults = UserDefaults.standard
@@ -8,6 +65,8 @@ enum AppSettings {
         static let hotkeyEnabled = "hotkeyEnabled"
         static let maxItems = "maxItems"
         static let largeTextThreshold = "largeTextThreshold"
+        static let language = "appLanguage"
+        static let theme = "appTheme"
     }
 
     static var recordingEnabled: Bool {
@@ -26,7 +85,6 @@ enum AppSettings {
         set { defaults.set(newValue, forKey: Key.hotkeyEnabled) }
     }
 
-    /// Keep history short to cap memory + disk.
     static var maxItems: Int {
         get {
             let v = defaults.integer(forKey: Key.maxItems)
@@ -35,12 +93,29 @@ enum AppSettings {
         set { defaults.set(newValue, forKey: Key.maxItems) }
     }
 
-    /// Text longer than this is never kept in RAM (only on disk).
     static var largeTextThreshold: Int {
         get {
             let v = defaults.integer(forKey: Key.largeTextThreshold)
             return v > 0 ? v : 256
         }
         set { defaults.set(newValue, forKey: Key.largeTextThreshold) }
+    }
+
+    static var language: AppLanguage {
+        get {
+            guard let raw = defaults.string(forKey: Key.language),
+                  let value = AppLanguage(rawValue: raw) else { return .system }
+            return value
+        }
+        set { defaults.set(newValue.rawValue, forKey: Key.language) }
+    }
+
+    static var theme: AppTheme {
+        get {
+            guard let raw = defaults.string(forKey: Key.theme),
+                  let value = AppTheme(rawValue: raw) else { return .system }
+            return value
+        }
+        set { defaults.set(newValue.rawValue, forKey: Key.theme) }
     }
 }

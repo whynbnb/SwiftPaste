@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { @MainActor in
             let store = ClipboardStore.shared
             store.bootstrap()
+            AppPreferences.shared.bootstrap()
             self.menuBar = MenuBarController(store: store)
             self.monitor.start()
             self.hotkey.onTrigger = { [weak self] in
