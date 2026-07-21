@@ -15,7 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.monitor.start()
             self.hotkey.onTrigger = { [weak self] in
                 Task { @MainActor in
-                    self?.menuBar?.togglePanel()
+                    self?.menuBar?.togglePanel(anchor: .mouseCursor)
                 }
             }
             self.hotkey.applyFromSettings()

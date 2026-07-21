@@ -40,17 +40,27 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         }
     }
 
-    func togglePanel() {
+    enum PanelAnchor {
+        case statusItem
+        case mouseCursor
+    }
+
+    func togglePanel(anchor: PanelAnchor = .statusItem) {
         if let panel, panel.isVisible {
             hidePanel()
         } else {
-            showPanel()
+            showPanel(anchor: anchor)
         }
     }
 
-    func showPanel() {
+    func showPanel(anchor: PanelAnchor = .statusItem) {
         let panel = ensurePanel()
-        positionPanel(panel)
+        switch anchor {
+        case .statusItem:
+            positionPanelNearStatusItem(panel)
+        case .mouseCursor:
+            positionPanelNearMouse(panel)
+        }
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         installDismissMonitors()
@@ -174,10 +184,10 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         return panel
     }
 
-    private func positionPanel(_ panel: NSPanel) {
+    private func positionPanelNearStatusItem(_ panel: NSPanel) {
         guard let button = statusItem.button,
               let buttonWindow = button.window else {
-            panel.center()
+            positionPanelNearMouse(panel)
             return
         }
         let buttonRect = button.convert(button.bounds, to: nil)
@@ -187,14 +197,50 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             x: screenRect.midX - size.width / 2,
             y: screenRect.minY - size.height - 6
         )
-        if let screen = buttonWindow.screen ?? NSScreen.main {
-            let visible = screen.visibleFrame
-            origin.x = min(max(origin.x, visible.minX + 8), visible.maxX - size.width - 8)
-            if origin.y < visible.minY {
-                origin.y = screenRect.maxY + 6
+        let screen = buttonWindow.screen ?? screenContaining(screenRect.origin) ?? NSScreen.main
+        if let screen {
+            origin = clampOrigin(origin, size: size, in: screen.visibleFrame)
+            if origin.y < screen.visibleFrame.minY {
+                origin.y = min(screenRect.maxY + 6, screen.visibleFrame.maxY - size.height - 8)
             }
         }
         panel.setFrame(NSRect(origin: origin, size: size), display: true)
+    }
+
+    /// Place panel near the mouse/cursor for hotkey invocation.
+    private func positionPanelNearMouse(_ panel: NSPanel) {
+        let mouse = NSEvent.mouseLocation
+        let size = panel.frame.size
+        // Prefer just below-right of the cursor; flip if needed.
+        var origin = NSPoint(
+            x: mouse.x + 12,
+            y: mouse.y - size.height - 12
+        )
+        let screen = screenContaining(mouse) ?? NSScreen.main
+        if let screen {
+            let visible = screen.visibleFrame
+            // If not enough room below, place above the cursor.
+            if origin.y < visible.minY + 8 {
+                origin.y = mouse.y + 12
+            }
+            // If not enough room to the right, place to the left.
+            if origin.x + size.width > visible.maxX - 8 {
+                origin.x = mouse.x - size.width - 12
+            }
+            origin = clampOrigin(origin, size: size, in: visible)
+        }
+        panel.setFrame(NSRect(origin: origin, size: size), display: true)
+    }
+
+    private func clampOrigin(_ origin: NSPoint, size: NSSize, in visible: NSRect) -> NSPoint {
+        var o = origin
+        o.x = min(max(o.x, visible.minX + 8), max(visible.minX + 8, visible.maxX - size.width - 8))
+        o.y = min(max(o.y, visible.minY + 8), max(visible.minY + 8, visible.maxY - size.height - 8))
+        return o
+    }
+
+    private func screenContaining(_ point: NSPoint) -> NSScreen? {
+        NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) }
     }
 
     private func showContextMenu() {
