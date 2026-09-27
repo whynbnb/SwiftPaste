@@ -13,11 +13,25 @@
 
 ## 运行
 
+### Swift Package Manager
+
 ```bash
 cd SwiftPaste
 swift build -c release
 .build/release/SwiftPaste
 ```
+
+### Xcode
+
+直接打开 `SwiftPaste.xcodeproj`，选择 `SwiftPaste` scheme 运行即可，产物是标准的 `SwiftPaste.app`（`LSUIElement`，无 Dock 图标）。
+
+工程由 [XcodeGen](https://github.com/yonaskolb/XcodeGen) 从 `project.yml` 生成；修改源码目录后如需重建：
+
+```bash
+xcodegen generate
+```
+
+`Sources/` 与 `Package.swift` 保持单一事实来源，两种方式编译同一份代码，互不影响。
 
 首次运行若被系统拦截，请到「系统设置 → 隐私与安全性」允许。
 
