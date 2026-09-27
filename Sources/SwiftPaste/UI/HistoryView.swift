@@ -42,7 +42,7 @@ struct HistoryRootView: View {
                 mainContent
             }
         }
-        .frame(width: PanelMetrics.width, height: PanelMetrics.height)
+        .frame(width: PanelMetrics.width, height: prefs.panelDensity.panelHeight)
         .id(prefs.localizationRevision)
         .onDisappear {
             hoveredItemID = nil

@@ -68,6 +68,7 @@ enum AppSettings {
         static let largeTextThreshold = "largeTextThreshold"
         static let language = "appLanguage"
         static let theme = "appTheme"
+        static let panelDensity = "panelDensity"
     }
 
     static var recordingEnabled: Bool {
@@ -126,5 +127,40 @@ enum AppSettings {
             return value
         }
         set { defaults.set(newValue.rawValue, forKey: Key.theme) }
+    }
+
+    static var panelDensity: PanelDensity {
+        get {
+            guard let raw = defaults.string(forKey: Key.panelDensity),
+                  let value = PanelDensity(rawValue: raw) else { return .compact }
+            return value
+        }
+        set { defaults.set(newValue.rawValue, forKey: Key.panelDensity) }
+    }
+}
+
+/// How much of the list the panel shows at once.
+enum PanelDensity: String, CaseIterable, Identifiable {
+    case compact
+    case regular
+    case large
+
+    var id: String { rawValue }
+
+    /// Height of the panel for this density.
+    var panelHeight: CGFloat {
+        switch self {
+        case .compact: return 500
+        case .regular: return 620
+        case .large: return 740
+        }
+    }
+
+    var displayName: String {
+        switch self {
+        case .compact: return L10n.t("panel_size.compact")
+        case .regular: return L10n.t("panel_size.regular")
+        case .large: return L10n.t("panel_size.large")
+        }
     }
 }

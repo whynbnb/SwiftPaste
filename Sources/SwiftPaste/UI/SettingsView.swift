@@ -97,6 +97,19 @@ struct SettingsView: View {
                 .pickerStyle(.segmented)
                 .frame(maxWidth: 230)
             }
+
+            Divider().opacity(0.4)
+
+            labeledRow(L10n.t("settings.panel_size")) {
+                Picker("", selection: $prefs.panelDensity) {
+                    ForEach(PanelDensity.allCases) { density in
+                        Text(density.displayName).tag(density)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 230)
+            }
         }
     }
 

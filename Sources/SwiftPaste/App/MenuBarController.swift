@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Combine
 
 @MainActor
 final class MenuBarController: NSObject, NSWindowDelegate {
@@ -11,6 +12,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     private var localKeyMonitor: Any?
     private var localMouseMonitor: Any?
     private var globalMouseMonitor: Any?
+    private var panelDensityCancellable: AnyCancellable?
 
     init(store: ClipboardStore) {
         self.store = store
@@ -26,6 +28,31 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             button.target = self
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
+
+        panelDensityCancellable = AppPreferences.shared.$panelDensity
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                Task { @MainActor in self?.applyPanelDensity() }
+            }
+    }
+
+    /// Resize the visible panel when the density setting changes, keeping its top edge.
+    private func applyPanelDensity() {
+        guard let panel else { return }
+        let height = AppPreferences.shared.panelDensity.panelHeight
+        var frame = panel.frame
+        guard abs(frame.height - height) > 0.5 else { return }
+        let top = frame.maxY
+        frame.size.height = height
+        frame.origin.y = top - height
+        if let screen = panel.screen ?? NSScreen.main {
+            let visible = screen.visibleFrame
+            let minY = visible.minY + 8
+            let maxY = max(minY, visible.maxY - height - 8)
+            frame.origin.y = min(max(frame.origin.y, minY), maxY)
+        }
+        panel.setFrame(frame, display: true, animate: true)
     }
 
     @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
@@ -153,7 +180,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     private func ensurePanel() -> NSPanel {
         if let panel { return panel }
 
-        let size = NSSize(width: PanelMetrics.width, height: PanelMetrics.height)
+        let size = NSSize(width: PanelMetrics.width, height: AppPreferences.shared.panelDensity.panelHeight)
         let root = HistoryRootView(
             store: store,
             prefs: AppPreferences.shared,

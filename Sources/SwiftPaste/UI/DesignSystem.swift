@@ -4,7 +4,6 @@ import AppKit
 /// Shared visual constants for the panel and detail popover.
 enum PanelMetrics {
     static let width: CGFloat = 380
-    static let height: CGFloat = 500
     /// Fallback system window corner radius (titled windows report their own).
     static let cornerRadius: CGFloat = 16
     static let detailWidth: CGFloat = 320
