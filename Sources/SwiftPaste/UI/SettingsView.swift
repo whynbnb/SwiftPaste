@@ -82,7 +82,7 @@ struct SettingsView: View {
                 }
                 .labelsHidden()
                 .pickerStyle(.menu)
-                .frame(maxWidth: 170)
+                .frame(maxWidth: 170, alignment: .trailing)
             }
 
             Divider().opacity(0.4)
@@ -94,8 +94,8 @@ struct SettingsView: View {
                     }
                 }
                 .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 230)
+                .pickerStyle(.menu)
+                .frame(maxWidth: 170, alignment: .trailing)
             }
 
             Divider().opacity(0.4)
@@ -108,7 +108,7 @@ struct SettingsView: View {
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
-                .frame(maxWidth: 230)
+                .frame(maxWidth: 230, alignment: .trailing)
             }
 
             Divider().opacity(0.4)
@@ -121,7 +121,7 @@ struct SettingsView: View {
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
-                .frame(maxWidth: 230)
+                .frame(maxWidth: 230, alignment: .trailing)
             }
 
             Divider().opacity(0.4)
@@ -234,7 +234,7 @@ struct SettingsView: View {
                 }
                 .labelsHidden()
                 .pickerStyle(.menu)
-                .frame(maxWidth: 120)
+                .frame(maxWidth: 120, alignment: .trailing)
             }
         }
     }
