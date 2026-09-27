@@ -7,6 +7,10 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     private let statusItem: NSStatusItem
     private let store: ClipboardStore
     private let router = PanelRouter()
+
+    private static var appVersion: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0"
+    }
     private var panel: NSPanel?
     private var detailPopover: NSPopover?
     private var hoveredItemID: UUID?
@@ -438,20 +442,35 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     private func showContextMenu() {
         hidePanel()
         let menu = NSMenu()
+        // Manage enablement ourselves so the launch-at-login item can be shown
+        // disabled in builds that don't support it (SwiftPM).
+        menu.autoenablesItems = false
 
-        let recordTitle = store.recordingEnabled ? L10n.t("menu.pause") : L10n.t("menu.resume")
-        menu.addItem(NSMenuItem(title: recordTitle, action: #selector(toggleRecording), keyEquivalent: ""))
-        menu.addItem(NSMenuItem(
-            title: store.hotkeyEnabled ? L10n.t("menu.hotkey.off") : L10n.t("menu.hotkey.on"),
-            action: #selector(toggleHotkey),
+        let recordItem = NSMenuItem(
+            title: L10n.t("settings.recording"),
+            action: #selector(toggleRecording),
             keyEquivalent: ""
-        ))
+        )
+        recordItem.state = store.recordingEnabled ? .on : .off
+        menu.addItem(recordItem)
+
+        let loginItem = NSMenuItem(
+            title: L10n.t("settings.launch_at_login"),
+            action: #selector(toggleLaunchAtLogin),
+            keyEquivalent: ""
+        )
+        loginItem.state = LaunchAtLogin.status.isOn ? .on : .off
+        loginItem.isEnabled = LaunchAtLogin.isSupported
+        menu.addItem(loginItem)
+
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: L10n.t("menu.clear"), action: #selector(clearHistory), keyEquivalent: ""))
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: L10n.t("about.menu"), action: #selector(showAbout), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: L10n.t("action.settings"), action: #selector(showSettings), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: L10n.format("about.menu", Self.appVersion), action: #selector(showAbout), keyEquivalent: ""))
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: L10n.t("action.quit"), action: #selector(quit), keyEquivalent: "q"))
+        menu.addItem(NSMenuItem(title: L10n.t("menu.restart"), action: #selector(restart), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: L10n.t("action.quit"), action: #selector(quit), keyEquivalent: ""))
 
         for item in menu.items {
             item.target = self
@@ -467,8 +486,9 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         store.setRecordingEnabled(!store.recordingEnabled)
     }
 
-    @objc private func toggleHotkey() {
-        store.hotkeyEnabled.toggle()
+    @objc private func toggleLaunchAtLogin() {
+        let prefs = AppPreferences.shared
+        prefs.setLaunchAtLogin(!prefs.launchAtLogin.isOn)
     }
 
     @objc private func clearHistory() {
@@ -478,6 +498,30 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     @objc private func showAbout() {
         router.route = .about
         showPanel()
+    }
+
+    @objc private func showSettings() {
+        router.route = .settings
+        showPanel()
+    }
+
+    @objc private func restart() {
+        AppLog.shared.log("restart requested")
+        let bundleURL = Bundle.main.bundleURL
+        if bundleURL.pathExtension == "app" {
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.createsNewApplicationInstance = true
+            NSWorkspace.shared.openApplication(at: bundleURL, configuration: configuration) { _, _ in
+                Task { @MainActor in NSApp.terminate(nil) }
+            }
+        } else {
+            // SwiftPM bare executable: relaunch the same binary, then exit.
+            let executable = Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])
+            let process = Process()
+            process.executableURL = executable
+            try? process.run()
+            NSApp.terminate(nil)
+        }
     }
 
     @objc private func quit() {
