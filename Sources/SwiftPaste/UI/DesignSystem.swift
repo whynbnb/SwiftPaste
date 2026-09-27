@@ -124,7 +124,10 @@ private final class ScrollAnchorView: NSView {
     var onReady: (@MainActor () -> Void)?
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        onReady?()
+        guard window != nil else { return }
+        // AppKit calls this while SwiftUI is committing the view tree; defer so we
+        // don't mutate state during the update pass.
+        Task { @MainActor [weak self] in self?.onReady?() }
     }
 }
 
@@ -166,6 +169,7 @@ struct ScrollInfoReader: NSViewRepresentable {
         private var hideTask: Task<Void, Never>?
         private var retries = 0
         private var isStopped = false
+        private var publishScheduled = false
 
         init(info: Binding<ScrollInfo>) { self.info = info }
 
@@ -196,12 +200,13 @@ struct ScrollInfoReader: NSViewRepresentable {
                 }
                 observeDocument(of: scrollView)
             }
-            publish()
+            publishSoon()
         }
 
         func stop() {
             isStopped = true
             hideTask?.cancel()
+            publishScheduled = false
             if let clipObserver { NotificationCenter.default.removeObserver(clipObserver) }
             if let docObserver { NotificationCenter.default.removeObserver(docObserver) }
             clipObserver = nil
@@ -217,7 +222,19 @@ struct ScrollInfoReader: NSViewRepresentable {
                 object: doc,
                 queue: .main
             ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.publish() }
+                MainActor.assumeIsolated { self?.publishSoon() }
+            }
+        }
+
+        /// Coalesces and defers the state write to the next runloop turn so we
+        /// never mutate SwiftUI state during a view update.
+        private func publishSoon() {
+            guard !isStopped, !publishScheduled else { return }
+            publishScheduled = true
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.publishScheduled = false
+                self.publish()
             }
         }
 
