@@ -5,6 +5,7 @@ struct SettingsView: View {
     @ObservedObject var store: ClipboardStore
     @ObservedObject var prefs: AppPreferences
     var onBack: () -> Void
+    var onShowAbout: () -> Void
 
     @State private var confirmClearHistory = false
     @State private var confirmClearFavorites = false
@@ -20,6 +21,7 @@ struct SettingsView: View {
                     searchSection
                     dataSection
                     diagnosticsSection
+                    aboutRow
                 }
                 .padding(14)
             }
@@ -324,6 +326,27 @@ struct SettingsView: View {
             }
             .font(.system(size: 11))
         }
+    }
+
+    private var aboutRow: some View {
+        Button(action: onShowAbout) {
+            HStack(spacing: 10) {
+                Image(systemName: "info.circle")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                Text(L10n.t("about.title"))
+                    .font(.system(size: 12))
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .insetSurface(cornerRadius: 14, opacity: 0.05)
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 
     private func dataRow(title: String, subtitle: String, disabled: Bool, action: @escaping () -> Void) -> some View {

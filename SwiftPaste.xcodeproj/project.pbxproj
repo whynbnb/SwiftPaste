@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		092A4768C2F573F02DDD0C6F /* MenuBarController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E4183B1026A89045E7F8713 /* MenuBarController.swift */; };
 		412D15AAFE3C57CE4655E80F /* DiskStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = D96E1730FD9F45218110F3DE /* DiskStorage.swift */; };
+		456640CD382A92A80B346C53 /* PanelRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4F2CF2B6945E62C6EE21A1A /* PanelRouter.swift */; };
 		464CAEE1D2176222E6838401 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 92F82FE28755D908280CB6EF /* Assets.xcassets */; };
 		51F56144CC9621BD9FAA4161 /* HotkeyManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82165A5D4FB2B3E1FA885317 /* HotkeyManager.swift */; };
 		664753E33C2217E414FD72D3 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 531D765D6C769FB6C6400BFA /* SettingsView.swift */; };
@@ -21,6 +22,7 @@
 		ABB529AD76FFCCC57D0043EB /* ClipboardStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53EC45CDF434BBD6F2837DE1 /* ClipboardStore.swift */; };
 		CACAD983177C1A34E94898EA /* DesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51736926F33812E097707CC9 /* DesignSystem.swift */; };
 		CEA928C9E16803E5798EB881 /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = D84A8DF745EF84485CEC65A3 /* AppSettings.swift */; };
+		D0C93D77564619522C84DA28 /* AboutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7481ACDDCAB205F4C5FF342D /* AboutView.swift */; };
 		DE2E52A0BA6E78B4A169DD42 /* AppLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF99BADFD405C5FD66101E97 /* AppLog.swift */; };
 		E47A154E1F030921233200CA /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB1148769EE9059B7B6A9650 /* HistoryView.swift */; };
 		E98E9402387DC657244A4517 /* ClipboardItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6717E0B5732D999DD10528E /* ClipboardItem.swift */; };
@@ -33,6 +35,7 @@
 		531D765D6C769FB6C6400BFA /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		53EC45CDF434BBD6F2837DE1 /* ClipboardStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardStore.swift; sourceTree = "<group>"; };
 		54D91AE375D5F7841FDF46A7 /* ColorPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorPreview.swift; sourceTree = "<group>"; };
+		7481ACDDCAB205F4C5FF342D /* AboutView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutView.swift; sourceTree = "<group>"; };
 		82165A5D4FB2B3E1FA885317 /* HotkeyManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotkeyManager.swift; sourceTree = "<group>"; };
 		82AA0CF24FFB68275EB47582 /* L10n.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = L10n.swift; sourceTree = "<group>"; };
 		92F82FE28755D908280CB6EF /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -45,6 +48,7 @@
 		D84A8DF745EF84485CEC65A3 /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettings.swift; sourceTree = "<group>"; };
 		D96E1730FD9F45218110F3DE /* DiskStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiskStorage.swift; sourceTree = "<group>"; };
 		DC6E8988D9616C0839933EEB /* ClipboardMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardMonitor.swift; sourceTree = "<group>"; };
+		E4F2CF2B6945E62C6EE21A1A /* PanelRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelRouter.swift; sourceTree = "<group>"; };
 		E9AA203D5E885EA7717B3641 /* LaunchAtLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchAtLogin.swift; sourceTree = "<group>"; };
 		F6717E0B5732D999DD10528E /* ClipboardItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardItem.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -131,9 +135,11 @@
 		D5227A9DB19746D21634D706 /* UI */ = {
 			isa = PBXGroup;
 			children = (
+				7481ACDDCAB205F4C5FF342D /* AboutView.swift */,
 				54D91AE375D5F7841FDF46A7 /* ColorPreview.swift */,
 				51736926F33812E097707CC9 /* DesignSystem.swift */,
 				AB1148769EE9059B7B6A9650 /* HistoryView.swift */,
+				E4F2CF2B6945E62C6EE21A1A /* PanelRouter.swift */,
 				531D765D6C769FB6C6400BFA /* SettingsView.swift */,
 			);
 			path = UI;
@@ -225,6 +231,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D0C93D77564619522C84DA28 /* AboutView.swift in Sources */,
 				A6AFB9529E219E76D353C893 /* AppDelegate.swift in Sources */,
 				DE2E52A0BA6E78B4A169DD42 /* AppLog.swift in Sources */,
 				97252782D3DDF441C8A2F09A /* AppPreferences.swift in Sources */,
@@ -240,6 +247,7 @@
 				82E3017D9EDEFFC07A4D14C8 /* L10n.swift in Sources */,
 				F3CB5F5433FC2A226436ECF3 /* LaunchAtLogin.swift in Sources */,
 				092A4768C2F573F02DDD0C6F /* MenuBarController.swift in Sources */,
+				456640CD382A92A80B346C53 /* PanelRouter.swift in Sources */,
 				664753E33C2217E414FD72D3 /* SettingsView.swift in Sources */,
 				8F27879CF0A6456634381C4A /* main.swift in Sources */,
 			);
@@ -297,7 +305,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 1.0.0;
+				MARKETING_VERSION = 1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -363,7 +371,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 1.0.0;
+				MARKETING_VERSION = 1.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -392,7 +400,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.swiftpaste.SwiftPaste;
+				PRODUCT_BUNDLE_IDENTIFIER = me.whynbnb.SwiftPaste;
 				PRODUCT_NAME = SwiftPaste;
 				SDKROOT = macosx;
 				SWIFT_EMIT_LOC_STRINGS = NO;
@@ -416,7 +424,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.swiftpaste.SwiftPaste;
+				PRODUCT_BUNDLE_IDENTIFIER = me.whynbnb.SwiftPaste;
 				PRODUCT_NAME = SwiftPaste;
 				SDKROOT = macosx;
 				SWIFT_EMIT_LOC_STRINGS = NO;

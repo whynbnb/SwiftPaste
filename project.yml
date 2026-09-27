@@ -1,7 +1,7 @@
 name: SwiftPaste
 
 options:
-  bundleIdPrefix: com.swiftpaste
+  bundleIdPrefix: me.whynbnb
   createIntermediateGroups: true
   deploymentTarget:
     macOS: "15.0"
@@ -11,7 +11,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "1.0.0"
+    MARKETING_VERSION: "1.0"
     CURRENT_PROJECT_VERSION: "1"
     ALWAYS_SEARCH_USER_PATHS: NO
     CLANG_ENABLE_MODULES: YES
@@ -42,7 +42,7 @@ targets:
     settings:
       base:
         PRODUCT_NAME: SwiftPaste
-        PRODUCT_BUNDLE_IDENTIFIER: com.swiftpaste.SwiftPaste
+        PRODUCT_BUNDLE_IDENTIFIER: me.whynbnb.SwiftPaste
         INFOPLIST_FILE: Support/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

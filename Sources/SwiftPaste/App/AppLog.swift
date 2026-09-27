@@ -12,7 +12,7 @@ final class AppLog: @unchecked Sendable {
 
     let fileURL: URL
 
-    private let queue = DispatchQueue(label: "com.swiftpaste.log", qos: .utility)
+    private let queue = DispatchQueue(label: "me.whynbnb.SwiftPaste.log", qos: .utility)
     private let lock = NSLock()
     private var enabled: Bool
 

@@ -12,7 +12,7 @@ final class DiskStorage: @unchecked Sendable {
     private let indexURL: URL
     private let favoritesURL: URL
     private let fileManager = FileManager.default
-    private let ioQueue = DispatchQueue(label: "com.swiftpaste.disk", qos: .utility)
+    private let ioQueue = DispatchQueue(label: "me.whynbnb.SwiftPaste.disk", qos: .utility)
 
     private init() {
         let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!

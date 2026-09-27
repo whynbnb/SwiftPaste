@@ -6,6 +6,7 @@ import Combine
 final class MenuBarController: NSObject, NSWindowDelegate {
     private let statusItem: NSStatusItem
     private let store: ClipboardStore
+    private let router = PanelRouter()
     private var panel: NSPanel?
     private var detailPopover: NSPopover?
     private var hoveredItemID: UUID?
@@ -286,6 +287,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         let root = HistoryRootView(
             store: store,
             prefs: AppPreferences.shared,
+            router: router,
             onClose: { [weak self] in
                 self?.hidePanel()
             },
@@ -447,6 +449,8 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: L10n.t("menu.clear"), action: #selector(clearHistory), keyEquivalent: ""))
         menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: L10n.t("about.menu"), action: #selector(showAbout), keyEquivalent: ""))
+        menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: L10n.t("action.quit"), action: #selector(quit), keyEquivalent: "q"))
 
         for item in menu.items {
@@ -469,6 +473,11 @@ final class MenuBarController: NSObject, NSWindowDelegate {
 
     @objc private func clearHistory() {
         store.clearAll()
+    }
+
+    @objc private func showAbout() {
+        router.route = .about
+        showPanel()
     }
 
     @objc private func quit() {

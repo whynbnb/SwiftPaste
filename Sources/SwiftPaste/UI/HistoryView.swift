@@ -25,20 +25,27 @@ enum MainTab: String, CaseIterable, Identifiable {
 struct HistoryRootView: View {
     @ObservedObject var store: ClipboardStore
     @ObservedObject var prefs: AppPreferences
+    @ObservedObject var router: PanelRouter
     var onClose: () -> Void
     var onHoverItem: ((ClipboardItem?) -> Void)? = nil
 
     @State private var hoveredItemID: UUID?
-    @State private var showSettings = false
     @State private var selectedTab: MainTab = .history
 
     var body: some View {
         Group {
-            if showSettings {
-                SettingsView(store: store, prefs: prefs) {
-                    showSettings = false
+            switch router.route {
+            case .settings:
+                SettingsView(store: store, prefs: prefs, onBack: {
+                    router.route = .main
+                }, onShowAbout: {
+                    router.route = .about
+                })
+            case .about:
+                AboutView {
+                    router.route = .main
                 }
-            } else {
+            case .main:
                 mainContent
             }
         }
@@ -48,8 +55,8 @@ struct HistoryRootView: View {
             hoveredItemID = nil
             onHoverItem?(nil)
         }
-        .onChange(of: showSettings) { _, open in
-            if open {
+        .onChange(of: router.route) { _, route in
+            if route != .main {
                 hoveredItemID = nil
                 onHoverItem?(nil)
             }
@@ -87,11 +94,18 @@ struct HistoryRootView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Image(systemName: "doc.on.clipboard")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 28, height: 28)
-                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            Button {
+                router.route = .about
+            } label: {
+                Image(systemName: "doc.on.clipboard")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, height: 28)
+                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .help(L10n.t("about.title"))
 
             Text(L10n.t("app.title"))
                 .font(.system(size: 14, weight: .semibold))
@@ -127,7 +141,7 @@ struct HistoryRootView: View {
             .help(L10n.t("settings.hover_preview"))
 
             Button {
-                showSettings = true
+                router.route = .settings
             } label: {
                 Image(systemName: "gearshape")
                     .font(.system(size: 13, weight: .medium))
