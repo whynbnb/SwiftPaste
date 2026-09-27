@@ -408,6 +408,7 @@ struct HistoryRow: View {
     var onHover: () -> Void
 
     @State private var thumb: NSImage?
+    @State private var swatch: NSColor?
     @State private var hovering = false
 
     private var favorited: Bool {
@@ -465,6 +466,9 @@ struct HistoryRow: View {
             }
         }
         .task(id: item.id) {
+            swatch = (item.type == .text)
+                ? ColorMatcher.color(from: item.preview)
+                : nil
             guard style == .detailed, item.type == .image else {
                 thumb = nil
                 return
@@ -478,7 +482,9 @@ struct HistoryRow: View {
 
     @ViewBuilder
     private var leading: some View {
-        if isSingleLine {
+        if let swatch {
+            ColorSwatch(color: swatch, size: iconSize)
+        } else if isSingleLine {
             Image(systemName: Palette.symbol(for: item.type))
                 .font(.system(size: iconSize * 0.6, weight: .semibold))
                 .foregroundStyle(Palette.accent(for: item.type))
@@ -611,11 +617,15 @@ struct ItemDetailPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                IconTile(
-                    systemName: typeIcon,
-                    color: Palette.accent(for: item.type),
-                    size: 26
-                )
+                if let swatch {
+                    ColorSwatch(color: swatch, size: 26)
+                } else {
+                    IconTile(
+                        systemName: typeIcon,
+                        color: Palette.accent(for: item.type),
+                        size: 26
+                    )
+                }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(typeTitle)
                         .font(.system(size: 13, weight: .semibold))
@@ -653,7 +663,19 @@ struct ItemDetailPane: View {
     private var content: some View {
         switch item.type {
         case .text:
-            if let textBody {
+            if let swatch {
+                VStack(spacing: 12) {
+                    ColorSwatch(color: swatch, size: 132)
+                    if let textBody {
+                        Text(textBody)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .multilineTextAlignment(.center)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let textBody {
                 ThinScrollView {
                     Text(textBody)
                         .font(.system(size: 12, design: .monospaced))
@@ -725,6 +747,11 @@ struct ItemDetailPane: View {
 
     private var typeIcon: String {
         Palette.symbol(for: item.type)
+    }
+
+    private var swatch: NSColor? {
+        guard item.type == .text else { return nil }
+        return ColorMatcher.color(from: item.preview)
     }
 
     private var typeTitle: String {
