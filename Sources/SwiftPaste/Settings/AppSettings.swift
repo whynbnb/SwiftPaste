@@ -69,6 +69,7 @@ enum AppSettings {
         static let language = "appLanguage"
         static let theme = "appTheme"
         static let panelDensity = "panelDensity"
+        static let rowStyle = "rowStyle"
     }
 
     static var recordingEnabled: Bool {
@@ -136,6 +137,32 @@ enum AppSettings {
             return value
         }
         set { defaults.set(newValue.rawValue, forKey: Key.panelDensity) }
+    }
+
+    static var rowStyle: RowStyle {
+        get {
+            guard let raw = defaults.string(forKey: Key.rowStyle),
+                  let value = RowStyle(rawValue: raw) else { return .detailed }
+            return value
+        }
+        set { defaults.set(newValue.rawValue, forKey: Key.rowStyle) }
+    }
+}
+
+/// How much detail each clipboard row shows.
+enum RowStyle: String, CaseIterable, Identifiable {
+    case detailed
+    case compact
+    case dense
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .detailed: return L10n.t("row_style.detailed")
+        case .compact: return L10n.t("row_style.compact")
+        case .dense: return L10n.t("row_style.dense")
+        }
     }
 }
 

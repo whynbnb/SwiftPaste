@@ -158,7 +158,8 @@ struct HistoryRootView: View {
                     store: store,
                     isHighlighted: false,
                     showsDelete: false,
-                    showsFavorite: prefs.favoritesEnabled
+                    showsFavorite: prefs.favoritesEnabled,
+                    style: prefs.rowStyle
                 ) {
                     store.paste(item)
                     onClose()
@@ -324,7 +325,8 @@ struct HistoryRootView: View {
                         store: store,
                         isHighlighted: hoveredItemID == item.id,
                         showsDelete: allowsDelete,
-                        showsFavorite: prefs.favoritesEnabled
+                        showsFavorite: prefs.favoritesEnabled,
+                        style: prefs.rowStyle
                     ) {
                         store.paste(item)
                         onClose()
@@ -399,6 +401,7 @@ struct HistoryRow: View {
     var isHighlighted: Bool
     var showsDelete: Bool = true
     var showsFavorite: Bool = true
+    var style: RowStyle = .detailed
     var onPaste: () -> Void
     var onDelete: () -> Void
     var onFavorite: () -> Void
@@ -412,46 +415,34 @@ struct HistoryRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
-            iconTile
+        HStack(spacing: horizontalSpacing) {
+            leading
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.preview)
-                    .lineLimit(2)
-                    .font(.system(size: 12.5))
-                Text(subtitle)
-                    .font(.system(size: 10))
+            if isSingleLine {
+                Text(compactTitle)
+                    .lineLimit(1)
+                    .font(.system(size: titleFontSize))
+                Spacer(minLength: 4)
+                Text(shortTime)
+                    .font(.system(size: metaFontSize))
                     .foregroundStyle(.tertiary)
-            }
-
-            Spacer(minLength: 4)
-
-            if showsFavorite {
-                Button(action: onFavorite) {
-                    Image(systemName: favorited ? "star.fill" : "star")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(favorited ? Color.yellow : Color.secondary.opacity(0.55))
-                        .frame(width: 22, height: 22)
-                        .contentShape(Rectangle())
+            } else {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.preview)
+                        .lineLimit(2)
+                        .font(.system(size: 12.5))
+                    Text(subtitle)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
                 }
-                .buttonStyle(.plain)
-                .help(favorited ? L10n.t("action.unfavorite") : L10n.t("action.favorite"))
+                Spacer(minLength: 4)
             }
 
-            if showsDelete {
-                Button(action: onDelete) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.secondary.opacity(hovering ? 0.9 : 0.45))
-                        .frame(width: 22, height: 22)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(L10n.t("action.delete"))
-            }
+            if showsFavorite { favoriteButton }
+            if showsDelete { deleteButton }
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 7)
+        .padding(.vertical, verticalPadding)
         .background(rowBackground)
         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .onTapGesture(perform: onPaste)
@@ -474,7 +465,7 @@ struct HistoryRow: View {
             }
         }
         .task(id: item.id) {
-            guard item.type == .image else {
+            guard style == .detailed, item.type == .image else {
                 thumb = nil
                 return
             }
@@ -483,6 +474,90 @@ struct HistoryRow: View {
         .onDisappear {
             thumb = nil
         }
+    }
+
+    @ViewBuilder
+    private var leading: some View {
+        if isSingleLine {
+            Image(systemName: Palette.symbol(for: item.type))
+                .font(.system(size: iconSize * 0.6, weight: .semibold))
+                .foregroundStyle(Palette.accent(for: item.type))
+                .frame(width: iconSize, height: iconSize)
+        } else {
+            iconTile
+        }
+    }
+
+    private var isSingleLine: Bool { style != .detailed }
+
+    private var iconSize: CGFloat {
+        switch style {
+        case .detailed: return 32
+        case .compact: return 20
+        case .dense: return 16
+        }
+    }
+
+    private var horizontalSpacing: CGFloat {
+        switch style {
+        case .detailed: return 10
+        case .compact: return 8
+        case .dense: return 6
+        }
+    }
+
+    private var verticalPadding: CGFloat {
+        switch style {
+        case .detailed: return 7
+        case .compact: return 5
+        case .dense: return 3
+        }
+    }
+
+    private var titleFontSize: CGFloat { style == .dense ? 12 : 12.5 }
+    private var metaFontSize: CGFloat { style == .dense ? 9 : 10 }
+    private var actionSize: CGFloat { style == .dense ? 18 : 22 }
+
+    private var favoriteButton: some View {
+        Button(action: onFavorite) {
+            Image(systemName: favorited ? "star.fill" : "star")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(favorited ? Color.yellow : Color.secondary.opacity(0.55))
+                .frame(width: actionSize, height: actionSize)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(favorited ? L10n.t("action.unfavorite") : L10n.t("action.favorite"))
+    }
+
+    private var deleteButton: some View {
+        Button(action: onDelete) {
+            Image(systemName: "xmark")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(.secondary.opacity(hovering ? 0.9 : 0.45))
+                .frame(width: actionSize, height: actionSize)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(L10n.t("action.delete"))
+    }
+
+    private var compactTitle: String {
+        switch item.type {
+        case .text:
+            return item.preview
+        case .image:
+            if let w = item.imagePixelWidth, let h = item.imagePixelHeight {
+                return "\(w)×\(h)"
+            }
+            return item.preview
+        case .file:
+            return item.preview
+        }
+    }
+
+    private var shortTime: String {
+        item.createdAt.formatted(date: .omitted, time: .shortened)
     }
 
     @ViewBuilder

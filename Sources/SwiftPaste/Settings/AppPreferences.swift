@@ -40,6 +40,10 @@ final class AppPreferences: ObservableObject {
         didSet { AppSettings.panelDensity = panelDensity }
     }
 
+    @Published var rowStyle: RowStyle {
+        didSet { AppSettings.rowStyle = rowStyle }
+    }
+
     /// Preset history limits selectable in settings.
     static let maxItemOptions: [Int] = [20, 50, 100, 150, 200]
 
@@ -52,6 +56,7 @@ final class AppPreferences: ObservableObject {
         maxItems = Self.nearestOption(AppSettings.maxItems)
         favoritesEnabled = AppSettings.favoritesEnabled
         panelDensity = AppSettings.panelDensity
+        rowStyle = AppSettings.rowStyle
     }
 
     func bootstrap() {
@@ -60,6 +65,7 @@ final class AppPreferences: ObservableObject {
         maxItems = Self.nearestOption(AppSettings.maxItems)
         favoritesEnabled = AppSettings.favoritesEnabled
         panelDensity = AppSettings.panelDensity
+        rowStyle = AppSettings.rowStyle
         theme.apply()
         localizationRevision &+= 1
     }

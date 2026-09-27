@@ -110,6 +110,19 @@ struct SettingsView: View {
                 .pickerStyle(.segmented)
                 .frame(maxWidth: 230)
             }
+
+            Divider().opacity(0.4)
+
+            labeledRow(L10n.t("settings.row_style")) {
+                Picker("", selection: $prefs.rowStyle) {
+                    ForEach(RowStyle.allCases) { style in
+                        Text(style.displayName).tag(style)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 230)
+            }
         }
     }
 
