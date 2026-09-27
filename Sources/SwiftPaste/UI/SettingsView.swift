@@ -123,7 +123,47 @@ struct SettingsView: View {
                 .pickerStyle(.segmented)
                 .frame(maxWidth: 230)
             }
+
+            Divider().opacity(0.4)
+
+            menuBarIconRow
         }
+    }
+
+    private var menuBarIconRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(L10n.t("settings.menu_bar_icon"))
+                .font(.system(size: 12))
+            HStack(spacing: 6) {
+                ForEach(MenuBarIcon.allCases) { icon in
+                    menuBarIconButton(icon)
+                }
+            }
+        }
+    }
+
+    private func menuBarIconButton(_ icon: MenuBarIcon) -> some View {
+        let selected = prefs.menuBarIcon == icon
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        return Button {
+            prefs.menuBarIcon = icon
+        } label: {
+            Image(systemName: icon.symbolName)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(selected ? Color.accentColor : Color.primary)
+                .frame(width: 32, height: 32)
+                .background(shape.fill(Color.accentColor.opacity(selected ? 0.18 : 0.06)))
+                .overlay(
+                    shape.strokeBorder(
+                        selected ? Color.accentColor.opacity(0.7) : Color.primary.opacity(0.08),
+                        lineWidth: selected ? 1 : 0.5
+                    )
+                )
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .help(icon.displayName)
+        .accessibilityLabel(icon.displayName)
     }
 
     private var generalSection: some View {

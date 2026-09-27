@@ -13,6 +13,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     private var localMouseMonitor: Any?
     private var globalMouseMonitor: Any?
     private var panelDensityCancellable: AnyCancellable?
+    private var menuBarIconCancellable: AnyCancellable?
 
     init(store: ClipboardStore) {
         self.store = store
@@ -20,14 +21,11 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         super.init()
 
         if let button = statusItem.button {
-            button.image = NSImage(
-                systemSymbolName: "doc.on.clipboard",
-                accessibilityDescription: "SwiftPaste"
-            )
             button.action = #selector(statusItemClicked(_:))
             button.target = self
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
+        applyMenuBarIcon()
 
         panelDensityCancellable = AppPreferences.shared.$panelDensity
             .dropFirst()
@@ -35,6 +33,25 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             .sink { [weak self] _ in
                 Task { @MainActor in self?.applyPanelDensity() }
             }
+
+        menuBarIconCancellable = AppPreferences.shared.$menuBarIcon
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                Task { @MainActor in self?.applyMenuBarIcon() }
+            }
+    }
+
+    /// Draws the selected preset symbol as a template image in the menu bar.
+    private func applyMenuBarIcon() {
+        let icon = AppPreferences.shared.menuBarIcon
+        let image = NSImage(
+            systemSymbolName: icon.symbolName,
+            accessibilityDescription: L10n.t("app.name")
+        )
+        image?.isTemplate = true
+        statusItem.button?.image = image
+        statusItem.button?.toolTip = L10n.t("app.name")
     }
 
     /// Resize the visible panel when the density setting changes, keeping its top edge.

@@ -72,6 +72,7 @@ enum AppSettings {
         static let theme = "appTheme"
         static let panelDensity = "panelDensity"
         static let rowStyle = "rowStyle"
+        static let menuBarIcon = "menuBarIcon"
     }
 
     static var recordingEnabled: Bool {
@@ -148,6 +149,56 @@ enum AppSettings {
             return value
         }
         set { defaults.set(newValue.rawValue, forKey: Key.rowStyle) }
+    }
+
+    static var menuBarIcon: MenuBarIcon {
+        get {
+            guard let raw = defaults.string(forKey: Key.menuBarIcon),
+                  let value = MenuBarIcon(rawValue: raw) else { return .clipboard }
+            return value
+        }
+        set { defaults.set(newValue.rawValue, forKey: Key.menuBarIcon) }
+    }
+}
+
+/// Preset icons users can choose for the menu bar status item.
+enum MenuBarIcon: String, CaseIterable, Identifiable {
+    case clipboard
+    case clipboardList
+    case clipboardBullets
+    case stacked
+    case copy
+    case scissors
+    case paperclip
+    case tray
+
+    var id: String { rawValue }
+
+    /// SF Symbol drawn in the menu bar (rendered as a template image).
+    var symbolName: String {
+        switch self {
+        case .clipboard: return "doc.on.clipboard"
+        case .clipboardList: return "list.clipboard"
+        case .clipboardBullets: return "list.bullet.clipboard"
+        case .stacked: return "square.on.square"
+        case .copy: return "doc.on.doc"
+        case .scissors: return "scissors"
+        case .paperclip: return "paperclip"
+        case .tray: return "tray.full"
+        }
+    }
+
+    var displayName: String {
+        switch self {
+        case .clipboard: return L10n.t("menubar_icon.clipboard")
+        case .clipboardList: return L10n.t("menubar_icon.clipboard_list")
+        case .clipboardBullets: return L10n.t("menubar_icon.clipboard_bullets")
+        case .stacked: return L10n.t("menubar_icon.stacked")
+        case .copy: return L10n.t("menubar_icon.copy")
+        case .scissors: return L10n.t("menubar_icon.scissors")
+        case .paperclip: return L10n.t("menubar_icon.paperclip")
+        case .tray: return L10n.t("menubar_icon.tray")
+        }
     }
 }
 
