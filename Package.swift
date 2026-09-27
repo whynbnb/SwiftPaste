@@ -1,9 +1,9 @@
-// swift-tools-version: 5.9
+// swift-tools-version: 6.0
 import PackageDescription
 
 let package = Package(
     name: "SwiftPaste",
-    platforms: [.macOS(.v13)],
+    platforms: [.macOS(.v15)],
     products: [
         .executable(name: "SwiftPaste", targets: ["SwiftPaste"])
     ],
@@ -11,6 +11,9 @@ let package = Package(
         .executableTarget(
             name: "SwiftPaste",
             path: "Sources/SwiftPaste",
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ],
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("SwiftUI"),

@@ -1,6 +1,6 @@
 # SwiftPaste
 
-低内存 macOS 菜单栏剪切板历史（Swift / SwiftUI / SPM）。
+低内存 macOS 菜单栏剪切板历史（Swift 6 / SwiftUI / SPM，Apple 芯片，macOS 15+）。
 
 ## 特性
 

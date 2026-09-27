@@ -121,7 +121,7 @@ struct ScrollInfo: Equatable {
 }
 
 private final class ScrollAnchorView: NSView {
-    var onReady: (() -> Void)?
+    var onReady: (@MainActor () -> Void)?
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         onReady?()
@@ -138,19 +138,24 @@ struct ScrollInfoReader: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         let view = ScrollAnchorView(frame: .zero)
         context.coordinator.anchor = view
-        view.onReady = { [weak coordinator = context.coordinator] in coordinator?.connect() }
-        DispatchQueue.main.async { context.coordinator.connect() }
+        let coordinator = context.coordinator
+        view.onReady = { coordinator.connect() }
+        coordinator.connect()
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
-        context.coordinator.info = $info
+        let coordinator = context.coordinator
+        coordinator.info = $info
         // Defer: publishing during the SwiftUI update pass causes layout thrash.
-        DispatchQueue.main.async { [weak coordinator = context.coordinator] in
-            coordinator?.connect()
-        }
+        Task { @MainActor in coordinator.connect() }
     }
 
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.stop()
+    }
+
+    @MainActor
     final class Coordinator {
         var info: Binding<ScrollInfo>
         weak var anchor: NSView?
@@ -158,7 +163,7 @@ struct ScrollInfoReader: NSViewRepresentable {
         private weak var scrollView: NSScrollView?
         private var clipObserver: NSObjectProtocol?
         private var docObserver: NSObjectProtocol?
-        private var hideWork: DispatchWorkItem?
+        private var hideTask: Task<Void, Never>?
         private var retries = 0
 
         init(info: Binding<ScrollInfo>) { self.info = info }
@@ -168,7 +173,8 @@ struct ScrollInfoReader: NSViewRepresentable {
             guard let scrollView = anchor.enclosingScrollView else {
                 guard retries < 12 else { return }
                 retries += 1
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(50))
                     self?.connect()
                 }
                 return
@@ -185,11 +191,19 @@ struct ScrollInfoReader: NSViewRepresentable {
                     object: clip,
                     queue: .main
                 ) { [weak self] _ in
-                    self?.handleScroll()
+                    MainActor.assumeIsolated { self?.handleScroll() }
                 }
                 observeDocument(of: scrollView)
             }
             publish()
+        }
+
+        func stop() {
+            hideTask?.cancel()
+            if let clipObserver { NotificationCenter.default.removeObserver(clipObserver) }
+            if let docObserver { NotificationCenter.default.removeObserver(docObserver) }
+            clipObserver = nil
+            docObserver = nil
         }
 
         private func observeDocument(of scrollView: NSScrollView) {
@@ -201,7 +215,7 @@ struct ScrollInfoReader: NSViewRepresentable {
                 object: doc,
                 queue: .main
             ) { [weak self] _ in
-                self?.publish()
+                MainActor.assumeIsolated { self?.publish() }
             }
         }
 
@@ -239,20 +253,14 @@ struct ScrollInfoReader: NSViewRepresentable {
                 next.isScrolling = true
                 info.wrappedValue = next
             }
-            hideWork?.cancel()
-            let item = DispatchWorkItem { [weak self] in
-                guard let self else { return }
+            hideTask?.cancel()
+            hideTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(700))
+                guard let self, !Task.isCancelled else { return }
                 var value = self.info.wrappedValue
                 value.isScrolling = false
                 self.info.wrappedValue = value
             }
-            hideWork = item
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7, execute: item)
-        }
-
-        deinit {
-            if let clipObserver { NotificationCenter.default.removeObserver(clipObserver) }
-            if let docObserver { NotificationCenter.default.removeObserver(docObserver) }
         }
     }
 }

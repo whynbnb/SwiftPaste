@@ -2,6 +2,7 @@ import AppKit
 import Carbon
 
 /// Global hotkey: ⌘⇧C (can be disabled in settings).
+@MainActor
 final class HotkeyManager {
     static let shared = HotkeyManager()
 
@@ -42,8 +43,9 @@ final class HotkeyManager {
                     nil,
                     &hkID
                 )
-                if hkID.signature == manager.hotKeyID.signature && hkID.id == manager.hotKeyID.id {
-                    DispatchQueue.main.async {
+                // Carbon app event handlers run on the main thread.
+                MainActor.assumeIsolated {
+                    if hkID.signature == manager.hotKeyID.signature && hkID.id == manager.hotKeyID.id {
                         manager.onTrigger?()
                     }
                 }

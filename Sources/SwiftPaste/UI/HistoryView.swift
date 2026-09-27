@@ -48,13 +48,13 @@ struct HistoryRootView: View {
             hoveredItemID = nil
             onHoverItem?(nil)
         }
-        .onChange(of: showSettings) { open in
+        .onChange(of: showSettings) { _, open in
             if open {
                 hoveredItemID = nil
                 onHoverItem?(nil)
             }
         }
-        .onChange(of: selectedTab) { _ in
+        .onChange(of: selectedTab) { _, _ in
             hoveredItemID = nil
             onHoverItem?(nil)
         }
@@ -74,7 +74,7 @@ struct HistoryRootView: View {
         }
         .padding(.horizontal, 10)
         .padding(.top, 6)
-        .onChange(of: prefs.favoritesEnabled) { enabled in
+        .onChange(of: prefs.favoritesEnabled) { _, enabled in
             if !enabled {
                 selectedTab = .history
                 hoveredItemID = nil

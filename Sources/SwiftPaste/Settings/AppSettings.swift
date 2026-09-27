@@ -52,13 +52,15 @@ enum AppTheme: String, CaseIterable, Identifiable {
         }
     }
 
+    @MainActor
     func apply() {
         NSApp.appearance = nsAppearance
     }
 }
 
 enum AppSettings {
-    private static let defaults = UserDefaults.standard
+    // UserDefaults is thread-safe; mark as such for strict concurrency.
+    nonisolated(unsafe) private static let defaults = UserDefaults.standard
 
     private enum Key {
         static let recordingEnabled = "recordingEnabled"

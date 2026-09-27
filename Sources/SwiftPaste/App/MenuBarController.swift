@@ -194,10 +194,8 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         let hosting = NSHostingView(rootView: root)
         hosting.frame = NSRect(origin: .zero, size: size)
         hosting.autoresizingMask = [.width, .height]
-        if #available(macOS 13.3, *) {
-            // Content runs edge-to-edge; the transparent titlebar is drag-only.
-            hosting.safeAreaRegions = []
-        }
+        // Content runs edge-to-edge; the transparent titlebar is drag-only.
+        hosting.safeAreaRegions = []
 
         let panel = NSPanel(
             contentRect: NSRect(origin: .zero, size: size),

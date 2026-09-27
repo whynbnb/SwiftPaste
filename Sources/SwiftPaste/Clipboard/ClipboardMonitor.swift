@@ -1,6 +1,7 @@
 import AppKit
 
 /// Lightweight pasteboard poller. Avoids keeping pasteboard objects around.
+@MainActor
 final class ClipboardMonitor {
     static let shared = ClipboardMonitor()
 
@@ -16,7 +17,9 @@ final class ClipboardMonitor {
         lastChangeCount = -1
         tick()
         timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-            self?.tick()
+            MainActor.assumeIsolated {
+                self?.tick()
+            }
         }
         if let timer {
             RunLoop.main.add(timer, forMode: .common)
@@ -33,8 +36,6 @@ final class ClipboardMonitor {
         let count = pb.changeCount
         guard count != lastChangeCount else { return }
         lastChangeCount = count
-        Task { @MainActor in
-            ClipboardStore.shared.captureFromPasteboard(pb)
-        }
+        ClipboardStore.shared.captureFromPasteboard(pb)
     }
 }
