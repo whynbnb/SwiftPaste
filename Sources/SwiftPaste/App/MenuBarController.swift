@@ -14,6 +14,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     private var globalMouseMonitor: Any?
     private var panelDensityCancellable: AnyCancellable?
     private var menuBarIconCancellable: AnyCancellable?
+    private var recordingCancellable: AnyCancellable?
 
     init(store: ClipboardStore) {
         self.store = store
@@ -40,18 +41,74 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             .sink { [weak self] _ in
                 Task { @MainActor in self?.applyMenuBarIcon() }
             }
+
+        recordingCancellable = store.$recordingEnabled
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                Task { @MainActor in self?.applyMenuBarIcon() }
+            }
     }
 
     /// Draws the selected preset symbol as a template image in the menu bar.
+    /// While recording is paused the icon gets a slash so it reads at a glance.
     private func applyMenuBarIcon() {
         let icon = AppPreferences.shared.menuBarIcon
-        let image = NSImage(
-            systemSymbolName: icon.symbolName,
+        let paused = !store.recordingEnabled
+        statusItem.button?.image = makeMenuBarImage(symbolName: icon.symbolName, paused: paused)
+        statusItem.button?.appearsDisabled = paused
+        statusItem.button?.toolTip = paused
+            ? "\(L10n.t("app.name")) · \(L10n.t("recording.off"))"
+            : L10n.t("app.name")
+    }
+
+    private func makeMenuBarImage(symbolName: String, paused: Bool) -> NSImage? {
+        guard let base = NSImage(
+            systemSymbolName: symbolName,
             accessibilityDescription: L10n.t("app.name")
-        )
-        image?.isTemplate = true
-        statusItem.button?.image = image
-        statusItem.button?.toolTip = L10n.t("app.name")
+        ) else { return nil }
+        base.isTemplate = true
+        guard paused else { return base }
+
+        let padding: CGFloat = 1
+        let size = NSSize(width: base.size.width + padding * 2, height: base.size.height + padding * 2)
+        let image = NSImage(size: size, flipped: false) { rect in
+            base.draw(in: rect.insetBy(dx: padding, dy: padding))
+
+            let inset: CGFloat = 0.5
+            let fullStart = NSPoint(x: rect.minX + inset, y: rect.maxY - inset)
+            let fullEnd = NSPoint(x: rect.maxX - inset, y: rect.minY + inset)
+            let mid = NSPoint(x: (fullStart.x + fullEnd.x) / 2, y: (fullStart.y + fullEnd.y) / 2)
+            // Keep the slash short: trim a third off each end.
+            let trim: CGFloat = 0.34
+            let start = NSPoint(
+                x: fullStart.x + (mid.x - fullStart.x) * trim,
+                y: fullStart.y + (mid.y - fullStart.y) * trim
+            )
+            let end = NSPoint(
+                x: fullEnd.x + (mid.x - fullEnd.x) * trim,
+                y: fullEnd.y + (mid.y - fullEnd.y) * trim
+            )
+            let dx = end.x - start.x
+            let dy = end.y - start.y
+            let length = max(0.001, (dx * dx + dy * dy).squareRoot())
+            let ux = dx / length
+            let uy = dy / length
+            let gap: CGFloat = 2
+
+            let path = NSBezierPath()
+            path.lineWidth = 1.5
+            path.lineCapStyle = .round
+            path.move(to: start)
+            path.line(to: NSPoint(x: mid.x - ux * gap / 2, y: mid.y - uy * gap / 2))
+            path.move(to: NSPoint(x: mid.x + ux * gap / 2, y: mid.y + uy * gap / 2))
+            path.line(to: end)
+            NSColor.black.setStroke()
+            path.stroke()
+            return true
+        }
+        image.isTemplate = true
+        return image
     }
 
     /// Resize the visible panel when the density setting changes, keeping its top edge.
