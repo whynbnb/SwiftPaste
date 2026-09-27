@@ -1,0 +1,120 @@
+# SwiftPaste
+
+[English](README.md) · **简体中文**
+
+> **提示**：本项目使用 Vibe Coding 构建（DeepSeek V4.1 Flash / OpenCode）。
+
+低内存的 macOS 菜单栏剪切板历史。复制文字、图片、文件即被记录；大体积内容一律落盘，内存中只保留轻量元数据。基于 Swift 6 + SwiftUI，仅 Apple 芯片，macOS 15+。
+
+<p align="center">
+  <img src="Support/Assets.xcassets/AppIcon.appiconset/appicon-mac-256@2x.png" width="128" alt="SwiftPaste 图标">
+</p>
+
+<p align="center">
+  <img src="docs/preview-cn.png" width="720" alt="SwiftPaste 面板与悬浮预览">
+</p>
+
+## 特性
+
+- **剪切板历史**：文字、图片、文件
+- **内存优先**：列表只保留元数据；全文与图片落盘，按需读取
+- **菜单栏 App**（`LSUIElement`），无 Dock 图标
+- **全局快捷键** `⌘⇧C` 呼出面板（可关闭）
+- **暂停/继续记录**：暂停时菜单栏图标显示一条斜杠
+- **点击即粘贴**：点击条目写回系统剪切板并关闭面板
+- **收藏**：星标条目，单独 Tab 浏览
+- **悬浮预览**：悬停显示详情浮层，面板顶部有一键开关
+- **显示模式**：详细 / 单行 / 紧凑
+- **面板高度**：少 / 普通 / 多
+- **颜色预览**：hex / `rgb()` / `hsl()` 等文本显示色块
+- **浏览器搜索**：在预览中搜索文本，引擎可配置（Google、Bing、DuckDuckGo、百度、Yandex，或带 `%@` 的自定义 URL 模板）
+- **清空当前剪切板**：不影响历史
+- **菜单栏图标可选**：8 个预设图标
+- **开机自启**（仅打包构建）
+- **外观**：跟随系统 / 浅色 / 深色，跟随系统 / 简体中文 / English
+- **历史条数上限**：20 / 50 / 100 / 150 / 200
+- **可选诊断日志**：默认关闭；可在设置中复制、打开或清除日志
+- **关于**：可从面板左上角、右键菜单、设置三处进入
+
+## 系统要求
+
+- macOS 15 或更高
+- Apple 芯片（arm64）
+- Xcode 16+ / Swift 6（用于构建）
+
+## 安装
+
+下载 `SwiftPaste-x.y.dmg`，打开后将 **SwiftPaste** 拖入 **Applications**。
+
+发布版本使用临时（ad-hoc）签名，首次打开系统可能拦截：右键选择「打开」，或执行：
+
+```bash
+xattr -dr com.apple.quarantine /Applications/SwiftPaste.app
+```
+
+## 构建
+
+### Xcode（推荐）
+
+打开 `SwiftPaste.xcodeproj`，选择 **SwiftPaste** scheme 运行。产物是标准的 `SwiftPaste.app`（`LSUIElement`，无 Dock 图标）。
+
+工程由 [XcodeGen](https://github.com/yonaskolb/XcodeGen) 从 `project.yml` 生成；新增或移动源码文件后重新生成：
+
+```bash
+xcodegen generate
+```
+
+### Swift Package Manager
+
+```bash
+swift run -c release
+```
+
+SPM 构建的是无 app bundle 的裸可执行文件，因此部分「仅打包构建」的功能不可用（App 图标、开机自启）。查看产物路径：
+
+```bash
+swift build -c release --show-bin-path
+```
+
+`Sources/` 与 `Package.swift` 是单一事实来源，两种方式编译同一份代码。
+
+## 使用
+
+- 点击菜单栏图标打开面板，或按 `⌘⇧C`
+- 点击条目即粘贴并关闭面板
+- 悬停条目查看详情预览
+- 点击星标加入收藏
+- 右键菜单栏图标打开快捷菜单：
+  - 记录剪切板（开启时打勾）
+  - 开机自启（开启时打勾；SPM 构建下禁用）
+  - 清空历史
+  - 设置
+  - 关于
+  - 重启
+  - 退出
+
+## 数据位置
+
+```
+~/Library/Application Support/SwiftPaste/
+```
+
+- `index.json`：历史元数据
+- `favorites.json`：收藏元数据
+- `payloads/`：文字与图片实体
+- `favorites/`：收藏内容的独立副本
+- `Logs/SwiftPaste.log`：诊断日志（仅在启用日志时写入）
+
+## 内存策略
+
+| 类型 | 内存中 | 磁盘 |
+|------|--------|------|
+| 文字 | 预览（≤80 字）+ 长度 | 全文 `.txt` |
+| 图片 | 标签 + 可选 48px 缩略图（行消失即释放） | 原图 |
+| 文件 | 路径字符串 | 无（引用原路径） |
+
+历史默认最多 50 条，超出自动删除最旧条目并清理其磁盘文件。
+
+## 开源协议
+
+[MIT](LICENSE) © 2026 0x574859

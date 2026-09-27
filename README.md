@@ -1,55 +1,138 @@
 # SwiftPaste
 
-低内存 macOS 菜单栏剪切板历史（Swift 6 / SwiftUI / SPM，Apple 芯片，macOS 15+）。
+**English** · [简体中文](README.zh-CN.md)
 
-## 特性
+> **Note:** This project is vibe-coded with **DeepSeek V4.1 Flash** via **OpenCode**.
 
-- 记录文字、图片、文件
-- **内存优先**：列表只保留元数据；大段文字与图片一律落盘，不常驻内存
-- 菜单栏图标点击唤出
-- 全局快捷键 `⌘⇧C`（可在面板底部关闭）
-- 可临时暂停记录
-- 点击条目写回系统剪切板并关闭面板
+A low-memory clipboard history for the macOS menu bar. Text, images, and files
+are captured as you copy; heavy payloads stay on disk and only lightweight
+metadata is kept in RAM. Built with Swift 6 + SwiftUI, Apple silicon only,
+macOS 15+.
 
-## 运行
+<p align="center">
+  <img src="Support/Assets.xcassets/AppIcon.appiconset/appicon-mac-256@2x.png" width="128" alt="SwiftPaste icon">
+</p>
 
-### Swift Package Manager
+<p align="center">
+  <img src="docs/preview-en.png" width="720" alt="SwiftPaste panel with hover preview">
+</p>
+
+## Features
+
+- **Clipboard history** for text, images, and files.
+- **Memory-first design** — the list holds only metadata; full text and images
+  live on disk and are read on demand.
+- **Menu bar app** (`LSUIElement`) — no Dock icon.
+- **Global hotkey** `⌘⇧C` to toggle the panel (can be disabled).
+- **Pause / resume recording** at any time; the menu bar icon shows a slash
+  while paused.
+- **Click to paste** — clicking an entry writes it back to the system
+  clipboard and closes the panel.
+- **Favorites** — star entries and browse them in a separate tab.
+- **Hover preview** — a detail popover on hover, with a quick toggle in the
+  header.
+- **Row styles** — detailed, compact, or dense.
+- **Panel height** — few, normal, or many rows visible.
+- **Color previews** — hex / `rgb()` / `hsl()` text shows a swatch.
+- **Search in browser** — search a text entry from its preview; the engine is
+  configurable (Google, Bing, DuckDuckGo, Baidu, Yandex, or a custom URL
+  template with `%@`).
+- **Clear current clipboard** without touching history.
+- **Selectable menu bar icons** — eight presets.
+- **Launch at login** (bundled build only).
+- **Appearance** — system / light / dark, and system / 简体中文 / English.
+- **History limit** — 20 / 50 / 100 / 150 / 200 entries.
+- **Optional diagnostic logging** — off by default; copy, open, or clear the
+  log from Settings.
+- **About** — reachable from the header, the status-bar menu, and Settings.
+
+## Requirements
+
+- macOS 15 or later
+- Apple silicon (arm64)
+- Xcode 16+ / Swift 6 (for building)
+
+## Install
+
+Download `SwiftPaste-x.y.dmg`, open it, and drag **SwiftPaste** into
+**Applications**.
+
+The released builds are ad-hoc signed, so macOS may warn on first launch.
+Right-click the app and choose **Open**, or run:
 
 ```bash
-cd SwiftPaste
-swift build -c release
-.build/release/SwiftPaste
+xattr -dr com.apple.quarantine /Applications/SwiftPaste.app
 ```
 
-### Xcode
+## Build
 
-直接打开 `SwiftPaste.xcodeproj`，选择 `SwiftPaste` scheme 运行即可，产物是标准的 `SwiftPaste.app`（`LSUIElement`，无 Dock 图标）。
+### Xcode (recommended)
 
-工程由 [XcodeGen](https://github.com/yonaskolb/XcodeGen) 从 `project.yml` 生成；修改源码目录后如需重建：
+Open `SwiftPaste.xcodeproj`, select the **SwiftPaste** scheme, and run. The
+product is a standard `SwiftPaste.app` (`LSUIElement`, no Dock icon).
+
+The project is generated with [XcodeGen](https://github.com/yonaskolb/XcodeGen)
+from `project.yml`. Regenerate it after adding or moving source files:
 
 ```bash
 xcodegen generate
 ```
 
-`Sources/` 与 `Package.swift` 保持单一事实来源，两种方式编译同一份代码，互不影响。
+### Swift Package Manager
 
-首次运行若被系统拦截，请到「系统设置 → 隐私与安全性」允许。
+```bash
+swift run -c release
+```
 
-全局快捷键可能需要「辅助功能」权限（系统提示时授权即可）。
+SPM builds a bare executable with no app bundle, so a few bundled-only
+features are unavailable (app icon, launch at login). To locate the built
+binary:
 
-## 数据位置
+```bash
+swift build -c release --show-bin-path
+```
 
-`~/Library/Application Support/SwiftPaste/`
+`Sources/` and `Package.swift` are the single source of truth; both toolchains
+compile the same code.
 
-- `index.json`：仅元数据
-- `payloads/`：文字与图片实体
+## Usage
 
-## 内存策略
+- Click the menu bar icon to open the panel, or press `⌘⇧C`.
+- Click an entry to paste it and close the panel.
+- Hover an entry to preview details.
+- Star an entry to add it to favorites.
+- Right-click the menu bar icon for quick actions:
+  - Record clipboard (checked when on)
+  - Launch at login (checked when on; disabled in the SPM build)
+  - Clear history
+  - Settings
+  - About
+  - Restart
+  - Quit
 
-| 类型 | 内存中 | 磁盘 |
-|------|--------|------|
-| 文字 | 预览 ≤80 字 + 长度 | 全文 `.txt` |
-| 图片 | 预览标签 + 可选 48px 缩略图（行消失即释放） | 原图 |
-| 文件 | 路径字符串 | 无（引用原路径） |
+## Data location
 
-历史默认最多 50 条，超出自动删最旧并清理磁盘文件。
+```
+~/Library/Application Support/SwiftPaste/
+```
+
+- `index.json` — history metadata only
+- `favorites.json` — favorites metadata only
+- `payloads/` — text and image bodies
+- `favorites/` — standalone copies of favorited payloads
+- `Logs/SwiftPaste.log` — diagnostic log (only when logging is enabled)
+
+## Memory strategy
+
+| Type  | In memory                                   | On disk              |
+|-------|---------------------------------------------|----------------------|
+| Text  | preview (≤ 80 chars) + length               | full `.txt`          |
+| Image | label + optional 48 px thumbnail (released with the row) | original |
+| File  | path strings                                | none (references)    |
+
+History defaults to 50 entries; older items beyond the limit are removed and
+their payloads deleted.
+
+## License
+
+[MIT](LICENSE) © 2026 0x574859
