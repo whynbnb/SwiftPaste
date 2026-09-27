@@ -22,6 +22,7 @@
 		CEA928C9E16803E5798EB881 /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = D84A8DF745EF84485CEC65A3 /* AppSettings.swift */; };
 		E47A154E1F030921233200CA /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB1148769EE9059B7B6A9650 /* HistoryView.swift */; };
 		E98E9402387DC657244A4517 /* ClipboardItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6717E0B5732D999DD10528E /* ClipboardItem.swift */; };
+		F3CB5F5433FC2A226436ECF3 /* LaunchAtLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9AA203D5E885EA7717B3641 /* LaunchAtLogin.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -40,6 +41,7 @@
 		D84A8DF745EF84485CEC65A3 /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettings.swift; sourceTree = "<group>"; };
 		D96E1730FD9F45218110F3DE /* DiskStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiskStorage.swift; sourceTree = "<group>"; };
 		DC6E8988D9616C0839933EEB /* ClipboardMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardMonitor.swift; sourceTree = "<group>"; };
+		E9AA203D5E885EA7717B3641 /* LaunchAtLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchAtLogin.swift; sourceTree = "<group>"; };
 		F6717E0B5732D999DD10528E /* ClipboardItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardItem.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -106,6 +108,7 @@
 			isa = PBXGroup;
 			children = (
 				CE976C584F7717DDCE5358BA /* AppDelegate.swift */,
+				E9AA203D5E885EA7717B3641 /* LaunchAtLogin.swift */,
 				0E4183B1026A89045E7F8713 /* MenuBarController.swift */,
 			);
 			path = App;
@@ -208,6 +211,7 @@
 				E47A154E1F030921233200CA /* HistoryView.swift in Sources */,
 				51F56144CC9621BD9FAA4161 /* HotkeyManager.swift in Sources */,
 				82E3017D9EDEFFC07A4D14C8 /* L10n.swift in Sources */,
+				F3CB5F5433FC2A226436ECF3 /* LaunchAtLogin.swift in Sources */,
 				092A4768C2F573F02DDD0C6F /* MenuBarController.swift in Sources */,
 				664753E33C2217E414FD72D3 /* SettingsView.swift in Sources */,
 				8F27879CF0A6456634381C4A /* main.swift in Sources */,

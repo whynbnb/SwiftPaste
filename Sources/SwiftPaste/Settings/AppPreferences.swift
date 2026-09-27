@@ -48,6 +48,9 @@ final class AppPreferences: ObservableObject {
         didSet { AppSettings.menuBarIcon = menuBarIcon }
     }
 
+    /// System login-item status; only meaningful in the bundled Xcode build.
+    @Published private(set) var launchAtLogin: LaunchAtLogin.Status = .unavailable
+
     /// Preset history limits selectable in settings.
     static let maxItemOptions: [Int] = [20, 50, 100, 150, 200]
 
@@ -62,6 +65,7 @@ final class AppPreferences: ObservableObject {
         panelDensity = AppSettings.panelDensity
         rowStyle = AppSettings.rowStyle
         menuBarIcon = AppSettings.menuBarIcon
+        launchAtLogin = LaunchAtLogin.status
     }
 
     func bootstrap() {
@@ -72,8 +76,14 @@ final class AppPreferences: ObservableObject {
         panelDensity = AppSettings.panelDensity
         rowStyle = AppSettings.rowStyle
         menuBarIcon = AppSettings.menuBarIcon
+        launchAtLogin = LaunchAtLogin.status
         theme.apply()
         localizationRevision &+= 1
+    }
+
+    /// Toggles launch-at-login and re-reads the resulting system status.
+    func setLaunchAtLogin(_ enabled: Bool) {
+        launchAtLogin = LaunchAtLogin.setEnabled(enabled)
     }
 
     static func nearestOption(_ value: Int) -> Int {

@@ -187,6 +187,28 @@ struct SettingsView: View {
             .toggleStyle(.switch)
             .controlSize(.small)
 
+            if LaunchAtLogin.isSupported {
+                Divider().opacity(0.4)
+
+                Toggle(isOn: Binding(
+                    get: { prefs.launchAtLogin.isOn },
+                    set: { prefs.setLaunchAtLogin($0) }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L10n.t("settings.launch_at_login"))
+                            .font(.system(size: 12))
+                        if prefs.launchAtLogin == .requiresApproval {
+                            Text(L10n.t("settings.launch_at_login_approval"))
+                                .font(.system(size: 10))
+                                .foregroundStyle(.tertiary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                .toggleStyle(.switch)
+                .controlSize(.small)
+            }
+
             Divider().opacity(0.4)
 
             Toggle(isOn: $prefs.favoritesEnabled) {
