@@ -66,6 +66,7 @@ enum AppSettings {
         static let recordingEnabled = "recordingEnabled"
         static let hotkeyEnabled = "hotkeyEnabled"
         static let favoritesEnabled = "favoritesEnabled"
+        static let hoverPreviewEnabled = "hoverPreviewEnabled"
         static let maxItems = "maxItems"
         static let largeTextThreshold = "largeTextThreshold"
         static let language = "appLanguage"
@@ -99,6 +100,14 @@ enum AppSettings {
             return defaults.bool(forKey: Key.favoritesEnabled)
         }
         set { defaults.set(newValue, forKey: Key.favoritesEnabled) }
+    }
+
+    static var hoverPreviewEnabled: Bool {
+        get {
+            if defaults.object(forKey: Key.hoverPreviewEnabled) == nil { return true }
+            return defaults.bool(forKey: Key.hoverPreviewEnabled)
+        }
+        set { defaults.set(newValue, forKey: Key.hoverPreviewEnabled) }
     }
 
     static var maxItems: Int {

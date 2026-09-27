@@ -36,6 +36,10 @@ final class AppPreferences: ObservableObject {
         didSet { AppSettings.favoritesEnabled = favoritesEnabled }
     }
 
+    @Published var hoverPreviewEnabled: Bool {
+        didSet { AppSettings.hoverPreviewEnabled = hoverPreviewEnabled }
+    }
+
     @Published var panelDensity: PanelDensity {
         didSet { AppSettings.panelDensity = panelDensity }
     }
@@ -70,6 +74,7 @@ final class AppPreferences: ObservableObject {
         theme = AppSettings.theme
         maxItems = Self.nearestOption(AppSettings.maxItems)
         favoritesEnabled = AppSettings.favoritesEnabled
+        hoverPreviewEnabled = AppSettings.hoverPreviewEnabled
         panelDensity = AppSettings.panelDensity
         rowStyle = AppSettings.rowStyle
         menuBarIcon = AppSettings.menuBarIcon
@@ -83,6 +88,7 @@ final class AppPreferences: ObservableObject {
         theme = AppSettings.theme
         maxItems = Self.nearestOption(AppSettings.maxItems)
         favoritesEnabled = AppSettings.favoritesEnabled
+        hoverPreviewEnabled = AppSettings.hoverPreviewEnabled
         panelDensity = AppSettings.panelDensity
         rowStyle = AppSettings.rowStyle
         menuBarIcon = AppSettings.menuBarIcon

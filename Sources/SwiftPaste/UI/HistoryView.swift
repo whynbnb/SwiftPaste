@@ -93,24 +93,38 @@ struct HistoryRootView: View {
                 .frame(width: 28, height: 28)
                 .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 
-            VStack(alignment: .leading, spacing: 1) {
-                Text(L10n.t("app.title"))
-                    .font(.system(size: 14, weight: .semibold))
+            Text(L10n.t("app.title"))
+                .font(.system(size: 14, weight: .semibold))
+
+            HStack(spacing: 6) {
                 recordingStatus
+
+                Toggle(isOn: Binding(
+                    get: { store.recordingEnabled },
+                    set: { store.setRecordingEnabled($0) }
+                )) {
+                    EmptyView()
+                }
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .help(L10n.t("recording.help"))
             }
 
             Spacer()
 
-            Toggle(isOn: Binding(
-                get: { store.recordingEnabled },
-                set: { store.setRecordingEnabled($0) }
-            )) {
-                EmptyView()
+            Button {
+                prefs.hoverPreviewEnabled.toggle()
+            } label: {
+                Image(systemName: prefs.hoverPreviewEnabled ? "rectangle.on.rectangle" : "rectangle.on.rectangle.slash")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(prefs.hoverPreviewEnabled ? Color.primary : Color.secondary)
+                    .frame(width: 28, height: 28)
+                    .background(Color.primary.opacity(0.06), in: Circle())
+                    .contentShape(Circle())
             }
-            .labelsHidden()
-            .toggleStyle(.switch)
-            .controlSize(.mini)
-            .help(L10n.t("recording.help"))
+            .buttonStyle(.plain)
+            .help(L10n.t("settings.hover_preview"))
 
             Button {
                 showSettings = true
@@ -381,14 +395,6 @@ struct HistoryRootView: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
             }
-
-            Button(L10n.t("action.close")) {
-                onClose()
-            }
-            .font(.system(size: 11, weight: .medium))
-            .modernButton()
-            .controlSize(.small)
-            .keyboardShortcut(.cancelAction)
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 8)

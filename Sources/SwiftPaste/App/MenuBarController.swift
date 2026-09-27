@@ -15,6 +15,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     private var panelDensityCancellable: AnyCancellable?
     private var menuBarIconCancellable: AnyCancellable?
     private var recordingCancellable: AnyCancellable?
+    private var hoverPreviewCancellable: AnyCancellable?
 
     init(store: ClipboardStore) {
         self.store = store
@@ -47,6 +48,14 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 Task { @MainActor in self?.applyMenuBarIcon() }
+            }
+
+        hoverPreviewCancellable = AppPreferences.shared.$hoverPreviewEnabled
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] enabled in
+                guard !enabled else { return }
+                Task { @MainActor in self?.closeDetailPopover() }
             }
     }
 
@@ -200,6 +209,10 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     // MARK: - Detail popover (system positions / flips)
 
     private func handleHoverItem(_ item: ClipboardItem?) {
+        guard AppPreferences.shared.hoverPreviewEnabled else {
+            closeDetailPopover()
+            return
+        }
         guard let item else {
             closeDetailPopover()
             return

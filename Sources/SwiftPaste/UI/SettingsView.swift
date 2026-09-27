@@ -169,61 +169,45 @@ struct SettingsView: View {
 
     private var generalSection: some View {
         SettingsCard(title: L10n.t("settings.general")) {
-            Toggle(isOn: Binding(
+            toggleRow(L10n.t("settings.recording"), isOn: Binding(
                 get: { store.recordingEnabled },
                 set: { store.setRecordingEnabled($0) }
-            )) {
-                Text(L10n.t("settings.recording"))
-                    .font(.system(size: 12))
-            }
-            .toggleStyle(.switch)
-            .controlSize(.small)
+            ))
 
             Divider().opacity(0.4)
 
-            Toggle(isOn: $store.hotkeyEnabled) {
-                Text(L10n.t("settings.hotkey"))
-                    .font(.system(size: 12))
-            }
-            .toggleStyle(.switch)
-            .controlSize(.small)
+            toggleRow(L10n.t("settings.hotkey"), isOn: $store.hotkeyEnabled)
 
             if LaunchAtLogin.isSupported {
                 Divider().opacity(0.4)
 
-                Toggle(isOn: Binding(
-                    get: { prefs.launchAtLogin.isOn },
-                    set: { prefs.setLaunchAtLogin($0) }
-                )) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.t("settings.launch_at_login"))
-                            .font(.system(size: 12))
-                        if prefs.launchAtLogin == .requiresApproval {
-                            Text(L10n.t("settings.launch_at_login_approval"))
-                                .font(.system(size: 10))
-                                .foregroundStyle(.tertiary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
-                .toggleStyle(.switch)
-                .controlSize(.small)
+                toggleRow(
+                    L10n.t("settings.launch_at_login"),
+                    help: prefs.launchAtLogin == .requiresApproval
+                        ? L10n.t("settings.launch_at_login_approval")
+                        : nil,
+                    isOn: Binding(
+                        get: { prefs.launchAtLogin.isOn },
+                        set: { prefs.setLaunchAtLogin($0) }
+                    )
+                )
             }
 
             Divider().opacity(0.4)
 
-            Toggle(isOn: $prefs.favoritesEnabled) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L10n.t("settings.favorites_enabled"))
-                        .font(.system(size: 12))
-                    Text(L10n.t("settings.favorites_enabled_help"))
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .toggleStyle(.switch)
-            .controlSize(.small)
+            toggleRow(
+                L10n.t("settings.hover_preview"),
+                help: L10n.t("settings.hover_preview_help"),
+                isOn: $prefs.hoverPreviewEnabled
+            )
+
+            Divider().opacity(0.4)
+
+            toggleRow(
+                L10n.t("settings.favorites_enabled"),
+                help: L10n.t("settings.favorites_enabled_help"),
+                isOn: $prefs.favoritesEnabled
+            )
 
             Divider().opacity(0.4)
 
@@ -325,6 +309,27 @@ struct SettingsView: View {
                 .font(.system(size: 12))
             Spacer()
             content()
+        }
+    }
+
+    /// A toggle row with the label on the left and the switch right-aligned.
+    private func toggleRow(_ title: String, help: String? = nil, isOn: Binding<Bool>) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 12))
+                if let help {
+                    Text(help)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 8)
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
         }
     }
 }
