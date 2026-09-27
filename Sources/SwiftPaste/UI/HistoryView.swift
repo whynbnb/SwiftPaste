@@ -31,6 +31,9 @@ struct HistoryRootView: View {
 
     @State private var hoveredItemID: UUID?
     @State private var selectedTab: MainTab = .history
+    /// Last measured height of the current-clipboard row, so the empty state
+    /// keeps the section the same size after clearing.
+    @State private var currentCardHeight: CGFloat = 0
 
     var body: some View {
         Group {
@@ -177,6 +180,20 @@ struct HistoryRootView: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 currentBadge
+                // Always present so clearing content doesn't reflow the header.
+                Button {
+                    store.clearCurrentClipboard()
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(store.currentClipboard == nil)
+                .opacity(store.currentClipboard == nil ? 0.3 : 1)
+                .help(L10n.t("action.clear_current"))
             }
             .padding(.horizontal, 4)
 
@@ -197,6 +214,11 @@ struct HistoryRootView: View {
                 } onHover: {
                 }
                 .appGlass(cornerRadius: 12, tint: Color.accentColor.opacity(0.10))
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.height
+                } action: { height in
+                    if height > 0 { currentCardHeight = height }
+                }
             } else {
                 HStack(spacing: 8) {
                     Image(systemName: "clipboard")
@@ -207,8 +229,8 @@ struct HistoryRootView: View {
                     Spacer()
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: currentCardHeight > 0 ? currentCardHeight : 38)
                 .insetSurface(cornerRadius: 12, opacity: 0.04)
             }
         }

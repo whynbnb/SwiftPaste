@@ -414,6 +414,16 @@ final class ClipboardStore: ObservableObject {
         refreshFromPasteboard(NSPasteboard.general, force: true)
     }
 
+    /// Empties the system pasteboard and the live "current clipboard" strip.
+    /// History and favorites are left untouched.
+    func clearCurrentClipboard() {
+        NSPasteboard.general.clearContents()
+        clearEphemeralCurrent()
+        currentClipboard = nil
+        currentExistsInHistory = false
+        AppLog.shared.log("cleared current clipboard")
+    }
+
     func loadFullText(for item: ClipboardItem) -> String? {
         guard item.type == .text, let rel = item.payloadRelativePath else { return nil }
         return storage.readText(relativePath: rel)
