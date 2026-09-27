@@ -16,14 +16,15 @@ final class ClipboardMonitor {
         // Force first sync so "current clipboard" is populated immediately.
         lastChangeCount = -1
         tick()
-        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+        // Create unscheduled so it can be added to `.common` exactly once
+        // (scheduledTimer + add would register it twice).
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.tick()
             }
         }
-        if let timer {
-            RunLoop.main.add(timer, forMode: .common)
-        }
+        self.timer = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     func stop() {

@@ -165,11 +165,12 @@ struct ScrollInfoReader: NSViewRepresentable {
         private var docObserver: NSObjectProtocol?
         private var hideTask: Task<Void, Never>?
         private var retries = 0
+        private var isStopped = false
 
         init(info: Binding<ScrollInfo>) { self.info = info }
 
         func connect() {
-            guard let anchor else { return }
+            guard !isStopped, let anchor else { return }
             guard let scrollView = anchor.enclosingScrollView else {
                 guard retries < 12 else { return }
                 retries += 1
@@ -199,6 +200,7 @@ struct ScrollInfoReader: NSViewRepresentable {
         }
 
         func stop() {
+            isStopped = true
             hideTask?.cancel()
             if let clipObserver { NotificationCenter.default.removeObserver(clipObserver) }
             if let docObserver { NotificationCenter.default.removeObserver(docObserver) }
@@ -220,7 +222,7 @@ struct ScrollInfoReader: NSViewRepresentable {
         }
 
         private func publish() {
-            guard let scrollView else { return }
+            guard !isStopped, let scrollView else { return }
             let clip = scrollView.contentView
             let contentHeight = scrollView.documentView?.frame.height ?? 0
             let viewportHeight = clip.bounds.height
@@ -247,6 +249,7 @@ struct ScrollInfoReader: NSViewRepresentable {
         }
 
         private func handleScroll() {
+            guard !isStopped else { return }
             publish()
             var next = info.wrappedValue
             if !next.isScrolling {

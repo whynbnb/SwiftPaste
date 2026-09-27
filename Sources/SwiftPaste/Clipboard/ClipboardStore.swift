@@ -419,10 +419,14 @@ final class ClipboardStore: ObservableObject {
     }
 
     func loadTextPreview(for item: ClipboardItem, maxChars: Int = 4000) -> String? {
-        guard let full = loadFullText(for: item) else { return nil }
-        if full.count <= maxChars { return full }
-        let idx = full.index(full.startIndex, offsetBy: maxChars)
-        return String(full[..<idx]) + L10n.format("detail.truncated", item.textLength)
+        guard item.type == .text, let rel = item.payloadRelativePath else { return nil }
+        // Read a bounded prefix only; the full body never has to be in RAM.
+        guard var text = storage.readTextPrefix(relativePath: rel, maxChars: maxChars + 1) else { return nil }
+        if text.count > maxChars {
+            let idx = text.index(text.startIndex, offsetBy: maxChars)
+            text = String(text[..<idx]) + L10n.format("detail.truncated", item.textLength)
+        }
+        return text
     }
 
     func loadThumbnail(for item: ClipboardItem, maxPixel: CGFloat = 64) -> NSImage? {

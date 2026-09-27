@@ -114,6 +114,17 @@ final class DiskStorage: @unchecked Sendable {
         return try? String(contentsOf: url, encoding: .utf8)
     }
 
+    /// Reads only the leading part of a text payload (bounded RAM for huge clips).
+    /// UTF-8 is at most 4 bytes per scalar, so cap the read accordingly.
+    func readTextPrefix(relativePath: String, maxChars: Int) -> String? {
+        let url = absoluteURL(for: relativePath)
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        let maxBytes = max(1, maxChars) * 4 + 8
+        let data = (try? handle.read(upToCount: maxBytes)) ?? Data()
+        return String(decoding: data, as: UTF8.self)
+    }
+
     /// Loads image only when needed for paste/preview; caller should release promptly.
     func readImage(relativePath: String) -> NSImage? {
         let url = absoluteURL(for: relativePath)
