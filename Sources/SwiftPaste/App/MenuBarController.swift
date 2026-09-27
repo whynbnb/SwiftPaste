@@ -224,9 +224,6 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             hosting.frame = glass.bounds
             hosting.autoresizingMask = [.width, .height]
             glass.contentView = hosting
-            if #available(macOS 27.0, *) {
-                glass.effectIsInteractive = true
-            }
             return glass
         } else {
             let effect = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))

@@ -146,7 +146,10 @@ struct ScrollInfoReader: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSView, context: Context) {
         context.coordinator.info = $info
-        context.coordinator.connect()
+        // Defer: publishing during the SwiftUI update pass causes layout thrash.
+        DispatchQueue.main.async { [weak coordinator = context.coordinator] in
+            coordinator?.connect()
+        }
     }
 
     final class Coordinator {
