@@ -17,6 +17,7 @@
 		97252782D3DDF441C8A2F09A /* AppPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBA117512A3C1F77E255CD12 /* AppPreferences.swift */; };
 		A6AFB9529E219E76D353C893 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE976C584F7717DDCE5358BA /* AppDelegate.swift */; };
 		ABB529AD76FFCCC57D0043EB /* ClipboardStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53EC45CDF434BBD6F2837DE1 /* ClipboardStore.swift */; };
+		CACAD983177C1A34E94898EA /* DesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51736926F33812E097707CC9 /* DesignSystem.swift */; };
 		CEA928C9E16803E5798EB881 /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = D84A8DF745EF84485CEC65A3 /* AppSettings.swift */; };
 		E47A154E1F030921233200CA /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB1148769EE9059B7B6A9650 /* HistoryView.swift */; };
 		E98E9402387DC657244A4517 /* ClipboardItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6717E0B5732D999DD10528E /* ClipboardItem.swift */; };
@@ -24,6 +25,7 @@
 
 /* Begin PBXFileReference section */
 		0E4183B1026A89045E7F8713 /* MenuBarController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarController.swift; sourceTree = "<group>"; };
+		51736926F33812E097707CC9 /* DesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSystem.swift; sourceTree = "<group>"; };
 		531D765D6C769FB6C6400BFA /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		53EC45CDF434BBD6F2837DE1 /* ClipboardStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardStore.swift; sourceTree = "<group>"; };
 		82165A5D4FB2B3E1FA885317 /* HotkeyManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotkeyManager.swift; sourceTree = "<group>"; };
@@ -110,6 +112,7 @@
 		D5227A9DB19746D21634D706 /* UI */ = {
 			isa = PBXGroup;
 			children = (
+				51736926F33812E097707CC9 /* DesignSystem.swift */,
 				AB1148769EE9059B7B6A9650 /* HistoryView.swift */,
 				531D765D6C769FB6C6400BFA /* SettingsView.swift */,
 			);
@@ -196,6 +199,7 @@
 				E98E9402387DC657244A4517 /* ClipboardItem.swift in Sources */,
 				865C5F519E69034ECBB1E8E6 /* ClipboardMonitor.swift in Sources */,
 				ABB529AD76FFCCC57D0043EB /* ClipboardStore.swift in Sources */,
+				CACAD983177C1A34E94898EA /* DesignSystem.swift in Sources */,
 				412D15AAFE3C57CE4655E80F /* DiskStorage.swift in Sources */,
 				E47A154E1F030921233200CA /* HistoryView.swift in Sources */,
 				51F56144CC9621BD9FAA4161 /* HotkeyManager.swift in Sources */,

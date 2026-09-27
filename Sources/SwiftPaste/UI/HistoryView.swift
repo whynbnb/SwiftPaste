@@ -13,6 +13,13 @@ enum MainTab: String, CaseIterable, Identifiable {
         case .favorites: return "tab.favorites"
         }
     }
+
+    var symbol: String {
+        switch self {
+        case .history: return "clock.arrow.circlepath"
+        case .favorites: return "star.fill"
+        }
+    }
 }
 
 struct HistoryRootView: View {
@@ -35,8 +42,7 @@ struct HistoryRootView: View {
                 mainContent
             }
         }
-        .frame(width: 360, height: 440)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .frame(width: PanelMetrics.width, height: PanelMetrics.height)
         .id(prefs.localizationRevision)
         .onDisappear {
             hoveredItemID = nil
@@ -57,17 +63,17 @@ struct HistoryRootView: View {
     private var mainContent: some View {
         VStack(spacing: 0) {
             header
-            Divider()
+            Divider().opacity(0.5)
             currentSection
-            Divider()
             if prefs.favoritesEnabled {
                 tabBar
-                Divider()
             }
             tabBody
-            Divider()
+            Divider().opacity(0.5)
             footer
         }
+        .padding(.horizontal, 10)
+        .padding(.top, 6)
         .onChange(of: prefs.favoritesEnabled) { enabled in
             if !enabled {
                 selectedTab = .history
@@ -77,21 +83,31 @@ struct HistoryRootView: View {
         }
     }
 
+    // MARK: - Header
+
     private var header: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             Image(systemName: "doc.on.clipboard")
+                .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(.secondary)
-            Text(L10n.t("app.title"))
-                .font(.headline)
+                .frame(width: 28, height: 28)
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(L10n.t("app.title"))
+                    .font(.system(size: 14, weight: .semibold))
+                recordingStatus
+            }
+
             Spacer()
+
             Toggle(isOn: Binding(
                 get: { store.recordingEnabled },
                 set: { store.setRecordingEnabled($0) }
             )) {
-                Text(store.recordingEnabled ? L10n.t("recording.on") : L10n.t("recording.off"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                EmptyView()
             }
+            .labelsHidden()
             .toggleStyle(.switch)
             .controlSize(.mini)
             .help(L10n.t("recording.help"))
@@ -100,32 +116,47 @@ struct HistoryRootView: View {
                 showSettings = true
             } label: {
                 Image(systemName: "gearshape")
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(width: 28, height: 28)
+                    .background(Color.primary.opacity(0.06), in: Circle())
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .help(L10n.t("action.settings"))
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 8)
     }
+
+    private var recordingStatus: some View {
+        HStack(spacing: 4) {
+            Circle()
+                .fill(store.recordingEnabled ? Color.green : Color.secondary.opacity(0.5))
+                .frame(width: 6, height: 6)
+            Text(store.recordingEnabled ? L10n.t("recording.on") : L10n.t("recording.off"))
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    // MARK: - Current clipboard
 
     private var currentSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Text(L10n.t("current.title"))
-                    .font(.caption.weight(.semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
                 currentBadge
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
+            .padding(.horizontal, 4)
 
             if let item = store.currentClipboard {
                 HistoryRow(
                     item: item,
                     store: store,
-                    isHighlighted: hoveredItemID == item.id,
+                    isHighlighted: false,
                     showsDelete: false,
                     showsFavorite: prefs.favoritesEnabled
                 ) {
@@ -135,24 +166,25 @@ struct HistoryRootView: View {
                 } onFavorite: {
                     store.toggleFavorite(item)
                 } onHover: {
-                    hoveredItemID = item.id
-                    onHoverItem?(item)
                 }
+                .appGlass(cornerRadius: 12, tint: Color.accentColor.opacity(0.10))
             } else {
                 HStack(spacing: 8) {
                     Image(systemName: "clipboard")
                         .foregroundStyle(.tertiary)
                     Text(L10n.t("current.empty"))
-                        .font(.caption)
+                        .font(.system(size: 11))
                         .foregroundStyle(.tertiary)
                     Spacer()
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .insetSurface(cornerRadius: 12, opacity: 0.04)
             }
         }
-        .padding(.bottom, 4)
-        .background(Color.accentColor.opacity(0.06))
+        .padding(.top, 8)
+        .padding(.bottom, 6)
     }
 
     @ViewBuilder
@@ -165,54 +197,72 @@ struct HistoryRootView: View {
         }()
         if !text.isEmpty {
             Text(text)
-                .font(.caption2.weight(.medium))
+                .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(store.currentExistsInHistory ? Color.secondary : Color.accentColor)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 7)
                 .padding(.vertical, 2)
                 .background(
                     (store.currentExistsInHistory ? Color.secondary : Color.accentColor)
-                        .opacity(0.12)
+                        .opacity(0.12),
+                    in: Capsule()
                 )
-                .clipShape(Capsule())
         }
     }
 
+    // MARK: - Tabs
+
+    @Namespace private var tabNamespace
+
     private var tabBar: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 3) {
             ForEach(MainTab.allCases) { tab in
                 tabButton(tab)
             }
         }
-        .frame(height: 36)
-        .background(Color.primary.opacity(0.03))
+        .padding(3)
+        .insetSurface(cornerRadius: 11, opacity: 0.06)
+        .padding(.bottom, 6)
     }
 
     private func tabButton(_ tab: MainTab) -> some View {
         let selected = selectedTab == tab
+        let count = tab == .history ? store.items.count : store.favorites.count
         return Button {
-            selectedTab = tab
+            withAnimation(.easeInOut(duration: 0.18)) {
+                selectedTab = tab
+            }
         } label: {
             HStack(spacing: 5) {
-                Image(systemName: tab == .history ? "clock" : "star.fill")
+                Image(systemName: tab.symbol)
                     .font(.system(size: 11, weight: .semibold))
                 Text(L10n.t(tab.titleKey))
                     .font(.system(size: 12, weight: .semibold))
-                Text(tab == .history ? "\(store.items.count)" : "\(store.favorites.count)")
+                Text("\(count)")
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(selected ? Color.accentColor.opacity(0.7) : Color.secondary.opacity(0.6))
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.numericText())
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
+            .foregroundStyle(selected ? Color.primary : Color.secondary)
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(.regularMaterial)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
+                        )
+                        .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
+                        .matchedGeometryEffect(id: "tabSelection", in: tabNamespace)
+                }
+            }
             .contentShape(Rectangle())
-            .foregroundStyle(selected ? Color.accentColor : Color.secondary)
-            .background(selected ? Color.accentColor.opacity(0.12) : Color.clear)
-            .overlay(alignment: .bottom) {
-                Rectangle()
-                    .fill(selected ? Color.accentColor : Color.clear)
-                    .frame(height: 2)
-            }
         }
         .buttonStyle(.plain)
     }
+
+    // MARK: - Body
 
     @ViewBuilder
     private var tabBody: some View {
@@ -244,20 +294,21 @@ struct HistoryRootView: View {
     }
 
     private func emptyState(icon: String, title: String, hint: String, subhint: String?) -> some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 10) {
             Image(systemName: icon)
-                .font(.system(size: 36))
+                .font(.system(size: 34, weight: .light))
                 .foregroundStyle(.tertiary)
             Text(title)
+                .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.secondary)
             Text(hint)
-                .font(.caption)
+                .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
                 .multilineTextAlignment(.center)
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 20)
             if let subhint {
                 Text(subhint)
-                    .font(.caption2)
+                    .font(.system(size: 10))
                     .foregroundStyle(.tertiary)
             }
         }
@@ -265,8 +316,8 @@ struct HistoryRootView: View {
     }
 
     private func itemList(_ items: [ClipboardItem], allowsDelete: Bool) -> some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
+        ThinScrollView {
+            LazyVStack(spacing: 2) {
                 ForEach(items) { item in
                     HistoryRow(
                         item: item,
@@ -284,35 +335,37 @@ struct HistoryRootView: View {
                         }
                         store.delete(item)
                     } onFavorite: {
-                        if selectedTab == .favorites {
-                            // Unfavorite removes from this list.
-                            store.toggleFavorite(item)
-                        } else {
-                            store.toggleFavorite(item)
-                        }
+                        store.toggleFavorite(item)
                     } onHover: {
                         hoveredItemID = item.id
                         onHoverItem?(item)
                     }
-                    Divider().padding(.leading, 40)
                 }
             }
+            .padding(.horizontal, 2)
+            .padding(.vertical, 4)
         }
     }
 
+    // MARK: - Footer
+
     private var footer: some View {
-        HStack {
-            Toggle(L10n.t("hotkey.toggle"), isOn: $store.hotkeyEnabled)
-                .toggleStyle(.checkbox)
-                .font(.caption)
+        HStack(spacing: 12) {
+            Toggle(isOn: $store.hotkeyEnabled) {
+                Text(L10n.t("hotkey.toggle"))
+                    .font(.system(size: 10))
+            }
+            .toggleStyle(.checkbox)
+
             Spacer()
+
             if prefs.favoritesEnabled && selectedTab == .favorites {
                 Button(L10n.t("action.clear_favorites")) {
                     hoveredItemID = nil
                     onHoverItem?(nil)
                     store.clearFavorites()
                 }
-                .font(.caption)
+                .font(.system(size: 11))
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
                 .disabled(store.favorites.isEmpty)
@@ -322,17 +375,20 @@ struct HistoryRootView: View {
                     onHoverItem?(nil)
                     store.clearAll()
                 }
-                .font(.caption)
+                .font(.system(size: 11))
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
             }
+
             Button(L10n.t("action.close")) {
                 onClose()
             }
-            .font(.caption)
+            .font(.system(size: 11, weight: .medium))
+            .modernButton()
+            .controlSize(.small)
             .keyboardShortcut(.cancelAction)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 4)
         .padding(.vertical, 8)
     }
 }
@@ -349,31 +405,34 @@ struct HistoryRow: View {
     var onHover: () -> Void
 
     @State private var thumb: NSImage?
+    @State private var hovering = false
 
     private var favorited: Bool {
         store.isFavorite(item)
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 8) {
-            icon
-                .frame(width: 28, height: 28)
+        HStack(spacing: 10) {
+            iconTile
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.preview)
                     .lineLimit(2)
-                    .font(.system(size: 13))
+                    .font(.system(size: 12.5))
                 Text(subtitle)
-                    .font(.caption2)
+                    .font(.system(size: 10))
                     .foregroundStyle(.tertiary)
             }
+
             Spacer(minLength: 4)
 
             if showsFavorite {
                 Button(action: onFavorite) {
                     Image(systemName: favorited ? "star.fill" : "star")
-                        .foregroundStyle(favorited ? Color.yellow : Color.secondary.opacity(0.7))
-                        .font(.system(size: 12))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(favorited ? Color.yellow : Color.secondary.opacity(0.55))
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(favorited ? L10n.t("action.unfavorite") : L10n.t("action.favorite"))
@@ -381,20 +440,24 @@ struct HistoryRow: View {
 
             if showsDelete {
                 Button(action: onDelete) {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.tertiary)
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.secondary.opacity(hovering ? 0.9 : 0.45))
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(L10n.t("action.delete"))
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .contentShape(Rectangle())
-        .background(isHighlighted ? Color.accentColor.opacity(0.12) : Color.clear)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 7)
+        .background(rowBackground)
+        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .onTapGesture(perform: onPaste)
-        .onHover { hovering in
-            if hovering {
+        .onHover { isHovering in
+            hovering = isHovering
+            if isHovering {
                 onHover()
                 NSCursor.pointingHand.push()
             } else {
@@ -415,7 +478,7 @@ struct HistoryRow: View {
                 thumb = nil
                 return
             }
-            thumb = store.loadThumbnail(for: item, maxPixel: 48)
+            thumb = store.loadThumbnail(for: item, maxPixel: 64)
         }
         .onDisappear {
             thumb = nil
@@ -423,26 +486,24 @@ struct HistoryRow: View {
     }
 
     @ViewBuilder
-    private var icon: some View {
-        switch item.type {
-        case .text:
-            Image(systemName: "doc.plaintext")
-                .foregroundStyle(.secondary)
-        case .image:
-            if let thumb {
-                Image(nsImage: thumb)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(width: 28, height: 28)
-                    .clipShape(RoundedRectangle(cornerRadius: 4))
-            } else {
-                Image(systemName: "photo")
-                    .foregroundStyle(.secondary)
-            }
-        case .file:
-            Image(systemName: item.filePaths.count > 1 ? "doc.on.doc" : "doc")
-                .foregroundStyle(.secondary)
+    private var rowBackground: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        if isHighlighted {
+            shape.fill(Color.accentColor.opacity(0.14))
+        } else if hovering {
+            shape.fill(Color.primary.opacity(0.05))
+        } else {
+            Color.clear
         }
+    }
+
+    private var iconTile: some View {
+        IconTile(
+            systemName: Palette.symbol(for: item.type),
+            color: Palette.accent(for: item.type),
+            size: 32,
+            image: item.type == .image ? thumb : nil
+        )
     }
 
     private var subtitle: String {
@@ -473,30 +534,40 @@ struct ItemDetailPane: View {
     @State private var isLoading = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: typeIcon)
-                    .foregroundStyle(.secondary)
-                Text(typeTitle)
-                    .font(.subheadline.weight(.semibold))
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                IconTile(
+                    systemName: typeIcon,
+                    color: Palette.accent(for: item.type),
+                    size: 26
+                )
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(typeTitle)
+                        .font(.system(size: 13, weight: .semibold))
+                    Text(item.createdAt.formatted(date: .abbreviated, time: .shortened))
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                }
                 Spacer()
                 if AppPreferences.shared.favoritesEnabled, store.isFavorite(item) {
                     Image(systemName: "star.fill")
                         .foregroundStyle(.yellow)
-                        .font(.caption)
+                        .font(.system(size: 11))
                 }
             }
 
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .insetSurface(cornerRadius: 12, opacity: 0.05)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             Text(metaText)
-                .font(.caption2)
+                .font(.system(size: 10))
                 .foregroundStyle(.tertiary)
                 .lineLimit(2)
         }
-        .padding(12)
-        .frame(width: 300, height: 380)
+        .padding(14)
+        .frame(width: PanelMetrics.detailWidth, height: PanelMetrics.detailHeight)
         .id(prefs.localizationRevision)
         .task(id: item.id) {
             await loadDetail()
@@ -508,11 +579,12 @@ struct ItemDetailPane: View {
         switch item.type {
         case .text:
             if let textBody {
-                ScrollView {
+                ThinScrollView {
                     Text(textBody)
                         .font(.system(size: 12, design: .monospaced))
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
                 }
             } else if isLoading {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -525,14 +597,14 @@ struct ItemDetailPane: View {
                     .resizable()
                     .aspectRatio(contentMode: .fit)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .padding(8)
             } else if isLoading {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 placeholder(loadFailed ? L10n.t("detail.missing_image") : L10n.t("detail.no_preview"))
             }
         case .file:
-            ScrollView {
+            ThinScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(Array(item.filePaths.enumerated()), id: \.offset) { _, path in
                         Text(path)
@@ -542,6 +614,7 @@ struct ItemDetailPane: View {
                             .padding(.vertical, 2)
                     }
                 }
+                .padding(10)
             }
         }
     }
@@ -551,7 +624,7 @@ struct ItemDetailPane: View {
             Image(systemName: "exclamationmark.triangle")
                 .foregroundStyle(.secondary)
             Text(message)
-                .font(.caption)
+                .font(.system(size: 11))
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -572,16 +645,11 @@ struct ItemDetailPane: View {
         if let byteSize {
             parts.append(Self.formatBytes(byteSize))
         }
-        parts.append(item.createdAt.formatted(date: .abbreviated, time: .shortened))
         return parts.joined(separator: " · ")
     }
 
     private var typeIcon: String {
-        switch item.type {
-        case .text: return "doc.plaintext"
-        case .image: return "photo"
-        case .file: return "folder"
-        }
+        Palette.symbol(for: item.type)
     }
 
     private var typeTitle: String {

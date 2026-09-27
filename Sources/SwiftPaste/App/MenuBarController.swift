@@ -115,19 +115,23 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         hoveredItemID = item.id
 
         let hosting = NSHostingController(rootView: ItemDetailPane(item: item, store: store))
-        hosting.view.frame = NSRect(x: 0, y: 0, width: 300, height: 380)
+        hosting.view.frame = NSRect(
+            x: 0, y: 0,
+            width: PanelMetrics.detailWidth,
+            height: PanelMetrics.detailHeight
+        )
 
         if let popover = detailPopover, popover.isShown {
             // Swap content without re-anchoring when possible.
             popover.contentViewController = hosting
-            popover.contentSize = NSSize(width: 300, height: 380)
+            popover.contentSize = NSSize(width: PanelMetrics.detailWidth, height: PanelMetrics.detailHeight)
             return
         }
 
         closeDetailPopover()
 
         let popover = NSPopover()
-        popover.contentSize = NSSize(width: 300, height: 380)
+        popover.contentSize = NSSize(width: PanelMetrics.detailWidth, height: PanelMetrics.detailHeight)
         popover.behavior = .applicationDefined
         popover.animates = true
         popover.contentViewController = hosting
@@ -149,6 +153,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     private func ensurePanel() -> NSPanel {
         if let panel { return panel }
 
+        let size = NSSize(width: PanelMetrics.width, height: PanelMetrics.height)
         let root = HistoryRootView(
             store: store,
             prefs: AppPreferences.shared,
@@ -159,11 +164,16 @@ final class MenuBarController: NSObject, NSWindowDelegate {
                 self?.handleHoverItem(item)
             }
         )
-        let hosting = NSHostingController(rootView: root)
-        hosting.view.frame = NSRect(x: 0, y: 0, width: 360, height: 440)
+        let hosting = NSHostingView(rootView: root)
+        hosting.frame = NSRect(origin: .zero, size: size)
+        hosting.autoresizingMask = [.width, .height]
+        if #available(macOS 13.3, *) {
+            // Content runs edge-to-edge; the transparent titlebar is drag-only.
+            hosting.safeAreaRegions = []
+        }
 
         let panel = NSPanel(
-            contentRect: hosting.view.frame,
+            contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -171,17 +181,73 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         panel.title = L10n.t("app.name")
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
+        panel.titlebarSeparatorStyle = .none
         panel.isFloatingPanel = true
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isMovableByWindowBackground = true
         panel.hidesOnDeactivate = true
-        panel.backgroundColor = .windowBackgroundColor
-        panel.contentViewController = hosting
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
         panel.isReleasedWhenClosed = false
         panel.delegate = self
+        panel.contentView = makePanelBackdrop(
+            hosting: hosting,
+            size: size,
+            cornerRadius: windowCornerRadius(for: panel)
+        )
+        hideTitlebarButtons(panel)
         self.panel = panel
         return panel
+    }
+
+    /// The system radius of the window's rounded frame, so the glass matches it exactly.
+    private func windowCornerRadius(for panel: NSPanel) -> CGFloat {
+        let selector = NSSelectorFromString("cornerRadius")
+        if let frame = panel.contentView?.superview,
+           frame.responds(to: selector),
+           let value = frame.value(forKey: "cornerRadius") as? CGFloat,
+           value > 0 {
+            return value
+        }
+        return PanelMetrics.cornerRadius
+    }
+
+    /// Liquid Glass backdrop on macOS 26+, blurred popover material otherwise.
+    private func makePanelBackdrop(hosting: NSView, size: NSSize, cornerRadius: CGFloat) -> NSView {
+        if #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView(frame: NSRect(origin: .zero, size: size))
+            glass.style = .regular
+            glass.cornerRadius = cornerRadius
+            glass.autoresizingMask = [.width, .height]
+            hosting.frame = glass.bounds
+            hosting.autoresizingMask = [.width, .height]
+            glass.contentView = hosting
+            if #available(macOS 27.0, *) {
+                glass.effectIsInteractive = true
+            }
+            return glass
+        } else {
+            let effect = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
+            effect.material = .popover
+            effect.blendingMode = .behindWindow
+            effect.state = .active
+            effect.wantsLayer = true
+            effect.layer?.cornerRadius = cornerRadius
+            effect.layer?.masksToBounds = true
+            effect.autoresizingMask = [.width, .height]
+            hosting.frame = effect.bounds
+            hosting.autoresizingMask = [.width, .height]
+            effect.addSubview(hosting)
+            return effect
+        }
+    }
+
+    private func hideTitlebarButtons(_ panel: NSPanel) {
+        panel.standardWindowButton(.closeButton)?.isHidden = true
+        panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
+        panel.standardWindowButton(.zoomButton)?.isHidden = true
     }
 
     private func positionPanelNearStatusItem(_ panel: NSPanel) {

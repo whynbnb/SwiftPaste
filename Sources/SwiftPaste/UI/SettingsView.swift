@@ -11,14 +11,14 @@ struct SettingsView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+            Divider().opacity(0.5)
+            ThinScrollView {
+                VStack(alignment: .leading, spacing: 14) {
                     appearanceSection
                     generalSection
                     dataSection
                 }
-                .padding(16)
+                .padding(14)
             }
         }
         .id(prefs.localizationRevision)
@@ -51,25 +51,29 @@ struct SettingsView: View {
             Button(action: onBack) {
                 HStack(spacing: 4) {
                     Image(systemName: "chevron.left")
+                        .font(.system(size: 11, weight: .semibold))
                     Text(L10n.t("action.back"))
+                        .font(.system(size: 12, weight: .medium))
                 }
-                .font(.system(size: 13, weight: .medium))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .contentShape(Capsule())
             }
             .buttonStyle(.plain)
+            .insetSurface(cornerRadius: 999, opacity: 0.06)
+
             Spacer()
             Text(L10n.t("settings.title"))
-                .font(.headline)
+                .font(.system(size: 14, weight: .semibold))
             Spacer()
-            Color.clear.frame(width: 52, height: 1)
+            Color.clear.frame(width: 62, height: 1)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
     }
 
     private var appearanceSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            sectionTitle(L10n.t("settings.appearance"))
-
+        SettingsCard(title: L10n.t("settings.appearance")) {
             labeledRow(L10n.t("settings.language")) {
                 Picker("", selection: $prefs.language) {
                     ForEach(AppLanguage.allCases) { lang in
@@ -78,8 +82,10 @@ struct SettingsView: View {
                 }
                 .labelsHidden()
                 .pickerStyle(.menu)
-                .frame(maxWidth: 160)
+                .frame(maxWidth: 170)
             }
+
+            Divider().opacity(0.4)
 
             labeledRow(L10n.t("settings.theme")) {
                 Picker("", selection: $prefs.theme) {
@@ -89,41 +95,48 @@ struct SettingsView: View {
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
-                .frame(maxWidth: 220)
+                .frame(maxWidth: 230)
             }
         }
     }
 
     private var generalSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            sectionTitle(L10n.t("settings.general"))
-
+        SettingsCard(title: L10n.t("settings.general")) {
             Toggle(isOn: Binding(
                 get: { store.recordingEnabled },
                 set: { store.setRecordingEnabled($0) }
             )) {
                 Text(L10n.t("settings.recording"))
+                    .font(.system(size: 12))
             }
             .toggleStyle(.switch)
             .controlSize(.small)
 
+            Divider().opacity(0.4)
+
             Toggle(isOn: $store.hotkeyEnabled) {
                 Text(L10n.t("settings.hotkey"))
+                    .font(.system(size: 12))
             }
             .toggleStyle(.switch)
             .controlSize(.small)
+
+            Divider().opacity(0.4)
 
             Toggle(isOn: $prefs.favoritesEnabled) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L10n.t("settings.favorites_enabled"))
+                        .font(.system(size: 12))
                     Text(L10n.t("settings.favorites_enabled_help"))
-                        .font(.caption2)
+                        .font(.system(size: 10))
                         .foregroundStyle(.tertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .toggleStyle(.switch)
             .controlSize(.small)
+
+            Divider().opacity(0.4)
 
             labeledRow(L10n.t("settings.max_items")) {
                 Picker("", selection: $prefs.maxItems) {
@@ -139,54 +152,51 @@ struct SettingsView: View {
     }
 
     private var dataSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            sectionTitle(L10n.t("settings.data"))
-
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L10n.t("settings.clear_history"))
-                    Text(L10n.format("settings.max_items_value", store.items.count))
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                }
-                Spacer()
-                Button(L10n.t("action.clear")) {
-                    confirmClearHistory = true
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(store.items.isEmpty)
+        SettingsCard(title: L10n.t("settings.data")) {
+            dataRow(
+                title: L10n.t("settings.clear_history"),
+                subtitle: L10n.format("settings.max_items_value", store.items.count),
+                disabled: store.items.isEmpty
+            ) {
+                confirmClearHistory = true
             }
 
             if prefs.favoritesEnabled {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.t("settings.clear_favorites"))
-                        Text(L10n.format("settings.max_items_value", store.favorites.count))
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                    }
-                    Spacer()
-                    Button(L10n.t("action.clear")) {
-                        confirmClearFavorites = true
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(store.favorites.isEmpty)
+                Divider().opacity(0.4)
+
+                dataRow(
+                    title: L10n.t("settings.clear_favorites"),
+                    subtitle: L10n.format("settings.max_items_value", store.favorites.count),
+                    disabled: store.favorites.isEmpty
+                ) {
+                    confirmClearFavorites = true
                 }
             }
         }
     }
 
-    private func sectionTitle(_ title: String) -> some View {
-        Text(title)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.secondary)
+    private func dataRow(title: String, subtitle: String, disabled: Bool, action: @escaping () -> Void) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 12))
+                Text(subtitle)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+            }
+            Spacer()
+            Button(L10n.t("action.clear"), action: action)
+                .font(.system(size: 11))
+                .modernButton()
+                .controlSize(.small)
+                .disabled(disabled)
+        }
     }
 
     private func labeledRow<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         HStack {
             Text(title)
+                .font(.system(size: 12))
             Spacer()
             content()
         }

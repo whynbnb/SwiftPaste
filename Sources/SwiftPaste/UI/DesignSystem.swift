@@ -1,0 +1,292 @@
+import SwiftUI
+import AppKit
+
+/// Shared visual constants for the panel and detail popover.
+enum PanelMetrics {
+    static let width: CGFloat = 380
+    static let height: CGFloat = 500
+    /// Fallback system window corner radius (titled windows report their own).
+    static let cornerRadius: CGFloat = 16
+    static let detailWidth: CGFloat = 320
+    static let detailHeight: CGFloat = 420
+}
+
+/// Per-content-type accent colors and SF Symbols.
+enum Palette {
+    static func accent(for type: ClipboardContentType) -> Color {
+        switch type {
+        case .text: return .blue
+        case .image: return .purple
+        case .file: return .orange
+        }
+    }
+
+    static func symbol(for type: ClipboardContentType) -> String {
+        switch type {
+        case .text: return "text.alignleft"
+        case .image: return "photo"
+        case .file: return "doc"
+        }
+    }
+}
+
+extension View {
+    /// Liquid Glass on macOS 26+, layered material on older systems.
+    @ViewBuilder
+    func appGlass(
+        cornerRadius: CGFloat = 14,
+        tint: Color? = nil,
+        interactive: Bool = false,
+        fallbackMaterial: Material = .regularMaterial
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if #available(macOS 26.0, *) {
+            self.glassEffect(.regular.tint(tint).interactive(interactive), in: shape)
+        } else {
+            self
+                .background(fallbackMaterial, in: shape)
+                .overlay(shape.strokeBorder(Color.white.opacity(0.06), lineWidth: 0.5))
+        }
+    }
+
+    /// Subtle translucent surface used for grouped sections and controls.
+    func insetSurface(cornerRadius: CGFloat = 12, opacity: Double = 0.06) -> some View {
+        background(Color.primary.opacity(opacity), in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+    }
+
+    /// Native glass button style when available, bordered otherwise.
+    @ViewBuilder
+    func modernButton() -> some View {
+        if #available(macOS 26.0, *) {
+            self.buttonStyle(.glass)
+        } else {
+            self.buttonStyle(.bordered)
+        }
+    }
+}
+
+/// A small rounded square holding a tinted SF Symbol (or an image thumbnail).
+struct IconTile: View {
+    let systemName: String
+    let color: Color
+    var size: CGFloat = 32
+    var image: NSImage? = nil
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: size, height: size)
+                    .clipShape(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                    )
+            } else {
+                RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+                    .fill(color.opacity(0.16))
+                Image(systemName: systemName)
+                    .font(.system(size: size * 0.44, weight: .semibold))
+                    .foregroundStyle(color)
+            }
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+/// Grouped settings section with a title and translucent background.
+struct SettingsCard<Content: View>: View {
+    let title: String
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+            content
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .insetSurface(cornerRadius: 14, opacity: 0.05)
+    }
+}
+
+struct ScrollInfo: Equatable {
+    var progress: CGFloat = 0
+    var contentHeight: CGFloat = 0
+    var viewportHeight: CGFloat = 0
+    var isScrolling: Bool = false
+}
+
+private final class ScrollAnchorView: NSView {
+    var onReady: (() -> Void)?
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        onReady?()
+    }
+}
+
+/// Reads the enclosing SwiftUI scroll view's offset and reports it back so the
+/// thin indicator can be drawn on top without reserving layout space.
+struct ScrollInfoReader: NSViewRepresentable {
+    @Binding var info: ScrollInfo
+
+    func makeCoordinator() -> Coordinator { Coordinator(info: $info) }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = ScrollAnchorView(frame: .zero)
+        context.coordinator.anchor = view
+        view.onReady = { [weak coordinator = context.coordinator] in coordinator?.connect() }
+        DispatchQueue.main.async { context.coordinator.connect() }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.info = $info
+        context.coordinator.connect()
+    }
+
+    final class Coordinator {
+        var info: Binding<ScrollInfo>
+        weak var anchor: NSView?
+
+        private weak var scrollView: NSScrollView?
+        private var clipObserver: NSObjectProtocol?
+        private var docObserver: NSObjectProtocol?
+        private var hideWork: DispatchWorkItem?
+        private var retries = 0
+
+        init(info: Binding<ScrollInfo>) { self.info = info }
+
+        func connect() {
+            guard let anchor else { return }
+            guard let scrollView = anchor.enclosingScrollView else {
+                guard retries < 12 else { return }
+                retries += 1
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                    self?.connect()
+                }
+                return
+            }
+            retries = 0
+
+            if self.scrollView !== scrollView {
+                self.scrollView = scrollView
+                let clip = scrollView.contentView
+                clip.postsBoundsChangedNotifications = true
+                clipObserver.map(NotificationCenter.default.removeObserver)
+                clipObserver = NotificationCenter.default.addObserver(
+                    forName: NSView.boundsDidChangeNotification,
+                    object: clip,
+                    queue: .main
+                ) { [weak self] _ in
+                    self?.handleScroll()
+                }
+                observeDocument(of: scrollView)
+            }
+            publish()
+        }
+
+        private func observeDocument(of scrollView: NSScrollView) {
+            guard let doc = scrollView.documentView else { return }
+            doc.postsFrameChangedNotifications = true
+            docObserver.map(NotificationCenter.default.removeObserver)
+            docObserver = NotificationCenter.default.addObserver(
+                forName: NSView.frameDidChangeNotification,
+                object: doc,
+                queue: .main
+            ) { [weak self] _ in
+                self?.publish()
+            }
+        }
+
+        private func publish() {
+            guard let scrollView else { return }
+            let clip = scrollView.contentView
+            let contentHeight = scrollView.documentView?.frame.height ?? 0
+            let viewportHeight = clip.bounds.height
+            let visible = clip.documentVisibleRect
+            let doc = clip.documentView?.bounds ?? .zero
+            let maxScroll = doc.height - visible.height
+
+            let progress: CGFloat
+            if maxScroll <= 0 {
+                progress = 0
+            } else if clip.documentView?.isFlipped ?? true {
+                progress = max(0, min(1, (visible.minY - doc.minY) / maxScroll))
+            } else {
+                progress = max(0, min(1, (doc.maxY - visible.maxY) / maxScroll))
+            }
+
+            var next = info.wrappedValue
+            next.progress = progress
+            next.contentHeight = contentHeight
+            next.viewportHeight = viewportHeight
+            if next != info.wrappedValue {
+                info.wrappedValue = next
+            }
+        }
+
+        private func handleScroll() {
+            publish()
+            var next = info.wrappedValue
+            if !next.isScrolling {
+                next.isScrolling = true
+                info.wrappedValue = next
+            }
+            hideWork?.cancel()
+            let item = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                var value = self.info.wrappedValue
+                value.isScrolling = false
+                self.info.wrappedValue = value
+            }
+            hideWork = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7, execute: item)
+        }
+
+        deinit {
+            if let clipObserver { NotificationCenter.default.removeObserver(clipObserver) }
+            if let docObserver { NotificationCenter.default.removeObserver(docObserver) }
+        }
+    }
+}
+
+/// A `ScrollView` that hides the system scroller and shows a very thin floating
+/// indicator only while scrolling. It never takes layout space.
+struct ThinScrollView<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    @State private var info = ScrollInfo()
+
+    var body: some View {
+        ScrollView {
+            content.background(ScrollInfoReader(info: $info).frame(width: 0, height: 0))
+        }
+        .scrollIndicators(.never)
+        .overlay(alignment: .topTrailing) { indicator }
+    }
+
+    @ViewBuilder
+    private var indicator: some View {
+        let overflow = info.contentHeight - info.viewportHeight
+        if overflow > 1, info.viewportHeight > 0 {
+            let inset: CGFloat = 2
+            let width: CGFloat = 4
+            let track = max(1, info.viewportHeight - inset * 2)
+            let knob = max(24, min(track, track * (info.viewportHeight / info.contentHeight)))
+
+            Capsule(style: .continuous)
+                .fill(Color.secondary.opacity(0.45))
+                .frame(width: width, height: knob)
+                .offset(y: inset + (track - knob) * info.progress)
+                .padding(.trailing, inset)
+                .opacity(info.isScrolling ? 1 : 0)
+                .animation(.easeOut(duration: 0.18), value: info.isScrolling)
+                .allowsHitTesting(false)
+        }
+    }
+}
