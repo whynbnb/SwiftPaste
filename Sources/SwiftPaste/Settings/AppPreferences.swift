@@ -48,6 +48,14 @@ final class AppPreferences: ObservableObject {
         didSet { AppSettings.menuBarIcon = menuBarIcon }
     }
 
+    @Published var searchEngine: SearchEngine {
+        didSet { AppSettings.searchEngine = searchEngine }
+    }
+
+    @Published var searchEngineTemplate: String {
+        didSet { AppSettings.searchEngineTemplate = searchEngineTemplate }
+    }
+
     /// System login-item status; only meaningful in the bundled Xcode build.
     @Published private(set) var launchAtLogin: LaunchAtLogin.Status = .unavailable
 
@@ -65,6 +73,8 @@ final class AppPreferences: ObservableObject {
         panelDensity = AppSettings.panelDensity
         rowStyle = AppSettings.rowStyle
         menuBarIcon = AppSettings.menuBarIcon
+        searchEngine = AppSettings.searchEngine
+        searchEngineTemplate = AppSettings.searchEngineTemplate
         launchAtLogin = LaunchAtLogin.status
     }
 
@@ -76,6 +86,8 @@ final class AppPreferences: ObservableObject {
         panelDensity = AppSettings.panelDensity
         rowStyle = AppSettings.rowStyle
         menuBarIcon = AppSettings.menuBarIcon
+        searchEngine = AppSettings.searchEngine
+        searchEngineTemplate = AppSettings.searchEngineTemplate
         launchAtLogin = LaunchAtLogin.status
         theme.apply()
         localizationRevision &+= 1

@@ -634,6 +634,9 @@ struct ItemDetailPane: View {
                         .foregroundStyle(.tertiary)
                 }
                 Spacer()
+                if item.type == .text {
+                    searchButton
+                }
                 if AppPreferences.shared.favoritesEnabled, store.isFavorite(item) {
                     Image(systemName: "star.fill")
                         .foregroundStyle(.yellow)
@@ -725,6 +728,33 @@ struct ItemDetailPane: View {
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var searchButton: some View {
+        Button(action: searchInBrowser) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 24, height: 24)
+                .background(Color.primary.opacity(0.06), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(L10n.t("action.search_web"))
+    }
+
+    /// Opens the default browser searching the item's text.
+    private func searchInBrowser() {
+        let raw = textBody ?? store.loadTextPreview(for: item, maxChars: 100) ?? ""
+        let query = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return }
+        let engine = prefs.searchEngine
+        guard let url = SearchEngine.url(
+            for: String(query.prefix(100)),
+            engine: engine,
+            customTemplate: prefs.searchEngineTemplate
+        ) else { return }
+        NSWorkspace.shared.open(url)
     }
 
     private var metaText: String {

@@ -73,6 +73,8 @@ enum AppSettings {
         static let panelDensity = "panelDensity"
         static let rowStyle = "rowStyle"
         static let menuBarIcon = "menuBarIcon"
+        static let searchEngine = "searchEngine"
+        static let searchEngineTemplate = "searchEngineTemplate"
     }
 
     static var recordingEnabled: Bool {
@@ -158,6 +160,65 @@ enum AppSettings {
             return value
         }
         set { defaults.set(newValue.rawValue, forKey: Key.menuBarIcon) }
+    }
+
+    static var searchEngine: SearchEngine {
+        get {
+            guard let raw = defaults.string(forKey: Key.searchEngine),
+                  let value = SearchEngine(rawValue: raw) else { return .google }
+            return value
+        }
+        set { defaults.set(newValue.rawValue, forKey: Key.searchEngine) }
+    }
+
+    static var searchEngineTemplate: String {
+        get { defaults.string(forKey: Key.searchEngineTemplate) ?? "" }
+        set { defaults.set(newValue, forKey: Key.searchEngineTemplate) }
+    }
+}
+
+/// Browser search engines offered when searching clipboard text, plus a
+/// user-defined URL template.
+enum SearchEngine: String, CaseIterable, Identifiable {
+    case google
+    case bing
+    case duckduckgo
+    case baidu
+    case yandex
+    case custom
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .google: return "Google"
+        case .bing: return "Bing"
+        case .duckduckgo: return "DuckDuckGo"
+        case .baidu: return L10n.t("search_engine.baidu")
+        case .yandex: return "Yandex"
+        case .custom: return L10n.t("search_engine.custom")
+        }
+    }
+
+    /// URL template with `%@` standing in for the encoded query.
+    /// `custom` has no built-in template and uses the stored one instead.
+    var template: String? {
+        switch self {
+        case .google: return "https://www.google.com/search?q=%@"
+        case .bing: return "https://www.bing.com/search?q=%@"
+        case .duckduckgo: return "https://duckduckgo.com/?q=%@"
+        case .baidu: return "https://www.baidu.com/s?wd=%@"
+        case .yandex: return "https://yandex.com/search/?text=%@"
+        case .custom: return nil
+        }
+    }
+
+    /// Builds the search URL for `query`, or nil when the template is unusable.
+    static func url(for query: String, engine: SearchEngine, customTemplate: String) -> URL? {
+        let template = (engine == .custom ? customTemplate : engine.template) ?? ""
+        guard template.contains("%@") else { return nil }
+        let encoded = query.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        return URL(string: template.replacingOccurrences(of: "%@", with: encoded))
     }
 }
 

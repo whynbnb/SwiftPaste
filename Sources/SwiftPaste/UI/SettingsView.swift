@@ -16,6 +16,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     appearanceSection
                     generalSection
+                    searchSection
                     dataSection
                 }
                 .padding(14)
@@ -235,6 +236,43 @@ struct SettingsView: View {
                 .labelsHidden()
                 .pickerStyle(.menu)
                 .frame(maxWidth: 120, alignment: .trailing)
+            }
+        }
+    }
+
+    private var searchSection: some View {
+        SettingsCard(title: L10n.t("settings.search")) {
+            labeledRow(L10n.t("settings.search_engine")) {
+                Picker("", selection: $prefs.searchEngine) {
+                    ForEach(SearchEngine.allCases) { engine in
+                        Text(engine.displayName).tag(engine)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .frame(maxWidth: 170, alignment: .trailing)
+            }
+
+            if prefs.searchEngine == .custom {
+                Divider().opacity(0.4)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    TextField(
+                        L10n.t("settings.search_engine_template_placeholder"),
+                        text: $prefs.searchEngineTemplate
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 11, design: .monospaced))
+
+                    Text(
+                        prefs.searchEngineTemplate.contains("%@")
+                            ? L10n.t("settings.search_engine_template_help")
+                            : L10n.t("settings.search_engine_template_invalid")
+                    )
+                    .font(.system(size: 10))
+                    .foregroundStyle(prefs.searchEngineTemplate.contains("%@") ? Color.secondary : Color.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }
