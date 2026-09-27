@@ -17,6 +17,11 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     private var recordingCancellable: AnyCancellable?
     private var hoverPreviewCancellable: AnyCancellable?
 
+    /// Diagnostics routed to the optional file logger.
+    private func trace(_ message: String) {
+        AppLog.shared.log(message)
+    }
+
     init(store: ClipboardStore) {
         self.store = store
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -139,6 +144,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     }
 
     @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
+        trace("statusItemClicked type=\(NSApp.currentEvent?.type.rawValue ?? 0)")
         guard let event = NSApp.currentEvent else {
             togglePanel()
             return
@@ -156,6 +162,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     }
 
     func togglePanel(anchor: PanelAnchor = .statusItem) {
+        trace("togglePanel visible=\(panel?.isVisible ?? false) anchor=\(anchor)")
         if let panel, panel.isVisible {
             hidePanel()
         } else {
@@ -173,6 +180,11 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         }
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        trace("show: isActive=\(NSApp.isActive) visible=\(panel.isVisible) key=\(panel.isKeyWindow) frame=\(panel.frame)")
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let panel = self.panel else { return }
+            self.trace("show+1: isActive=\(NSApp.isActive) visible=\(panel.isVisible) key=\(panel.isKeyWindow)")
+        }
         installDismissMonitors()
     }
 
@@ -182,11 +194,13 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             removeDismissMonitors()
             return
         }
+        trace("hide")
         panel?.orderOut(nil)
         removeDismissMonitors()
     }
 
     func handleAppResignActive() {
+        trace("appResignActive -> hide")
         hidePanel()
     }
 
@@ -202,6 +216,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             if self.isDetailPopoverVisible { return }
             if self.panel?.isKeyWindow == true { return }
             if self.isEventOnStatusItem() { return }
+            self.trace("windowDidResignKey -> hide (isActive=\(NSApp.isActive))")
             self.hidePanel()
         }
     }

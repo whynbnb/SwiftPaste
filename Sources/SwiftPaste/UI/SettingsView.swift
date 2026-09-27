@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 struct SettingsView: View {
     @ObservedObject var store: ClipboardStore
@@ -18,6 +19,7 @@ struct SettingsView: View {
                     generalSection
                     searchSection
                     dataSection
+                    diagnosticsSection
                 }
                 .padding(14)
             }
@@ -282,6 +284,45 @@ struct SettingsView: View {
                     confirmClearFavorites = true
                 }
             }
+        }
+    }
+
+    private var diagnosticsSection: some View {
+        SettingsCard(title: L10n.t("settings.diagnostics")) {
+            toggleRow(
+                L10n.t("settings.logging"),
+                help: L10n.t("settings.logging_help"),
+                isOn: $prefs.loggingEnabled
+            )
+
+            Divider().opacity(0.4)
+
+            HStack(spacing: 8) {
+                Button(L10n.t("settings.copy_logs")) {
+                    let text = AppLog.shared.readAll()
+                    let pasteboard = NSPasteboard.general
+                    pasteboard.clearContents()
+                    pasteboard.setString(text, forType: .string)
+                }
+                .modernButton()
+                .controlSize(.small)
+
+                Button(L10n.t("settings.open_log")) {
+                    AppLog.shared.ensureFileExists()
+                    NSWorkspace.shared.open(AppLog.shared.fileURL)
+                }
+                .modernButton()
+                .controlSize(.small)
+
+                Spacer()
+
+                Button(L10n.t("settings.clear_logs")) {
+                    AppLog.shared.clear()
+                }
+                .modernButton()
+                .controlSize(.small)
+            }
+            .font(.system(size: 11))
         }
     }
 

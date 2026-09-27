@@ -119,6 +119,7 @@ final class ClipboardStore: ObservableObject {
 
     func setRecordingEnabled(_ enabled: Bool) {
         recordingEnabled = enabled
+        AppLog.shared.log("recording \(enabled ? "on" : "off")")
     }
 
     // MARK: - Capture

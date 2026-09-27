@@ -7,12 +7,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let hotkey = HotkeyManager.shared
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        AppLog.shared.log("launched v\(version) pid=\(ProcessInfo.processInfo.processIdentifier)")
         let store = ClipboardStore.shared
         store.bootstrap()
         AppPreferences.shared.bootstrap()
         menuBar = MenuBarController(store: store)
         monitor.start()
         hotkey.onTrigger = { [weak self] in
+            AppLog.shared.log("hotkey triggered")
             Task { @MainActor in
                 self?.menuBar?.togglePanel(anchor: .mouseCursor)
             }

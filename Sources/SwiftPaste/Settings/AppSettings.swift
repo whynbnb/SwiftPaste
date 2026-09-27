@@ -76,6 +76,7 @@ enum AppSettings {
         static let menuBarIcon = "menuBarIcon"
         static let searchEngine = "searchEngine"
         static let searchEngineTemplate = "searchEngineTemplate"
+        static let loggingEnabled = "loggingEnabled"
     }
 
     static var recordingEnabled: Bool {
@@ -183,6 +184,14 @@ enum AppSettings {
     static var searchEngineTemplate: String {
         get { defaults.string(forKey: Key.searchEngineTemplate) ?? "" }
         set { defaults.set(newValue, forKey: Key.searchEngineTemplate) }
+    }
+
+    static var loggingEnabled: Bool {
+        get {
+            if defaults.object(forKey: Key.loggingEnabled) == nil { return false }
+            return defaults.bool(forKey: Key.loggingEnabled)
+        }
+        set { defaults.set(newValue, forKey: Key.loggingEnabled) }
     }
 }
 

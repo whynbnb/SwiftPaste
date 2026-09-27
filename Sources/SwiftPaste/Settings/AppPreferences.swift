@@ -60,6 +60,13 @@ final class AppPreferences: ObservableObject {
         didSet { AppSettings.searchEngineTemplate = searchEngineTemplate }
     }
 
+    @Published var loggingEnabled: Bool {
+        didSet {
+            AppSettings.loggingEnabled = loggingEnabled
+            AppLog.shared.setEnabled(loggingEnabled)
+        }
+    }
+
     /// System login-item status; only meaningful in the bundled Xcode build.
     @Published private(set) var launchAtLogin: LaunchAtLogin.Status = .unavailable
 
@@ -81,6 +88,7 @@ final class AppPreferences: ObservableObject {
         searchEngine = AppSettings.searchEngine
         searchEngineTemplate = AppSettings.searchEngineTemplate
         launchAtLogin = LaunchAtLogin.status
+        loggingEnabled = AppSettings.loggingEnabled
     }
 
     func bootstrap() {
@@ -95,6 +103,8 @@ final class AppPreferences: ObservableObject {
         searchEngine = AppSettings.searchEngine
         searchEngineTemplate = AppSettings.searchEngineTemplate
         launchAtLogin = LaunchAtLogin.status
+        loggingEnabled = AppSettings.loggingEnabled
+        AppLog.shared.setEnabled(loggingEnabled)
         theme.apply()
         localizationRevision &+= 1
     }
