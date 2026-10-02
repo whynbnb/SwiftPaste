@@ -75,6 +75,10 @@ final class AppPreferences: ObservableObject {
         didSet { AppSettings.blacklistedApps = blacklistedApps }
     }
 
+    @Published var recordSourceApp: Bool {
+        didSet { AppSettings.recordSourceApp = recordSourceApp }
+    }
+
     /// System login-item status; only meaningful in the bundled Xcode build.
     @Published private(set) var launchAtLogin: LaunchAtLogin.Status = .unavailable
 
@@ -99,6 +103,7 @@ final class AppPreferences: ObservableObject {
         loggingEnabled = AppSettings.loggingEnabled
         ignoreConcealed = AppSettings.ignoreConcealed
         blacklistedApps = AppSettings.blacklistedApps
+        recordSourceApp = AppSettings.recordSourceApp
     }
 
     func bootstrap() {
@@ -116,6 +121,7 @@ final class AppPreferences: ObservableObject {
         loggingEnabled = AppSettings.loggingEnabled
         ignoreConcealed = AppSettings.ignoreConcealed
         blacklistedApps = AppSettings.blacklistedApps
+        recordSourceApp = AppSettings.recordSourceApp
         AppLog.shared.setEnabled(loggingEnabled)
         theme.apply()
         localizationRevision &+= 1

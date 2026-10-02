@@ -210,6 +210,14 @@ struct SettingsView: View {
             Divider().opacity(0.4)
 
             toggleRow(
+                L10n.t("settings.record_source_app"),
+                help: L10n.t("settings.record_source_app_help"),
+                isOn: $prefs.recordSourceApp
+            )
+
+            Divider().opacity(0.4)
+
+            toggleRow(
                 L10n.t("settings.favorites_enabled"),
                 help: L10n.t("settings.favorites_enabled_help"),
                 isOn: $prefs.favoritesEnabled

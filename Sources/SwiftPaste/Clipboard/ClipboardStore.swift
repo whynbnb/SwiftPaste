@@ -91,6 +91,7 @@ final class ClipboardStore: ObservableObject {
             contentHash: item.contentHash,
             textLength: item.textLength,
             lineCount: item.lineCount,
+            sourceBundleID: item.sourceBundleID,
             imagePixelWidth: item.imagePixelWidth,
             imagePixelHeight: item.imagePixelHeight
         )
@@ -138,12 +139,21 @@ final class ClipboardStore: ObservableObject {
             AppLog.shared.log("skipped transient/concealed pasteboard content")
             return
         }
-        if !force,
-           let bundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
-           AppSettings.blacklistedApps.contains(bundleID) {
-            AppLog.shared.log("skipped blacklisted app \(bundleID)")
+        // The app that made this copy, when this is a real capture event.
+        let frontmostBundleID: String? = {
+            guard !force,
+                  let app = NSWorkspace.shared.frontmostApplication,
+                  let id = app.bundleIdentifier,
+                  id != Bundle.main.bundleIdentifier else { return nil }
+            return id
+        }()
+
+        if let frontmostBundleID, AppSettings.blacklistedApps.contains(frontmostBundleID) {
+            AppLog.shared.log("skipped blacklisted app \(frontmostBundleID)")
             return
         }
+
+        let sourceBundleID = AppSettings.recordSourceApp ? frontmostBundleID : nil
 
         guard let draft = makeDraft(from: pasteboard) else {
             currentClipboard = nil
@@ -163,12 +173,12 @@ final class ClipboardStore: ObservableObject {
         clearEphemeralCurrent()
 
         if recordingEnabled {
-            let item = persistDraft(draft)
+            let item = persistDraft(draft, sourceBundleID: sourceBundleID)
             insertNew(item)
             currentClipboard = item
         } else {
             // Show live content without adding to history (ephemeral disk payload).
-            currentClipboard = persistDraft(draft, ephemeral: true)
+            currentClipboard = persistDraft(draft, ephemeral: true, sourceBundleID: sourceBundleID)
         }
     }
 
@@ -334,7 +344,11 @@ final class ClipboardStore: ObservableObject {
         )
     }
 
-    private func persistDraft(_ draft: Draft, ephemeral: Bool = false) -> ClipboardItem {
+    private func persistDraft(
+        _ draft: Draft,
+        ephemeral: Bool = false,
+        sourceBundleID: String? = nil
+    ) -> ClipboardItem {
         let id = UUID()
         var path: String?
 
@@ -367,6 +381,7 @@ final class ClipboardStore: ObservableObject {
             lineCount: draft.type == .text
                 ? draft.pendingText.map { $0.components(separatedBy: .newlines).count }
                 : nil,
+            sourceBundleID: sourceBundleID,
             imagePixelWidth: draft.imagePixelWidth,
             imagePixelHeight: draft.imagePixelHeight
         )

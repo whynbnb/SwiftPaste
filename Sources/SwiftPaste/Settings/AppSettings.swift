@@ -79,6 +79,7 @@ enum AppSettings {
         static let loggingEnabled = "loggingEnabled"
         static let ignoreConcealed = "ignoreConcealed"
         static let blacklistedApps = "blacklistedApps"
+        static let recordSourceApp = "recordSourceApp"
     }
 
     static var recordingEnabled: Bool {
@@ -211,6 +212,15 @@ enum AppSettings {
     static var blacklistedApps: [String] {
         get { defaults.stringArray(forKey: Key.blacklistedApps) ?? [] }
         set { defaults.set(newValue, forKey: Key.blacklistedApps) }
+    }
+
+    /// Record and show the app each clip came from.
+    static var recordSourceApp: Bool {
+        get {
+            if defaults.object(forKey: Key.recordSourceApp) == nil { return true }
+            return defaults.bool(forKey: Key.recordSourceApp)
+        }
+        set { defaults.set(newValue, forKey: Key.recordSourceApp) }
     }
 }
 

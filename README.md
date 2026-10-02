@@ -43,6 +43,8 @@ macOS 15+.
   template with `%@`).
 - **Privacy filters** (optional) — can ignore pasteboard content marked
   transient/concealed, and never records copies from apps you exclude.
+- **Source app** — each entry shows a small icon of the app it was copied
+  from (can be turned off).
 - **Clear current clipboard** without touching history.
 - **Clean up invalid entries** — one click removes clips whose stored payload
   or original files are gone.

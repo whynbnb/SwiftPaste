@@ -38,6 +38,23 @@ enum Palette {
     }
 }
 
+/// Resolves an app's icon and display name from a bundle identifier.
+enum AppInfo {
+    static func icon(forBundleID bundleID: String) -> NSImage? {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            return nil
+        }
+        return NSWorkspace.shared.icon(forFile: url.path)
+    }
+
+    static func name(forBundleID bundleID: String) -> String {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            return bundleID
+        }
+        return FileManager.default.displayName(atPath: url.path)
+    }
+}
+
 extension View {
     /// Liquid Glass on macOS 26+, layered material on older systems.
     @ViewBuilder

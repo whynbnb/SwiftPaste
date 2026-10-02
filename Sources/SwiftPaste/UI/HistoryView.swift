@@ -368,7 +368,8 @@ struct HistoryRootView: View {
                     isHighlighted: false,
                     showsDelete: false,
                     showsFavorite: prefs.favoritesEnabled,
-                    style: prefs.rowStyle
+                    style: prefs.rowStyle,
+                    showsSourceApp: prefs.recordSourceApp
                 ) {
                     requestPaste(item)
                 } onDelete: {
@@ -628,7 +629,8 @@ struct HistoryRootView: View {
                             style: prefs.rowStyle,
                             searchQuery: query,
                             searchSnippet: deepSnippets[item.id],
-                            shortcutIndex: index < 9 ? index + 1 : nil
+                            shortcutIndex: index < 9 ? index + 1 : nil,
+                            showsSourceApp: prefs.recordSourceApp
                         ) {
                             requestPaste(item)
                         } onDelete: {
@@ -729,6 +731,8 @@ struct HistoryRow: View {
     var searchSnippet: String? = nil
     /// Position in the visible list (1-based) when within the ⌘-number range.
     var shortcutIndex: Int? = nil
+    /// Whether to show the source app icon.
+    var showsSourceApp: Bool = true
     var onPaste: () -> Void
     var onDelete: () -> Void
     var onFavorite: () -> Void
@@ -779,6 +783,7 @@ struct HistoryRow: View {
                 Text(highlighted(displayText(compactTitle)))
                     .lineLimit(1)
                     .font(.system(size: titleFontSize))
+                sourceBadge
                 if hasMissingFiles { missingFileBadge }
                 Spacer(minLength: 4)
                 Text(shortTime)
@@ -790,6 +795,7 @@ struct HistoryRow: View {
                         .lineLimit(2)
                         .font(.system(size: 12.5))
                     HStack(spacing: 4) {
+                        sourceBadge
                         if hasMissingFiles { missingFileBadge }
                         Text(subtitle)
                             .font(.system(size: 10))
@@ -910,6 +916,28 @@ struct HistoryRow: View {
             .font(.system(size: 9, weight: .semibold))
             .foregroundStyle(.orange)
             .help(L10n.t("file.missing_badge"))
+    }
+
+    /// Small icon of the app this clip was copied from.
+    @ViewBuilder
+    private var sourceBadge: some View {
+        if let sourceIcon {
+            Image(nsImage: sourceIcon)
+                .resizable()
+                .frame(width: 13, height: 13)
+                .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+                .help(sourceAppName ?? "")
+        }
+    }
+
+    private var sourceIcon: NSImage? {
+        guard showsSourceApp, let bundleID = item.sourceBundleID else { return nil }
+        return AppInfo.icon(forBundleID: bundleID)
+    }
+
+    private var sourceAppName: String? {
+        guard showsSourceApp, let bundleID = item.sourceBundleID else { return nil }
+        return AppInfo.name(forBundleID: bundleID)
     }
 
     /// Keycap hint (`⌘1`…`⌘9`) marking the quick-paste shortcuts.
@@ -1190,6 +1218,9 @@ struct ItemDetailPane: View {
         }
         if let byteSize {
             parts.append(Self.formatBytes(byteSize))
+        }
+        if prefs.recordSourceApp, let bundleID = item.sourceBundleID {
+            parts.append(AppInfo.name(forBundleID: bundleID))
         }
         return parts.joined(separator: " · ")
     }
