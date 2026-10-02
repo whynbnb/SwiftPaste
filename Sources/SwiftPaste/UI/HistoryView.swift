@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 enum MainTab: String, CaseIterable, Identifiable {
     case history
@@ -34,6 +35,49 @@ enum RowQuickAction {
     case openURL(URL)
     case openFile(String)
     case revealFiles([String])
+    case searchWeb(String)
+    case saveText(String, suggestedName: String)
+    case saveFile(source: URL, suggestedName: String)
+}
+
+/// Returns a web URL when `text` is a single http(s) link.
+func detectedWebURL(in text: String) -> URL? {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, !trimmed.contains(where: { $0.isWhitespace }) else { return nil }
+    guard let url = URL(string: trimmed),
+          let scheme = url.scheme?.lowercased(),
+          scheme == "http" || scheme == "https",
+          url.host != nil else { return nil }
+    return url
+}
+
+/// A safe default file name for exporting a text clip.
+func suggestedTextFileName(for item: ClipboardItem) -> String {
+    let cleaned = item.preview
+        .components(separatedBy: CharacterSet(charactersIn: "/:\\\n\r\t"))
+        .joined(separator: "-")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    let base = String(cleaned.prefix(40))
+    return (base.isEmpty ? "Text" : base) + ".txt"
+}
+
+/// On-disk payload URL for an image clip, if it still exists.
+func imageExportURL(for item: ClipboardItem) -> URL? {
+    guard item.type == .image, let rel = item.payloadRelativePath else { return nil }
+    let url = DiskStorage.shared.absoluteURL(for: rel)
+    return FileManager.default.fileExists(atPath: url.path) ? url : nil
+}
+
+/// Presents a save panel and writes the chosen file.
+@MainActor
+func presentSavePanel(name: String, allowedType: UTType?, write: @escaping (URL) -> Void) {
+    let panel = NSSavePanel()
+    panel.nameFieldStringValue = name
+    if let allowedType { panel.allowedContentTypes = [allowedType] }
+    panel.canCreateDirectories = true
+    if panel.runModal() == .OK, let url = panel.url {
+        write(url)
+    }
 }
 
 struct HistoryRootView: View {
@@ -264,7 +308,7 @@ struct HistoryRootView: View {
         onHoverItem?(nil)
     }
 
-    /// Opens a link/file, or reveals files in Finder.
+    /// Opens a link/file, reveals files in Finder, or searches the web.
     private func handleQuickAction(_ action: RowQuickAction) {
         switch action {
         case .openURL(let url):
@@ -277,6 +321,24 @@ struct HistoryRootView: View {
                 .filter { FileManager.default.fileExists(atPath: $0.path) }
             guard !urls.isEmpty else { return }
             NSWorkspace.shared.activateFileViewerSelecting(urls)
+        case .searchWeb(let query):
+            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty,
+                  let url = SearchEngine.url(
+                      for: String(trimmed.prefix(100)),
+                      engine: prefs.searchEngine,
+                      customTemplate: prefs.searchEngineTemplate
+                  ) else { return }
+            NSWorkspace.shared.open(url)
+        case .saveText(let text, let name):
+            presentSavePanel(name: name, allowedType: .plainText) { url in
+                try? text.write(to: url, atomically: true, encoding: .utf8)
+            }
+        case .saveFile(let source, let name):
+            presentSavePanel(name: name, allowedType: nil) { url in
+                try? FileManager.default.removeItem(at: url)
+                try? FileManager.default.copyItem(at: source, to: url)
+            }
         }
     }
 
@@ -873,12 +935,27 @@ struct HistoryRow: View {
                 Divider()
             }
             if item.type == .text {
+                Button(L10n.t("action.search_web")) {
+                    let query = store.loadTextPreview(for: item, maxChars: 100) ?? item.preview
+                    guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                    onQuickAction(.searchWeb(query))
+                }
                 Menu(L10n.t("action.transform")) {
                     ForEach(TextTransform.allCases) { transform in
                         Button(L10n.t(transform.titleKey)) {
                             onTransform(transform)
                         }
                     }
+                }
+                Button(L10n.t("action.export_text")) {
+                    let text = store.loadFullText(for: item) ?? item.preview
+                    onQuickAction(.saveText(text, suggestedName: suggestedTextFileName(for: item)))
+                }
+            }
+            if let imageURL = imageExportURL(for: item) {
+                let ext = imageURL.pathExtension.isEmpty ? "png" : imageURL.pathExtension
+                Button(L10n.t("action.export_image")) {
+                    onQuickAction(.saveFile(source: imageURL, suggestedName: "Image.\(ext)"))
                 }
             }
             if showsFavorite {
@@ -896,7 +973,7 @@ struct HistoryRow: View {
                 ? store.missingFilePaths(for: item).count
                 : 0
             linkURL = item.type == .text
-                ? Self.detectURL(in: store.loadTextPreview(for: item, maxChars: 400) ?? item.preview)
+                ? detectedWebURL(in: store.loadTextPreview(for: item, maxChars: 400) ?? item.preview)
                 : nil
             guard style == .detailed, item.type == .image else {
                 thumb = nil
@@ -993,17 +1070,6 @@ struct HistoryRow: View {
     private var existingFilePaths: [String] {
         guard item.type == .file else { return [] }
         return item.filePaths.filter { FileManager.default.fileExists(atPath: $0) }
-    }
-
-    /// Returns a web URL when the clip's text is a single http(s) link.
-    private static func detectURL(in text: String) -> URL? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !trimmed.contains(where: { $0.isWhitespace }) else { return nil }
-        guard let url = URL(string: trimmed),
-              let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https",
-              url.host != nil else { return nil }
-        return url
     }
 
     /// Keycap hint (`⌘1`…`⌘9`) marking the quick-paste shortcuts.
@@ -1174,6 +1240,8 @@ struct HistoryRow: View {
 struct ItemDetailPane: View {
     let item: ClipboardItem
     @ObservedObject var store: ClipboardStore
+    /// Called after a transform is applied, so the host can close the popover.
+    var onTransform: (() -> Void)? = nil
     @ObservedObject private var prefs = AppPreferences.shared
 
     @State private var textBody: String?
@@ -1202,13 +1270,13 @@ struct ItemDetailPane: View {
                         .foregroundStyle(.tertiary)
                 }
                 Spacer()
-                if item.type == .text {
-                    searchButton
-                }
-                if AppPreferences.shared.favoritesEnabled, store.isFavorite(item) {
-                    Image(systemName: "star.fill")
-                        .foregroundStyle(.yellow)
-                        .font(.system(size: 11))
+                HStack(spacing: 6) {
+                    actionButtons
+                    if AppPreferences.shared.favoritesEnabled, store.isFavorite(item) {
+                        Image(systemName: "star.fill")
+                            .foregroundStyle(.yellow)
+                            .font(.system(size: 11))
+                    }
                 }
             }
 
@@ -1311,9 +1379,41 @@ struct ItemDetailPane: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var searchButton: some View {
-        Button(action: searchInBrowser) {
-            Image(systemName: "magnifyingglass")
+    /// Actions shown in the preview header: open link/file, reveal in Finder,
+    /// search the web, and transform text.
+    @ViewBuilder
+    private var actionButtons: some View {
+        if let linkURL {
+            actionButton("link", help: L10n.t("action.open_link")) {
+                NSWorkspace.shared.open(linkURL)
+            }
+        }
+        if item.type == .file {
+            let files = existingFilePaths
+            if let first = files.first {
+                actionButton("arrow.up.forward.app", help: L10n.t("action.open_file")) {
+                    NSWorkspace.shared.open(URL(fileURLWithPath: first))
+                }
+            }
+            if !files.isEmpty {
+                actionButton("folder", help: L10n.t("action.reveal_in_finder")) {
+                    NSWorkspace.shared.activateFileViewerSelecting(files.map { URL(fileURLWithPath: $0) })
+                }
+            }
+        }
+        if item.type == .image, imageExportURL(for: item) != nil {
+            actionButton("square.and.arrow.down", help: L10n.t("action.export_image"), action: exportImage)
+        }
+        if item.type == .text {
+            actionButton("magnifyingglass", help: L10n.t("action.search_web"), action: searchInBrowser)
+            transformMenu
+            actionButton("square.and.arrow.down", help: L10n.t("action.export_text"), action: exportText)
+        }
+    }
+
+    private func actionButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.secondary)
                 .frame(width: 24, height: 24)
@@ -1321,7 +1421,40 @@ struct ItemDetailPane: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .help(L10n.t("action.search_web"))
+        .help(help)
+    }
+
+    private var transformMenu: some View {
+        Menu {
+            ForEach(TextTransform.allCases) { transform in
+                Button(L10n.t(transform.titleKey)) {
+                    store.convertText(item, using: transform)
+                    onTransform?()
+                }
+            }
+        } label: {
+            Image(systemName: "wand.and.stars")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 24, height: 24)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .frame(width: 24, height: 24)
+        .background(Color.primary.opacity(0.06), in: Circle())
+        .contentShape(Circle())
+        .help(L10n.t("action.transform"))
+    }
+
+    private var linkURL: URL? {
+        guard item.type == .text, let textBody else { return nil }
+        return detectedWebURL(in: textBody)
+    }
+
+    private var existingFilePaths: [String] {
+        guard item.type == .file else { return [] }
+        return item.filePaths.filter { FileManager.default.fileExists(atPath: $0) }
     }
 
     /// Opens the default browser searching the item's text.
@@ -1336,6 +1469,22 @@ struct ItemDetailPane: View {
             customTemplate: prefs.searchEngineTemplate
         ) else { return }
         NSWorkspace.shared.open(url)
+    }
+
+    private func exportText() {
+        let text = textBody ?? store.loadFullText(for: item) ?? item.preview
+        presentSavePanel(name: suggestedTextFileName(for: item), allowedType: .plainText) { url in
+            try? text.write(to: url, atomically: true, encoding: .utf8)
+        }
+    }
+
+    private func exportImage() {
+        guard let source = imageExportURL(for: item) else { return }
+        let ext = source.pathExtension.isEmpty ? "png" : source.pathExtension
+        presentSavePanel(name: "Image.\(ext)", allowedType: nil) { url in
+            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.copyItem(at: source, to: url)
+        }
     }
 
     private var metaText: String {

@@ -48,8 +48,9 @@ macOS 15+.
 - **Drag out** — drag an entry into another app; images and files export the
   stored file, text exports as a string, and multi-file clips export as one
   folder (hard-linked where possible).
-- **Quick actions** — open a link, open a file, or reveal files in Finder from
-  an entry's menu. Re-copying an existing item bumps it back to the top.
+- **Quick actions** — open a link, open a file, reveal files in Finder, export a
+  text clip as a `.txt`, or export an image, from an entry's menu or the hover
+  preview. Re-copying an existing item bumps it back to the top.
 - **Clear current clipboard** without touching history.
 - **Clean up invalid entries** — one click removes clips whose stored payload
   or original files are gone.

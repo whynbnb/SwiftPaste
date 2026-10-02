@@ -240,6 +240,8 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             if self.isDetailPopoverVisible { return }
             if self.panel?.isKeyWindow == true { return }
             if self.isEventOnStatusItem() { return }
+            // A save/open panel is up — keep the list behind it.
+            if NSApp.keyWindow is NSSavePanel { return }
             self.trace("windowDidResignKey -> hide (isActive=\(NSApp.isActive))")
             self.hidePanel()
         }
@@ -267,7 +269,11 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         }
         hoveredItemID = item.id
 
-        let hosting = NSHostingController(rootView: ItemDetailPane(item: item, store: store))
+        let hosting = NSHostingController(rootView: ItemDetailPane(
+            item: item,
+            store: store,
+            onTransform: { [weak self] in self?.closeDetailPopover() }
+        ))
         hosting.view.frame = NSRect(
             x: 0, y: 0,
             width: PanelMetrics.detailWidth,
