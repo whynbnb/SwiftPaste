@@ -47,6 +47,8 @@ struct HistoryRootView: View {
     @State private var deepSnippets: [UUID: String] = [:]
     /// Pending file-paste problem shown as an alert.
     @State private var filePasteIssue: FilePasteIssue?
+    /// Items that can no longer be pasted (missing payload / all files gone).
+    @State private var invalidCount = 0
     /// Last measured height of the current-clipboard row, so the empty state
     /// keeps the section the same size after clearing.
     @State private var currentCardHeight: CGFloat = 0
@@ -164,6 +166,9 @@ struct HistoryRootView: View {
         .task(id: query) {
             await updateDeepMatches()
         }
+        .task(id: invalidScanKey) {
+            invalidCount = store.invalidItemCount()
+        }
         .onChange(of: prefs.favoritesEnabled) { _, enabled in
             if !enabled {
                 selectedTab = .history
@@ -225,6 +230,21 @@ struct HistoryRootView: View {
         let items = visibleItems
         guard position >= 1, position <= items.count else { return }
         requestPaste(items[position - 1])
+    }
+
+    // MARK: - Invalid entries
+
+    /// Re-scan the invalid-entry count when the lists or the panel change.
+    private var invalidScanKey: String {
+        "\(store.items.count)-\(store.favorites.count)-\(router.presentationCount)"
+    }
+
+    private func purgeInvalid() {
+        hoveredItemID = nil
+        keyboardSelectionID = nil
+        onHoverItem?(nil)
+        store.purgeInvalidItems()
+        invalidCount = store.invalidItemCount()
     }
 
     // MARK: - Header
@@ -639,6 +659,22 @@ struct HistoryRootView: View {
             .toggleStyle(.checkbox)
 
             Spacer()
+
+            Button {
+                purgeInvalid()
+            } label: {
+                Text(L10n.t("action.purge_invalid"))
+                    .font(.system(size: 11))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .disabled(invalidCount == 0)
+            .opacity(invalidCount == 0 ? 0.4 : 1)
+            .help(
+                invalidCount == 0
+                    ? L10n.t("action.purge_invalid_none")
+                    : L10n.format("action.purge_invalid_help", invalidCount)
+            )
 
             if prefs.favoritesEnabled && selectedTab == .favorites {
                 Button(L10n.t("action.clear_favorites")) {

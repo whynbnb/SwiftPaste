@@ -462,6 +462,60 @@ final class ClipboardStore: ObservableObject {
         refreshFromPasteboard(NSPasteboard.general, force: true)
     }
 
+    // MARK: - Invalid entries
+
+    /// True when an entry can no longer be used: a text/image payload is gone,
+    /// or every file a file clip references has been moved or deleted.
+    private func isInvalid(_ item: ClipboardItem) -> Bool {
+        switch item.type {
+        case .text, .image:
+            return !storage.payloadExists(relativePath: item.payloadRelativePath)
+        case .file:
+            return item.filePaths.isEmpty
+                || item.filePaths.allSatisfy { !storage.fileExists(atAbsolutePath: $0) }
+        }
+    }
+
+    /// Count of invalid entries across history and favorites.
+    func invalidItemCount() -> Int {
+        items.filter { isInvalid($0) }.count + favorites.filter { isInvalid($0) }.count
+    }
+
+    /// Removes invalid entries from history and favorites, deleting any payloads
+    /// still on disk. Returns how many were removed.
+    @discardableResult
+    func purgeInvalidItems() -> Int {
+        let invalidHistory = items.filter { isInvalid($0) }
+        let invalidFavorites = favorites.filter { isInvalid($0) }
+        guard !invalidHistory.isEmpty || !invalidFavorites.isEmpty else { return 0 }
+
+        let historyIDs = Set(invalidHistory.map(\.id))
+        let favoriteIDs = Set(invalidFavorites.map(\.id))
+
+        items.removeAll { historyIDs.contains($0.id) }
+        favorites.removeAll { favoriteIDs.contains($0.id) }
+        for item in invalidHistory {
+            knownHashes.remove(item.contentHash)
+            storage.deletePayload(relativePath: item.payloadRelativePath)
+        }
+        for item in invalidFavorites {
+            favoriteHashes.remove(item.contentHash)
+            storage.deletePayload(relativePath: item.payloadRelativePath)
+        }
+        storage.saveIndex(items)
+        storage.saveFavorites(favorites)
+
+        if let current = currentClipboard, historyIDs.contains(current.id) {
+            currentExistsInHistory = false
+        } else if let current = currentClipboard {
+            currentExistsInHistory = knownHashes.contains(current.contentHash)
+        }
+
+        let count = invalidHistory.count + invalidFavorites.count
+        AppLog.shared.log("purged \(count) invalid items")
+        return count
+    }
+
     /// Empties the system pasteboard and the live "current clipboard" strip.
     /// History and favorites are left untouched.
     func clearCurrentClipboard() {

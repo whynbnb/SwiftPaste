@@ -44,6 +44,8 @@ macOS 15+.
 - **Privacy filters** (optional) — can ignore pasteboard content marked
   transient/concealed, and never records copies from apps you exclude.
 - **Clear current clipboard** without touching history.
+- **Clean up invalid entries** — one click removes clips whose stored payload
+  or original files are gone.
 - **Selectable menu bar icons** — eight presets.
 - **Launch at login** (bundled build only).
 - **Appearance** — system / light / dark, and system / 简体中文 / English.
