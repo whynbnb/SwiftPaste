@@ -162,8 +162,22 @@ final class ClipboardStore: ObservableObject {
         }
 
         if let existing = items.first(where: { $0.contentHash == draft.contentHash }) {
-            // Already in history — show that entry as current, do not re-add / re-write payload.
-            currentClipboard = existing
+            // A real re-copy bumps the known entry to the top with a fresh time;
+            // forced refreshes (launch, our own paste) leave the order alone.
+            if !force, let index = items.firstIndex(where: { $0.id == existing.id }) {
+                var bumped = items[index]
+                bumped.createdAt = Date()
+                if index != 0 {
+                    items.remove(at: index)
+                    items.insert(bumped, at: 0)
+                } else {
+                    items[0] = bumped
+                }
+                storage.saveIndex(items)
+                currentClipboard = bumped
+            } else {
+                currentClipboard = existing
+            }
             currentExistsInHistory = true
             discardDraftPayload(draft)
             return

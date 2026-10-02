@@ -10,7 +10,8 @@ enum ClipboardContentType: String, Codable, Sendable {
 struct ClipboardItem: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
     let type: ClipboardContentType
-    let createdAt: Date
+    /// When the clip was (re)copied; updated when a duplicate is bumped to the top.
+    var createdAt: Date
     /// Short preview for list UI (truncated).
     let preview: String
     /// Disk payload path relative to storage root (text/image data).

@@ -29,6 +29,13 @@ struct FilePasteIssue {
     let missing: [String]
 }
 
+/// Quick open/reveal actions available from a row's context menu.
+enum RowQuickAction {
+    case openURL(URL)
+    case openFile(String)
+    case revealFiles([String])
+}
+
 struct HistoryRootView: View {
     @ObservedObject var store: ClipboardStore
     @ObservedObject var prefs: AppPreferences
@@ -257,6 +264,22 @@ struct HistoryRootView: View {
         onHoverItem?(nil)
     }
 
+    /// Opens a link/file, or reveals files in Finder.
+    private func handleQuickAction(_ action: RowQuickAction) {
+        switch action {
+        case .openURL(let url):
+            NSWorkspace.shared.open(url)
+        case .openFile(let path):
+            NSWorkspace.shared.open(URL(fileURLWithPath: path))
+        case .revealFiles(let paths):
+            let urls = paths
+                .map { URL(fileURLWithPath: $0) }
+                .filter { FileManager.default.fileExists(atPath: $0.path) }
+            guard !urls.isEmpty else { return }
+            NSWorkspace.shared.activateFileViewerSelecting(urls)
+        }
+    }
+
     // MARK: - Header
 
     private var header: some View {
@@ -378,6 +401,8 @@ struct HistoryRootView: View {
                 } onHover: {
                 } onTransform: { transform in
                     performTransform(item, transform)
+                } onQuickAction: { action in
+                    handleQuickAction(action)
                 }
                 .appGlass(cornerRadius: 12, tint: Color.accentColor.opacity(0.10))
                 .onGeometryChange(for: CGFloat.self) { proxy in
@@ -648,6 +673,8 @@ struct HistoryRootView: View {
                             onHoverItem?(item)
                         } onTransform: { transform in
                             performTransform(item, transform)
+                        } onQuickAction: { action in
+                            handleQuickAction(action)
                         }
                         .id(item.id)
                     }
@@ -738,12 +765,15 @@ struct HistoryRow: View {
     var onFavorite: () -> Void
     var onHover: () -> Void
     var onTransform: (TextTransform) -> Void = { _ in }
+    var onQuickAction: (RowQuickAction) -> Void = { _ in }
 
     @State private var thumb: NSImage?
     @State private var swatch: NSColor?
     @State private var hovering = false
     /// Number of referenced files that no longer exist (file clips only).
     @State private var missingFileCount = 0
+    /// Link detected in a text clip, for the "open link" action.
+    @State private var linkURL: URL?
 
     private var favorited: Bool {
         store.isFavorite(item)
@@ -827,6 +857,21 @@ struct HistoryRow: View {
         }
         .onDrag { dragProvider() }
         .contextMenu {
+            if let url = linkURL {
+                Button(L10n.t("action.open_link")) { onQuickAction(.openURL(url)) }
+            }
+            if item.type == .file {
+                let files = existingFilePaths
+                if let first = files.first {
+                    Button(L10n.t("action.open_file")) { onQuickAction(.openFile(first)) }
+                }
+                if !files.isEmpty {
+                    Button(L10n.t("action.reveal_in_finder")) { onQuickAction(.revealFiles(files)) }
+                }
+            }
+            if linkURL != nil || (item.type == .file && !existingFilePaths.isEmpty) {
+                Divider()
+            }
             if item.type == .text {
                 Menu(L10n.t("action.transform")) {
                     ForEach(TextTransform.allCases) { transform in
@@ -850,6 +895,9 @@ struct HistoryRow: View {
             missingFileCount = item.type == .file
                 ? store.missingFilePaths(for: item).count
                 : 0
+            linkURL = item.type == .text
+                ? Self.detectURL(in: store.loadTextPreview(for: item, maxChars: 400) ?? item.preview)
+                : nil
             guard style == .detailed, item.type == .image else {
                 thumb = nil
                 return
@@ -939,6 +987,23 @@ struct HistoryRow: View {
     private var sourceAppName: String? {
         guard showsSourceApp, let bundleID = item.sourceBundleID else { return nil }
         return AppInfo.name(forBundleID: bundleID)
+    }
+
+    /// File paths for a file clip that still exist on disk.
+    private var existingFilePaths: [String] {
+        guard item.type == .file else { return [] }
+        return item.filePaths.filter { FileManager.default.fileExists(atPath: $0) }
+    }
+
+    /// Returns a web URL when the clip's text is a single http(s) link.
+    private static func detectURL(in text: String) -> URL? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains(where: { $0.isWhitespace }) else { return nil }
+        guard let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              url.host != nil else { return nil }
+        return url
     }
 
     /// Keycap hint (`⌘1`…`⌘9`) marking the quick-paste shortcuts.
