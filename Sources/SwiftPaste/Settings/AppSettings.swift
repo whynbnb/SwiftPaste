@@ -77,6 +77,8 @@ enum AppSettings {
         static let searchEngine = "searchEngine"
         static let searchEngineTemplate = "searchEngineTemplate"
         static let loggingEnabled = "loggingEnabled"
+        static let ignoreConcealed = "ignoreConcealed"
+        static let blacklistedApps = "blacklistedApps"
     }
 
     static var recordingEnabled: Bool {
@@ -192,6 +194,23 @@ enum AppSettings {
             return defaults.bool(forKey: Key.loggingEnabled)
         }
         set { defaults.set(newValue, forKey: Key.loggingEnabled) }
+    }
+
+    /// Skip pasteboard items marked transient/concealed (e.g. passwords).
+    /// Off by default: some apps mark ordinary content this way, so enabling it
+    /// can make recording feel inconsistent with normal copy/paste.
+    static var ignoreConcealed: Bool {
+        get {
+            if defaults.object(forKey: Key.ignoreConcealed) == nil { return false }
+            return defaults.bool(forKey: Key.ignoreConcealed)
+        }
+        set { defaults.set(newValue, forKey: Key.ignoreConcealed) }
+    }
+
+    /// Bundle identifiers whose copies are never recorded.
+    static var blacklistedApps: [String] {
+        get { defaults.stringArray(forKey: Key.blacklistedApps) ?? [] }
+        set { defaults.set(newValue, forKey: Key.blacklistedApps) }
     }
 }
 

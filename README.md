@@ -39,6 +39,8 @@ macOS 15+.
 - **Search in browser** — search a text entry from its preview; the engine is
   configurable (Google, Bing, DuckDuckGo, Baidu, Yandex, or a custom URL
   template with `%@`).
+- **Privacy filters** (optional) — can ignore pasteboard content marked
+  transient/concealed, and never records copies from apps you exclude.
 - **Clear current clipboard** without touching history.
 - **Selectable menu bar icons** — eight presets.
 - **Launch at login** (bundled build only).

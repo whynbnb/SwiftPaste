@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @ObservedObject var store: ClipboardStore
@@ -18,6 +19,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     appearanceSection
                     generalSection
+                    privacySection
                     searchSection
                     dataSection
                     diagnosticsSection
@@ -225,6 +227,158 @@ struct SettingsView: View {
                 .pickerStyle(.menu)
                 .frame(maxWidth: 120, alignment: .trailing)
             }
+        }
+    }
+
+    private var privacySection: some View {
+        SettingsCard(title: L10n.t("settings.privacy")) {
+            toggleRow(
+                L10n.t("settings.ignore_concealed"),
+                help: L10n.t("settings.ignore_concealed_help"),
+                isOn: $prefs.ignoreConcealed
+            )
+
+            Divider().opacity(0.4)
+
+            appBlacklistRow
+        }
+    }
+
+    private var appBlacklistRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.t("settings.app_blacklist"))
+                        .font(.system(size: 12))
+                    Text(L10n.t("settings.app_blacklist_help"))
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                addAppMenu
+            }
+
+            if prefs.blacklistedApps.isEmpty {
+                Text(L10n.t("settings.app_blacklist_empty"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+            } else {
+                VStack(spacing: 4) {
+                    ForEach(prefs.blacklistedApps, id: \.self) { bundleID in
+                        blacklistEntry(bundleID)
+                    }
+                }
+            }
+        }
+    }
+
+    private var addAppMenu: some View {
+        Menu {
+            Button(L10n.t("settings.app_blacklist_frontmost")) {
+                if let bundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier {
+                    prefs.addBlacklistedApp(bundleID)
+                }
+            }
+            let choices = runningAppChoices
+            if !choices.isEmpty {
+                Divider()
+                ForEach(choices, id: \.self) { bundleID in
+                    Button(appName(for: bundleID)) { prefs.addBlacklistedApp(bundleID) }
+                }
+            }
+            Divider()
+            Button(L10n.t("settings.app_blacklist_choose")) { chooseApp() }
+        } label: {
+            Label(L10n.t("settings.app_blacklist_add"), systemImage: "plus")
+                .font(.system(size: 11))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+    }
+
+    private func blacklistEntry(_ bundleID: String) -> some View {
+        HStack(spacing: 8) {
+            if let icon = appIcon(for: bundleID) {
+                Image(nsImage: icon)
+                    .resizable()
+                    .frame(width: 18, height: 18)
+            } else {
+                Image(systemName: "app.dashed")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 18, height: 18)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(appName(for: bundleID))
+                    .font(.system(size: 11))
+                Text(bundleID)
+                    .font(.system(size: 9))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Spacer(minLength: 4)
+            Button {
+                prefs.removeBlacklistedApp(bundleID)
+            } label: {
+                Image(systemName: "minus.circle.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(L10n.t("action.delete"))
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .insetSurface(cornerRadius: 8, opacity: 0.05)
+    }
+
+    /// Running regular apps that can still be added to the blacklist.
+    private var runningAppChoices: [String] {
+        let current = Bundle.main.bundleIdentifier
+        let existing = Set(prefs.blacklistedApps)
+        var seen = Set<String>()
+        var result: [String] = []
+        for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
+            guard let bundleID = app.bundleIdentifier,
+                  bundleID != current,
+                  !existing.contains(bundleID),
+                  !seen.contains(bundleID) else { continue }
+            seen.insert(bundleID)
+            result.append(bundleID)
+        }
+        return result
+    }
+
+    private func appName(for bundleID: String) -> String {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            return bundleID
+        }
+        return FileManager.default.displayName(atPath: url.path)
+    }
+
+    private func appIcon(for bundleID: String) -> NSImage? {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            return nil
+        }
+        return NSWorkspace.shared.icon(forFile: url.path)
+    }
+
+    private func chooseApp() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.application]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.prompt = L10n.t("settings.app_blacklist_add")
+        if panel.runModal() == .OK,
+           let url = panel.url,
+           let bundleID = Bundle(url: url)?.bundleIdentifier {
+            prefs.addBlacklistedApp(bundleID)
         }
     }
 

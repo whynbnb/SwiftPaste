@@ -67,6 +67,14 @@ final class AppPreferences: ObservableObject {
         }
     }
 
+    @Published var ignoreConcealed: Bool {
+        didSet { AppSettings.ignoreConcealed = ignoreConcealed }
+    }
+
+    @Published var blacklistedApps: [String] {
+        didSet { AppSettings.blacklistedApps = blacklistedApps }
+    }
+
     /// System login-item status; only meaningful in the bundled Xcode build.
     @Published private(set) var launchAtLogin: LaunchAtLogin.Status = .unavailable
 
@@ -89,6 +97,8 @@ final class AppPreferences: ObservableObject {
         searchEngineTemplate = AppSettings.searchEngineTemplate
         launchAtLogin = LaunchAtLogin.status
         loggingEnabled = AppSettings.loggingEnabled
+        ignoreConcealed = AppSettings.ignoreConcealed
+        blacklistedApps = AppSettings.blacklistedApps
     }
 
     func bootstrap() {
@@ -104,6 +114,8 @@ final class AppPreferences: ObservableObject {
         searchEngineTemplate = AppSettings.searchEngineTemplate
         launchAtLogin = LaunchAtLogin.status
         loggingEnabled = AppSettings.loggingEnabled
+        ignoreConcealed = AppSettings.ignoreConcealed
+        blacklistedApps = AppSettings.blacklistedApps
         AppLog.shared.setEnabled(loggingEnabled)
         theme.apply()
         localizationRevision &+= 1
@@ -112,6 +124,15 @@ final class AppPreferences: ObservableObject {
     /// Toggles launch-at-login and re-reads the resulting system status.
     func setLaunchAtLogin(_ enabled: Bool) {
         launchAtLogin = LaunchAtLogin.setEnabled(enabled)
+    }
+
+    func addBlacklistedApp(_ bundleID: String) {
+        guard !bundleID.isEmpty, !blacklistedApps.contains(bundleID) else { return }
+        blacklistedApps.append(bundleID)
+    }
+
+    func removeBlacklistedApp(_ bundleID: String) {
+        blacklistedApps.removeAll { $0 == bundleID }
     }
 
     static func nearestOption(_ value: Int) -> Int {
