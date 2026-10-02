@@ -31,6 +31,11 @@ struct HistoryRootView: View {
 
     @State private var hoveredItemID: UUID?
     @State private var selectedTab: MainTab = .history
+    /// Live search query for filtering the list.
+    @State private var query = ""
+    /// IDs of text items whose *body* matches `query` but whose short preview
+    /// doesn't. Filled in asynchronously so search stays memory-light.
+    @State private var deepMatchIDs: Set<UUID> = []
     /// Last measured height of the current-clipboard row, so the empty state
     /// keeps the section the same size after clearing.
     @State private var currentCardHeight: CGFloat = 0
@@ -75,6 +80,7 @@ struct HistoryRootView: View {
             header
             Divider().opacity(0.5)
             currentSection
+            searchBar
             if prefs.favoritesEnabled {
                 tabBar
             }
@@ -84,6 +90,17 @@ struct HistoryRootView: View {
         }
         .padding(.horizontal, 10)
         .padding(.top, 6)
+        .onChange(of: query) { _, _ in
+            hoveredItemID = nil
+            onHoverItem?(nil)
+        }
+        .onChange(of: router.presentationCount) { _, _ in
+            // Fresh session: don't carry a stale filter into the reopened panel.
+            if !query.isEmpty { query = "" }
+        }
+        .task(id: query) {
+            await updateDeepMatches()
+        }
         .onChange(of: prefs.favoritesEnabled) { _, enabled in
             if !enabled {
                 selectedTab = .history
@@ -260,6 +277,69 @@ struct HistoryRootView: View {
         }
     }
 
+    // MARK: - Search
+
+    private var searchBar: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+            TextField(L10n.t("search.placeholder"), text: $query)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(L10n.t("search.clear"))
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .insetSurface(cornerRadius: 10, opacity: 0.06)
+        .padding(.bottom, 6)
+    }
+
+    private func filteredItems(_ source: [ClipboardItem]) -> [ClipboardItem] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return source }
+        return source.filter { item in
+            item.preview.localizedCaseInsensitiveContains(q) || deepMatchIDs.contains(item.id)
+        }
+    }
+
+    /// Matches text bodies beyond the short preview. Payload reads run off the
+    /// main thread and only a bounded prefix is read, so long clips are
+    /// searchable without loading them into memory.
+    private func updateDeepMatches() async {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else {
+            if !deepMatchIDs.isEmpty { deepMatchIDs = [] }
+            return
+        }
+        // Debounce while the user is still typing.
+        try? await Task.sleep(for: .milliseconds(180))
+        if Task.isCancelled { return }
+
+        let candidates = (store.items + store.favorites).filter { $0.type == .text }
+        let store = self.store
+        let matched = await Task.detached(priority: .utility) {
+            var result: Set<UUID> = []
+            for item in candidates where store.textContains(item, query: q) {
+                result.insert(item.id)
+            }
+            return result
+        }.value
+        if Task.isCancelled { return }
+        deepMatchIDs = matched
+    }
+
     // MARK: - Tabs
 
     @Namespace private var tabNamespace
@@ -328,7 +408,12 @@ struct HistoryRootView: View {
                     subhint: L10n.t("empty.hover")
                 )
             } else {
-                itemList(store.items, allowsDelete: true)
+                let results = filteredItems(store.items)
+                if results.isEmpty {
+                    noResultsState
+                } else {
+                    itemList(results, allowsDelete: true)
+                }
             }
         case .favorites:
             if store.favorites.isEmpty {
@@ -339,9 +424,23 @@ struct HistoryRootView: View {
                     subhint: nil
                 )
             } else {
-                itemList(store.favorites, allowsDelete: false)
+                let results = filteredItems(store.favorites)
+                if results.isEmpty {
+                    noResultsState
+                } else {
+                    itemList(results, allowsDelete: false)
+                }
             }
         }
+    }
+
+    private var noResultsState: some View {
+        emptyState(
+            icon: "magnifyingglass",
+            title: L10n.t("search.no_results"),
+            hint: L10n.t("search.no_results.hint"),
+            subhint: nil
+        )
     }
 
     private func emptyState(icon: String, title: String, hint: String, subhint: String?) -> some View {

@@ -185,6 +185,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             previousApp = front
         }
         let panel = ensurePanel()
+        router.presentationCount &+= 1
         switch anchor {
         case .statusItem:
             positionPanelNearStatusItem(panel)

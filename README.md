@@ -34,6 +34,8 @@ macOS 15+.
 - **Row styles** — detailed, compact, or dense.
 - **Panel height** — few, normal, or many rows visible.
 - **Color previews** — hex / `rgb()` / `hsl()` text shows a swatch.
+- **Search history** — filter the list as you type; previews match instantly and
+  longer text bodies are searched in the background.
 - **Search in browser** — search a text entry from its preview; the engine is
   configurable (Google, Bing, DuckDuckGo, Baidu, Yandex, or a custom URL
   template with `%@`).

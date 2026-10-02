@@ -440,6 +440,15 @@ final class ClipboardStore: ObservableObject {
         return text
     }
 
+    /// Case-insensitive probe of a text item's stored body, used by history
+    /// search. Nonisolated and bounded so callers can scan off the main thread
+    /// without pulling whole clips into memory.
+    nonisolated func textContains(_ item: ClipboardItem, query: String, maxChars: Int = 20_000) -> Bool {
+        guard item.type == .text, let rel = item.payloadRelativePath else { return false }
+        guard let text = storage.readTextPrefix(relativePath: rel, maxChars: maxChars + 1) else { return false }
+        return text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+    }
+
     func loadThumbnail(for item: ClipboardItem, maxPixel: CGFloat = 64) -> NSImage? {
         guard item.type == .image, let rel = item.payloadRelativePath else { return nil }
         return storage.readDownsampledImage(relativePath: rel, maxPixel: maxPixel)

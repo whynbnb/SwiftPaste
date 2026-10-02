@@ -11,4 +11,7 @@ final class PanelRouter: ObservableObject {
     }
 
     @Published var route: Route = .main
+    /// Bumped every time the panel is shown, so transient UI such as the search
+    /// field can reset for a fresh session.
+    @Published var presentationCount: UInt = 0
 }
