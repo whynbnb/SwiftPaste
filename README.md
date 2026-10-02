@@ -38,9 +38,9 @@ macOS 15+.
 - **Color previews** — hex / `rgb()` / `hsl()` text shows a swatch.
 - **Search history** — filter the list as you type; previews match instantly and
   longer text bodies are searched in the background.
-- **Search in browser** — search a text entry from its preview; the engine is
-  configurable (Google, Bing, DuckDuckGo, Baidu, Yandex, or a custom URL
-  template with `%@`).
+- **Search in browser** — search a text entry from its preview or entry menu;
+  the engine is configurable (Google, Bing, DuckDuckGo, Baidu, Yandex, or a
+  custom URL template with `%@`).
 - **Privacy filters** (optional) — can ignore pasteboard content marked
   transient/concealed, and never records copies from apps you exclude.
 - **Source app** — each entry shows a small icon of the app it was copied
@@ -139,6 +139,7 @@ compile the same code.
 - `favorites.json` — favorites metadata only
 - `payloads/` — text and image bodies
 - `favorites/` — standalone copies of favorited payloads
+- `DragExport/` — temporary folders for dragging multi-file clips out (cleared at launch)
 - `Logs/SwiftPaste.log` — diagnostic log (only when logging is enabled)
 
 ## Memory strategy
@@ -146,7 +147,7 @@ compile the same code.
 | Type  | In memory                                   | On disk              |
 |-------|---------------------------------------------|----------------------|
 | Text  | preview (≤ 80 chars) + length               | full `.txt`          |
-| Image | label + optional 48 px thumbnail (released with the row) | original |
+| Image | label + optional 64 px thumbnail (released with the row) | original |
 | File  | path strings                                | none (references)    |
 
 History defaults to 50 entries; older items beyond the limit are removed and
