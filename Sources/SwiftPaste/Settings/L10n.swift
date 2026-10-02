@@ -55,6 +55,11 @@ enum L10n {
         "image.label_size": "Image %d×%d",
         "file.single": "%@",
         "file.multiple": "%@ and %d more",
+        "file.missing_title": "Files not found",
+        "file.missing_all": "The original files have been moved or deleted, so there is nothing to paste.",
+        "file.missing_partial": "%d of %d files are missing. Paste the remaining ones?",
+        "file.paste_remaining": "Paste remaining",
+        "file.missing_badge": "Some files no longer exist",
         "row.text": "Text · %d chars · %@",
         "row.image": "Image · %@ · %@",
         "row.image_plain": "Image · %@",
@@ -131,6 +136,7 @@ enum L10n {
         "settings.clear_favorites_confirm_message": "This permanently deletes all favorites and their stored files. History is not affected.",
         "action.confirm": "Confirm",
         "action.cancel": "Cancel",
+        "action.ok": "OK",
     ]
 
     private static let zh: [String: String] = [
@@ -179,6 +185,11 @@ enum L10n {
         "image.label_size": "图片 %d×%d",
         "file.single": "%@",
         "file.multiple": "%@ 等 %d 个文件",
+        "file.missing_title": "文件不存在",
+        "file.missing_all": "原文件已被移动或删除，没有可粘贴的内容。",
+        "file.missing_partial": "%d / %d 个文件已不存在，是否粘贴其余文件？",
+        "file.paste_remaining": "粘贴其余",
+        "file.missing_badge": "有文件已不存在",
         "row.text": "文字 · %d 字 · %@",
         "row.image": "图片 · %@ · %@",
         "row.image_plain": "图片 · %@",
@@ -255,6 +266,7 @@ enum L10n {
         "settings.clear_favorites_confirm_message": "将永久删除所有收藏及其本地文件。历史记录不会受影响。",
         "action.confirm": "确认",
         "action.cancel": "取消",
+        "action.ok": "好",
     ]
 
     static func format(_ key: String, _ args: CVarArg...) -> String {

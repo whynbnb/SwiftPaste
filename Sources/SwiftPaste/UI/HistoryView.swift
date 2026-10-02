@@ -22,6 +22,13 @@ enum MainTab: String, CaseIterable, Identifiable {
     }
 }
 
+/// A file clip whose original files are partly or fully gone, surfaced before
+/// pasting so the user isn't left wondering why nothing happened.
+struct FilePasteIssue {
+    let item: ClipboardItem
+    let missing: [String]
+}
+
 struct HistoryRootView: View {
     @ObservedObject var store: ClipboardStore
     @ObservedObject var prefs: AppPreferences
@@ -36,6 +43,8 @@ struct HistoryRootView: View {
     /// Text items whose *body* matches `query`, mapped to a snippet around the
     /// match. Filled in asynchronously so search stays memory-light.
     @State private var deepSnippets: [UUID: String] = [:]
+    /// Pending file-paste problem shown as an alert.
+    @State private var filePasteIssue: FilePasteIssue?
     /// Last measured height of the current-clipboard row, so the empty state
     /// keeps the section the same size after clearing.
     @State private var currentCardHeight: CGFloat = 0
@@ -73,6 +82,43 @@ struct HistoryRootView: View {
             hoveredItemID = nil
             onHoverItem?(nil)
         }
+        .alert(
+            L10n.t("file.missing_title"),
+            isPresented: Binding(
+                get: { filePasteIssue != nil },
+                set: { if !$0 { filePasteIssue = nil } }
+            ),
+            presenting: filePasteIssue
+        ) { issue in
+            if issue.missing.count < issue.item.filePaths.count {
+                Button(L10n.t("action.cancel"), role: .cancel) {}
+                Button(L10n.t("file.paste_remaining")) {
+                    store.paste(issue.item)
+                    onClose()
+                }
+            } else {
+                Button(L10n.t("action.ok"), role: .cancel) {}
+            }
+        } message: { issue in
+            if issue.missing.count < issue.item.filePaths.count {
+                Text(L10n.format("file.missing_partial", issue.missing.count, issue.item.filePaths.count))
+            } else {
+                Text(L10n.t("file.missing_all"))
+            }
+        }
+    }
+
+    /// Pastes an entry, but asks first when a file clip is missing originals.
+    private func requestPaste(_ item: ClipboardItem) {
+        if item.type == .file {
+            let missing = store.missingFilePaths(for: item)
+            if !missing.isEmpty {
+                filePasteIssue = FilePasteIssue(item: item, missing: missing)
+                return
+            }
+        }
+        store.paste(item)
+        onClose()
     }
 
     private var mainContent: some View {
@@ -223,8 +269,7 @@ struct HistoryRootView: View {
                     showsFavorite: prefs.favoritesEnabled,
                     style: prefs.rowStyle
                 ) {
-                    store.paste(item)
-                    onClose()
+                    requestPaste(item)
                 } onDelete: {
                 } onFavorite: {
                     store.toggleFavorite(item)
@@ -480,8 +525,7 @@ struct HistoryRootView: View {
                         searchQuery: query,
                         searchSnippet: deepSnippets[item.id]
                     ) {
-                        store.paste(item)
-                        onClose()
+                        requestPaste(item)
                     } onDelete: {
                         if hoveredItemID == item.id {
                             hoveredItemID = nil
@@ -558,10 +602,14 @@ struct HistoryRow: View {
     @State private var thumb: NSImage?
     @State private var swatch: NSColor?
     @State private var hovering = false
+    /// Number of referenced files that no longer exist (file clips only).
+    @State private var missingFileCount = 0
 
     private var favorited: Bool {
         store.isFavorite(item)
     }
+
+    private var hasMissingFiles: Bool { missingFileCount > 0 }
 
     /// A matched body snippet replaces the short preview when present.
     private func displayText(_ fallback: String) -> String {
@@ -595,6 +643,7 @@ struct HistoryRow: View {
                 Text(highlighted(displayText(compactTitle)))
                     .lineLimit(1)
                     .font(.system(size: titleFontSize))
+                if hasMissingFiles { missingFileBadge }
                 Spacer(minLength: 4)
                 Text(shortTime)
                     .font(.system(size: metaFontSize))
@@ -604,9 +653,12 @@ struct HistoryRow: View {
                     Text(highlighted(displayText(item.preview)))
                         .lineLimit(2)
                         .font(.system(size: 12.5))
-                    Text(subtitle)
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
+                    HStack(spacing: 4) {
+                        if hasMissingFiles { missingFileBadge }
+                        Text(subtitle)
+                            .font(.system(size: 10))
+                            .foregroundStyle(hasMissingFiles ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.tertiary))
+                    }
                 }
                 Spacer(minLength: 4)
             }
@@ -640,6 +692,9 @@ struct HistoryRow: View {
             swatch = (item.type == .text)
                 ? ColorMatcher.color(from: item.preview)
                 : nil
+            missingFileCount = item.type == .file
+                ? store.missingFilePaths(for: item).count
+                : 0
             guard style == .detailed, item.type == .image else {
                 thumb = nil
                 return
@@ -694,6 +749,13 @@ struct HistoryRow: View {
     private var titleFontSize: CGFloat { style == .dense ? 12 : 12.5 }
     private var metaFontSize: CGFloat { style == .dense ? 9 : 10 }
     private var actionSize: CGFloat { style == .dense ? 18 : 22 }
+
+    private var missingFileBadge: some View {
+        Image(systemName: "exclamationmark.triangle.fill")
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(.orange)
+            .help(L10n.t("file.missing_badge"))
+    }
 
     private var favoriteButton: some View {
         Button(action: onFavorite) {
@@ -878,16 +940,29 @@ struct ItemDetailPane: View {
             ThinScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(Array(item.filePaths.enumerated()), id: \.offset) { _, path in
-                        Text(path)
-                            .font(.system(size: 11, design: .monospaced))
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 2)
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            if missingPaths.contains(path) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(.orange)
+                            }
+                            Text(path)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(missingPaths.contains(path) ? Color.orange : Color.primary)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 2)
+                        }
                     }
                 }
                 .padding(10)
             }
         }
+    }
+
+    private var missingPaths: Set<String> {
+        guard item.type == .file else { return [] }
+        return Set(store.missingFilePaths(for: item))
     }
 
     private func placeholder(_ message: String) -> some View {

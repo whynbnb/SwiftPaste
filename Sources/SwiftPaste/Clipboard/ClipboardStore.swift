@@ -354,30 +354,45 @@ final class ClipboardStore: ObservableObject {
 
     // MARK: - Paste / delete
 
-    func paste(_ item: ClipboardItem) {
+    /// File paths referenced by a file-type clip that no longer exist on disk.
+    /// Nonisolated so list rows can probe it cheaply.
+    nonisolated func missingFilePaths(for item: ClipboardItem) -> [String] {
+        guard item.type == .file, !item.filePaths.isEmpty else { return [] }
+        return item.filePaths.filter { !storage.fileExists(atAbsolutePath: $0) }
+    }
+
+    /// Writes an item back to the system pasteboard. File clips whose original
+    /// files are gone are skipped; returns whether anything was written.
+    @discardableResult
+    func paste(_ item: ClipboardItem) -> Bool {
         isWritingPasteboard = true
 
         let pb = NSPasteboard.general
         pb.clearContents()
 
+        var wrote = false
         switch item.type {
         case .text:
             if let rel = item.payloadRelativePath,
                let text = storage.readText(relativePath: rel) {
-                pb.setString(text, forType: .string)
+                wrote = pb.setString(text, forType: .string)
             }
         case .image:
             if let rel = item.payloadRelativePath,
                let data = storage.readData(relativePath: rel) {
                 if rel.hasSuffix(".png") {
-                    pb.setData(data, forType: .png)
+                    wrote = pb.setData(data, forType: .png)
                 } else {
-                    pb.setData(data, forType: .tiff)
+                    wrote = pb.setData(data, forType: .tiff)
                 }
             }
         case .file:
-            let urls = item.filePaths.map { URL(fileURLWithPath: $0) as NSURL }
-            pb.writeObjects(urls)
+            let urls = item.filePaths
+                .filter { storage.fileExists(atAbsolutePath: $0) }
+                .map { URL(fileURLWithPath: $0) as NSURL }
+            if !urls.isEmpty {
+                wrote = pb.writeObjects(urls)
+            }
         }
 
         currentClipboard = item
@@ -389,6 +404,7 @@ final class ClipboardStore: ObservableObject {
             // Sync current strip without re-recording (hash already known).
             self.refreshFromPasteboard(NSPasteboard.general, force: true)
         }
+        return wrote
     }
 
     func delete(_ item: ClipboardItem) {

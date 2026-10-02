@@ -167,6 +167,11 @@ final class DiskStorage: @unchecked Sendable {
         return fileManager.fileExists(atPath: absoluteURL(for: relativePath).path)
     }
 
+    /// Existence check for arbitrary absolute paths referenced by file clips.
+    func fileExists(atAbsolutePath path: String) -> Bool {
+        fileManager.fileExists(atPath: path)
+    }
+
     func payloadByteSize(relativePath: String?) -> Int64? {
         guard let relativePath else { return nil }
         let url = absoluteURL(for: relativePath)
