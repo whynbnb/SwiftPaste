@@ -13,6 +13,9 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     }
     private var panel: NSPanel?
     private var detailPopover: NSPopover?
+    /// App that was frontmost before the panel activated SwiftPaste, so focus
+    /// can be returned on close and the user can paste straight away.
+    private var previousApp: NSRunningApplication?
     private var hoveredItemID: UUID?
     private var localKeyMonitor: Any?
     private var localMouseMonitor: Any?
@@ -169,13 +172,18 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     func togglePanel(anchor: PanelAnchor = .statusItem) {
         trace("togglePanel visible=\(panel?.isVisible ?? false) anchor=\(anchor)")
         if let panel, panel.isVisible {
-            hidePanel()
+            hidePanel(restoreFocus: true)
         } else {
             showPanel(anchor: anchor)
         }
     }
 
     func showPanel(anchor: PanelAnchor = .statusItem) {
+        // Remember who had focus so we can give it back when the panel closes.
+        if let front = NSWorkspace.shared.frontmostApplication,
+           front.bundleIdentifier != Bundle.main.bundleIdentifier {
+            previousApp = front
+        }
         let panel = ensurePanel()
         switch anchor {
         case .statusItem:
@@ -193,15 +201,25 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         installDismissMonitors()
     }
 
-    func hidePanel() {
+    /// Hide the panel. Pass `restoreFocus: true` when the close was triggered
+    /// from within the app (paste, Esc, status-item toggle) so the previously
+    /// active app gets focus back. Clicks into another app already move focus,
+    /// so those use the default `false`.
+    func hidePanel(restoreFocus: Bool = false) {
         closeDetailPopover()
         guard panel?.isVisible == true else {
             removeDismissMonitors()
             return
         }
-        trace("hide")
+        trace("hide restoreFocus=\(restoreFocus)")
         panel?.orderOut(nil)
         removeDismissMonitors()
+        if restoreFocus, let app = previousApp,
+           app.bundleIdentifier != Bundle.main.bundleIdentifier,
+           !app.isTerminated {
+            previousApp = nil
+            _ = app.activate()
+        }
     }
 
     func handleAppResignActive() {
@@ -293,7 +311,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             prefs: AppPreferences.shared,
             router: router,
             onClose: { [weak self] in
-                self?.hidePanel()
+                self?.hidePanel(restoreFocus: true)
             },
             onHoverItem: { [weak self] item in
                 self?.handleHoverItem(item)
@@ -535,7 +553,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
 
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if event.keyCode == 53 { // Esc
-                self?.hidePanel()
+                self?.hidePanel(restoreFocus: true)
                 return nil
             }
             return event
