@@ -267,11 +267,17 @@ struct ScrollInfoReader: NSViewRepresentable {
 
         private func handleScroll() {
             guard !isStopped else { return }
-            publish()
-            var next = info.wrappedValue
-            if !next.isScrolling {
-                next.isScrolling = true
-                info.wrappedValue = next
+            // Bounds notifications fire during AppKit layout, which is inside
+            // SwiftUI's view update. Never touch the binding synchronously here —
+            // defer every write to the next runloop turn.
+            publishSoon()
+            if !info.wrappedValue.isScrolling {
+                Task { @MainActor [weak self] in
+                    guard let self, !self.info.wrappedValue.isScrolling else { return }
+                    var value = self.info.wrappedValue
+                    value.isScrolling = true
+                    self.info.wrappedValue = value
+                }
             }
             hideTask?.cancel()
             hideTask = Task { @MainActor [weak self] in
