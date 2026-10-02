@@ -21,6 +21,9 @@ struct ClipboardItem: Identifiable, Codable, Equatable, Sendable {
     let contentHash: String
     /// Character count for text (not stored in RAM as body).
     let textLength: Int
+    /// Number of lines for a text clip, used to pick a distinct icon. Optional
+    /// so history written before this field still decodes.
+    let lineCount: Int?
     /// Pixel size hint for images (no bitmap in RAM).
     let imagePixelWidth: Int?
     let imagePixelHeight: Int?

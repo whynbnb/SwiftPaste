@@ -748,9 +748,11 @@ struct HistoryRow: View {
                 Spacer(minLength: 4)
             }
 
-            if let shortcutIndex { shortcutBadge(shortcutIndex) }
-            if showsFavorite { favoriteButton }
-            if showsDelete { deleteButton }
+            HStack(spacing: accessorySpacing) {
+                if let shortcutIndex { shortcutBadge(shortcutIndex) }
+                if showsFavorite { favoriteButton }
+                if showsDelete { deleteButton }
+            }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, verticalPadding)
@@ -797,7 +799,7 @@ struct HistoryRow: View {
         if let swatch {
             ColorSwatch(color: swatch, size: iconSize)
         } else if isSingleLine {
-            Image(systemName: Palette.symbol(for: item.type))
+            Image(systemName: Palette.symbol(for: item))
                 .font(.system(size: iconSize * 0.6, weight: .semibold))
                 .foregroundStyle(Palette.accent(for: item.type))
                 .frame(width: iconSize, height: iconSize)
@@ -834,7 +836,14 @@ struct HistoryRow: View {
 
     private var titleFontSize: CGFloat { style == .dense ? 12 : 12.5 }
     private var metaFontSize: CGFloat { style == .dense ? 9 : 10 }
-    private var actionSize: CGFloat { style == .dense ? 18 : 22 }
+    private var actionSize: CGFloat {
+        switch style {
+        case .detailed: return 20
+        case .compact: return 18
+        case .dense: return 16
+        }
+    }
+    private var accessorySpacing: CGFloat { style == .dense ? 3 : 5 }
 
     private var missingFileBadge: some View {
         Image(systemName: "exclamationmark.triangle.fill")
@@ -917,7 +926,7 @@ struct HistoryRow: View {
 
     private var iconTile: some View {
         IconTile(
-            systemName: Palette.symbol(for: item.type),
+            systemName: Palette.symbol(for: item),
             color: Palette.accent(for: item.type),
             size: 32,
             image: item.type == .image ? thumb : nil
@@ -1126,7 +1135,7 @@ struct ItemDetailPane: View {
     }
 
     private var typeIcon: String {
-        Palette.symbol(for: item.type)
+        Palette.symbol(for: item)
     }
 
     private var swatch: NSColor? {

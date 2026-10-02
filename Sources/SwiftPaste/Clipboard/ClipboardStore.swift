@@ -90,6 +90,7 @@ final class ClipboardStore: ObservableObject {
             filePaths: item.filePaths,
             contentHash: item.contentHash,
             textLength: item.textLength,
+            lineCount: item.lineCount,
             imagePixelWidth: item.imagePixelWidth,
             imagePixelHeight: item.imagePixelHeight
         )
@@ -363,6 +364,9 @@ final class ClipboardStore: ObservableObject {
             filePaths: draft.filePaths,
             contentHash: draft.contentHash,
             textLength: draft.textLength,
+            lineCount: draft.type == .text
+                ? draft.pendingText.map { $0.components(separatedBy: .newlines).count }
+                : nil,
             imagePixelWidth: draft.imagePixelWidth,
             imagePixelHeight: draft.imagePixelHeight
         )

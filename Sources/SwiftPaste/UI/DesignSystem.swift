@@ -27,6 +27,15 @@ enum Palette {
         case .file: return "doc"
         }
     }
+
+    /// Text clips get a distinct icon when they span multiple lines: a short
+    /// snippet reads as text lines, a longer one as a text page.
+    static func symbol(for item: ClipboardItem) -> String {
+        if item.type == .text {
+            return (item.lineCount ?? 1) > 1 ? "doc.plaintext" : "text.alignleft"
+        }
+        return symbol(for: item.type)
+    }
 }
 
 extension View {
