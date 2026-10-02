@@ -33,9 +33,9 @@ struct HistoryRootView: View {
     @State private var selectedTab: MainTab = .history
     /// Live search query for filtering the list.
     @State private var query = ""
-    /// IDs of text items whose *body* matches `query` but whose short preview
-    /// doesn't. Filled in asynchronously so search stays memory-light.
-    @State private var deepMatchIDs: Set<UUID> = []
+    /// Text items whose *body* matches `query`, mapped to a snippet around the
+    /// match. Filled in asynchronously so search stays memory-light.
+    @State private var deepSnippets: [UUID: String] = [:]
     /// Last measured height of the current-clipboard row, so the empty state
     /// keeps the section the same size after clearing.
     @State private var currentCardHeight: CGFloat = 0
@@ -310,7 +310,7 @@ struct HistoryRootView: View {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return source }
         return source.filter { item in
-            item.preview.localizedCaseInsensitiveContains(q) || deepMatchIDs.contains(item.id)
+            item.preview.localizedCaseInsensitiveContains(q) || deepSnippets[item.id] != nil
         }
     }
 
@@ -319,10 +319,9 @@ struct HistoryRootView: View {
     /// searchable without loading them into memory.
     private func updateDeepMatches() async {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else {
-            if !deepMatchIDs.isEmpty { deepMatchIDs = [] }
-            return
-        }
+        // Drop stale body matches immediately; they belong to the previous query.
+        if !deepSnippets.isEmpty { deepSnippets = [:] }
+        guard !q.isEmpty else { return }
         // Debounce while the user is still typing.
         try? await Task.sleep(for: .milliseconds(180))
         if Task.isCancelled { return }
@@ -330,14 +329,16 @@ struct HistoryRootView: View {
         let candidates = (store.items + store.favorites).filter { $0.type == .text }
         let store = self.store
         let matched = await Task.detached(priority: .utility) {
-            var result: Set<UUID> = []
-            for item in candidates where store.textContains(item, query: q) {
-                result.insert(item.id)
+            var snippets: [UUID: String] = [:]
+            for item in candidates {
+                if let snippet = store.textSearchSnippet(item, query: q) {
+                    snippets[item.id] = snippet
+                }
             }
-            return result
+            return snippets
         }.value
         if Task.isCancelled { return }
-        deepMatchIDs = matched
+        deepSnippets = matched
     }
 
     // MARK: - Tabs
@@ -475,7 +476,9 @@ struct HistoryRootView: View {
                         isHighlighted: hoveredItemID == item.id,
                         showsDelete: allowsDelete,
                         showsFavorite: prefs.favoritesEnabled,
-                        style: prefs.rowStyle
+                        style: prefs.rowStyle,
+                        searchQuery: query,
+                        searchSnippet: deepSnippets[item.id]
                     ) {
                         store.paste(item)
                         onClose()
@@ -543,6 +546,10 @@ struct HistoryRow: View {
     var showsDelete: Bool = true
     var showsFavorite: Bool = true
     var style: RowStyle = .detailed
+    /// Active search query, highlighted in the displayed text.
+    var searchQuery: String = ""
+    /// Body snippet around a match, shown instead of the short preview.
+    var searchSnippet: String? = nil
     var onPaste: () -> Void
     var onDelete: () -> Void
     var onFavorite: () -> Void
@@ -556,12 +563,36 @@ struct HistoryRow: View {
         store.isFavorite(item)
     }
 
+    /// A matched body snippet replaces the short preview when present.
+    private func displayText(_ fallback: String) -> String {
+        guard item.type == .text, let searchSnippet, !searchSnippet.isEmpty else { return fallback }
+        return searchSnippet
+    }
+
+    /// Highlights every case-insensitive occurrence of the active search query.
+    private func highlighted(_ text: String) -> AttributedString {
+        var attributed = AttributedString(text)
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return attributed }
+        var searchRange = attributed.startIndex..<attributed.endIndex
+        while let found = attributed[searchRange].range(
+            of: q,
+            options: [.caseInsensitive, .diacriticInsensitive]
+        ) {
+            attributed[found].backgroundColor = Color.accentColor.opacity(0.30)
+            attributed[found].foregroundColor = Color.primary
+            searchRange = found.upperBound..<attributed.endIndex
+            if found.isEmpty { break }
+        }
+        return attributed
+    }
+
     var body: some View {
         HStack(spacing: horizontalSpacing) {
             leading
 
             if isSingleLine {
-                Text(compactTitle)
+                Text(highlighted(displayText(compactTitle)))
                     .lineLimit(1)
                     .font(.system(size: titleFontSize))
                 Spacer(minLength: 4)
@@ -570,7 +601,7 @@ struct HistoryRow: View {
                     .foregroundStyle(.tertiary)
             } else {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(item.preview)
+                    Text(highlighted(displayText(item.preview)))
                         .lineLimit(2)
                         .font(.system(size: 12.5))
                     Text(subtitle)

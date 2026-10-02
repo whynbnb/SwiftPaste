@@ -440,13 +440,29 @@ final class ClipboardStore: ObservableObject {
         return text
     }
 
-    /// Case-insensitive probe of a text item's stored body, used by history
-    /// search. Nonisolated and bounded so callers can scan off the main thread
-    /// without pulling whole clips into memory.
-    nonisolated func textContains(_ item: ClipboardItem, query: String, maxChars: Int = 20_000) -> Bool {
-        guard item.type == .text, let rel = item.payloadRelativePath else { return false }
-        guard let text = storage.readTextPrefix(relativePath: rel, maxChars: maxChars + 1) else { return false }
-        return text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+    /// Case-insensitive body search used by history search. Nonisolated and
+    /// bounded so callers can scan off the main thread without pulling whole
+    /// clips into memory. Returns a short snippet around the first match (for
+    /// highlighting), or nil when the body doesn't contain the query.
+    nonisolated func textSearchSnippet(
+        _ item: ClipboardItem,
+        query: String,
+        maxChars: Int = 20_000,
+        radius: Int = 48
+    ) -> String? {
+        guard item.type == .text, let rel = item.payloadRelativePath else { return nil }
+        guard let text = storage.readTextPrefix(relativePath: rel, maxChars: maxChars + 1) else { return nil }
+        guard let range = text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) else { return nil }
+
+        let lower = text.index(range.lowerBound, offsetBy: -radius, limitedBy: text.startIndex) ?? text.startIndex
+        let upper = text.index(range.upperBound, offsetBy: radius, limitedBy: text.endIndex) ?? text.endIndex
+        var snippet = String(text[lower..<upper])
+            .split(whereSeparator: { $0.isWhitespace })
+            .joined(separator: " ")
+        if snippet.isEmpty { snippet = String(text[range]) }
+        if lower != text.startIndex { snippet = "…" + snippet }
+        if upper != text.endIndex { snippet += "…" }
+        return snippet
     }
 
     func loadThumbnail(for item: ClipboardItem, maxPixel: CGFloat = 64) -> NSImage? {
