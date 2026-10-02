@@ -499,7 +499,6 @@ struct HistoryRow: View {
             }
         }
         .contextMenu {
-            Button(L10n.t("action.paste"), action: onPaste)
             if showsFavorite {
                 Button(favorited ? L10n.t("action.unfavorite") : L10n.t("action.favorite"), action: onFavorite)
             }

@@ -595,6 +595,13 @@ final class MenuBarController: NSObject, NSWindowDelegate {
            event.window === popoverWindow {
             return
         }
+        // A click in an open menu (e.g. a row's context menu) must not dismiss
+        // the panel — otherwise picking Paste/Favorite/Delete closes it before
+        // the action runs, so the action looks like it does nothing.
+        if let window = event.window,
+           window.level == .popUpMenu || window.level == .mainMenu || window.level == .tornOffMenu {
+            return
+        }
         hidePanel()
     }
 
