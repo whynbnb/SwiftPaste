@@ -516,6 +516,54 @@ final class ClipboardStore: ObservableObject {
         return count
     }
 
+    // MARK: - Text transforms
+
+    /// Applies a text transform to an entry, adding the result as the newest
+    /// entry and copying it to the pasteboard. Returns the resulting entry.
+    @discardableResult
+    func convertText(_ item: ClipboardItem, using transform: TextTransform) -> ClipboardItem? {
+        guard item.type == .text,
+              let rel = item.payloadRelativePath,
+              let text = storage.readText(relativePath: rel) else { return nil }
+        let result = transform.apply(to: text)
+        guard !result.isEmpty, result != text else { return nil }
+        return addAsNewEntry(result)
+    }
+
+    /// Inserts `text` at the top (reusing an existing entry when the same text
+    /// is already known) and copies it to the pasteboard.
+    @discardableResult
+    private func addAsNewEntry(_ text: String) -> ClipboardItem? {
+        let hash = DiskStorage.hashString(text)
+
+        if let existing = items.first(where: { $0.contentHash == hash }) {
+            if items.first?.id != existing.id {
+                items.removeAll { $0.id == existing.id }
+                items.insert(existing, at: 0)
+                storage.saveIndex(items)
+            }
+            paste(existing)
+            return existing
+        }
+
+        let draft = Draft(
+            type: .text,
+            preview: Self.makePreview(text, limit: 80),
+            contentHash: hash,
+            textLength: text.count,
+            imagePixelWidth: nil,
+            imagePixelHeight: nil,
+            filePaths: [],
+            pendingText: text,
+            pendingImageData: nil,
+            pendingImageType: nil
+        )
+        let item = persistDraft(draft)
+        insertNew(item)
+        paste(item)
+        return item
+    }
+
     /// Empties the system pasteboard and the live "current clipboard" strip.
     /// History and favorites are left untouched.
     func clearCurrentClipboard() {
@@ -593,5 +641,168 @@ final class ClipboardStore: ObservableObject {
         if single.count <= limit { return single }
         let idx = single.index(single.startIndex, offsetBy: limit)
         return String(single[..<idx]) + "…"
+    }
+}
+
+/// Simple text clean-ups offered from a text entry's context menu. Each result
+/// is added as a new entry and copied to the pasteboard.
+enum TextTransform: String, CaseIterable, Identifiable {
+    case stripHTML
+    case stripMarkdown
+    case trim
+    case singleLine
+    case collapseWhitespace
+    case removeBlankLines
+    case uppercase
+    case lowercase
+
+    var id: String { rawValue }
+
+    var titleKey: String { "transform.\(rawValue)" }
+
+    func apply(to text: String) -> String {
+        switch self {
+        case .stripHTML:
+            return Self.stripHTML(from: text)
+        case .stripMarkdown:
+            return Self.stripMarkdown(from: text)
+        case .trim:
+            return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        case .singleLine:
+            return text
+                .replacingOccurrences(of: "\r\n", with: " ")
+                .replacingOccurrences(of: "\n", with: " ")
+                .replacingOccurrences(of: "\r", with: " ")
+                .trimmingCharacters(in: .whitespaces)
+        case .collapseWhitespace:
+            return text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        case .removeBlankLines:
+            return text
+                .components(separatedBy: .newlines)
+                .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+                .joined(separator: "\n")
+        case .uppercase:
+            return text.uppercased()
+        case .lowercase:
+            return text.lowercased()
+        }
+    }
+
+    /// Drops tags (turning block breaks into newlines) and decodes common HTML
+    /// entities, approximating "rich text to raw".
+    private static func stripHTML(from text: String) -> String {
+        var result = text
+        result = result.replacingOccurrences(
+            of: "(?i)<br\\s*/?>", with: "\n", options: .regularExpression
+        )
+        result = result.replacingOccurrences(
+            of: "(?i)</(p|div|li|h[1-6]|tr|section|article)>", with: "\n", options: .regularExpression
+        )
+        result = result.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+        result = decodeEntities(result)
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Removes common Markdown markup while keeping the text content.
+    private static func stripMarkdown(from text: String) -> String {
+        var result = text
+
+        // Fenced code delimiters (``` / ~~~) — keep the code, drop the fences.
+        result = result.replacingOccurrences(
+            of: "(?m)^[ \\t]*(?:```|~~~).*$", with: "", options: .regularExpression
+        )
+        // Images ![alt](url) -> alt, then links [text](url) -> text.
+        result = result.replacingOccurrences(
+            of: "!\\[([^\\]]*)\\]\\([^)]*\\)", with: "$1", options: .regularExpression
+        )
+        result = result.replacingOccurrences(
+            of: "\\[([^\\]]*)\\]\\([^)]*\\)", with: "$1", options: .regularExpression
+        )
+        // Inline code `code` -> code.
+        result = result.replacingOccurrences(
+            of: "`([^`]*)`", with: "$1", options: .regularExpression
+        )
+        // Horizontal rules (before list markers, so `* * *` isn't half-eaten).
+        result = result.replacingOccurrences(
+            of: "(?m)^[ \\t]*([-*_])(?:[ \\t]*\\1){2,}[ \\t]*$", with: "", options: .regularExpression
+        )
+        // Headings, blockquotes. Line-leading whitespace is limited to spaces and
+        // tabs so surrounding blank lines are never consumed.
+        result = result.replacingOccurrences(
+            of: "(?m)^[ \\t]{0,3}#{1,6}[ \\t]*", with: "", options: .regularExpression
+        )
+        result = result.replacingOccurrences(
+            of: "(?m)^[ \\t]{0,3}>[ \\t]?", with: "", options: .regularExpression
+        )
+        // Task list checkboxes, then unordered and ordered list markers.
+        result = result.replacingOccurrences(
+            of: "(?m)^[ \\t]*[-*+][ \\t]+\\[[ xX]\\][ \\t]*", with: "", options: .regularExpression
+        )
+        result = result.replacingOccurrences(
+            of: "(?m)^[ \\t]*[-*+][ \\t]+", with: "", options: .regularExpression
+        )
+        result = result.replacingOccurrences(
+            of: "(?m)^[ \\t]*\\d+\\.[ \\t]+", with: "", options: .regularExpression
+        )
+        // Emphasis / strikethrough markers.
+        result = result.replacingOccurrences(
+            of: "\\*\\*\\*(.+?)\\*\\*\\*", with: "$1", options: .regularExpression
+        )
+        result = result.replacingOccurrences(
+            of: "\\*\\*(.+?)\\*\\*", with: "$1", options: .regularExpression
+        )
+        result = result.replacingOccurrences(
+            of: "\\*(.+?)\\*", with: "$1", options: .regularExpression
+        )
+        result = result.replacingOccurrences(
+            of: "__([^_]+)__", with: "$1", options: .regularExpression
+        )
+        result = result.replacingOccurrences(
+            of: "(?<![\\w])_([^_]+)_(?![\\w])", with: "$1", options: .regularExpression
+        )
+        result = result.replacingOccurrences(
+            of: "~~(.+?)~~", with: "$1", options: .regularExpression
+        )
+        // Tidy: collapse runs of blank lines left behind.
+        result = result.replacingOccurrences(
+            of: "(?m)\\n{3,}", with: "\n\n", options: .regularExpression
+        )
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func decodeEntities(_ text: String) -> String {
+        let named = [
+            "&nbsp;": " ", "&amp;": "&", "&lt;": "<", "&gt;": ">",
+            "&quot;": "\"", "&#39;": "'", "&apos;": "'", "&mdash;": "—", "&ndash;": "–"
+        ]
+        var result = text
+        for (entity, replacement) in named {
+            result = result.replacingOccurrences(of: entity, with: replacement)
+        }
+        return decodeNumericEntities(result)
+    }
+
+    private static func decodeNumericEntities(_ text: String) -> String {
+        let pattern = "&#(x?[0-9A-Fa-f]+);"
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
+        let ns = text as NSString
+        var result = ""
+        var last = 0
+        regex.enumerateMatches(in: text, range: NSRange(location: 0, length: ns.length)) { match, _, _ in
+            guard let match else { return }
+            result += ns.substring(with: NSRange(location: last, length: match.range.location - last))
+            let value = ns.substring(with: match.range(at: 1))
+            let scalarValue: UInt32? = value.lowercased().hasPrefix("x")
+                ? UInt32(value.dropFirst(), radix: 16)
+                : UInt32(value)
+            if let scalarValue, let scalar = UnicodeScalar(scalarValue) {
+                result.append(Character(scalar))
+            } else {
+                result += ns.substring(with: match.range)
+            }
+            last = match.range.location + match.range.length
+        }
+        result += ns.substring(from: last)
+        return result
     }
 }

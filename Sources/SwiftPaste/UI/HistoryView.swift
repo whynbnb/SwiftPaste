@@ -247,6 +247,16 @@ struct HistoryRootView: View {
         invalidCount = store.invalidItemCount()
     }
 
+    /// Transforms a text entry into a new top entry and copies it, keeping the
+    /// panel open so the result is visible.
+    private func performTransform(_ item: ClipboardItem, _ transform: TextTransform) {
+        guard let newItem = store.convertText(item, using: transform) else { return }
+        if prefs.favoritesEnabled { selectedTab = .history }
+        hoveredItemID = nil
+        keyboardSelectionID = newItem.id
+        onHoverItem?(nil)
+    }
+
     // MARK: - Header
 
     private var header: some View {
@@ -365,6 +375,8 @@ struct HistoryRootView: View {
                 } onFavorite: {
                     store.toggleFavorite(item)
                 } onHover: {
+                } onTransform: { transform in
+                    performTransform(item, transform)
                 }
                 .appGlass(cornerRadius: 12, tint: Color.accentColor.opacity(0.10))
                 .onGeometryChange(for: CGFloat.self) { proxy in
@@ -632,6 +644,8 @@ struct HistoryRootView: View {
                             keyboardSelectionID = nil
                             hoveredItemID = item.id
                             onHoverItem?(item)
+                        } onTransform: { transform in
+                            performTransform(item, transform)
                         }
                         .id(item.id)
                     }
@@ -719,6 +733,7 @@ struct HistoryRow: View {
     var onDelete: () -> Void
     var onFavorite: () -> Void
     var onHover: () -> Void
+    var onTransform: (TextTransform) -> Void = { _ in }
 
     @State private var thumb: NSImage?
     @State private var swatch: NSColor?
@@ -805,6 +820,15 @@ struct HistoryRow: View {
             }
         }
         .contextMenu {
+            if item.type == .text {
+                Menu(L10n.t("action.transform")) {
+                    ForEach(TextTransform.allCases) { transform in
+                        Button(L10n.t(transform.titleKey)) {
+                            onTransform(transform)
+                        }
+                    }
+                }
+            }
             if showsFavorite {
                 Button(favorited ? L10n.t("action.unfavorite") : L10n.t("action.favorite"), action: onFavorite)
             }

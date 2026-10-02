@@ -46,6 +46,9 @@ macOS 15+.
 - **Clear current clipboard** without touching history.
 - **Clean up invalid entries** — one click removes clips whose stored payload
   or original files are gone.
+- **Transform text** — right-click a text entry to strip HTML or Markdown,
+  trim, join lines, collapse whitespace, drop blank lines, or change case; the
+  result is added as the newest entry and copied.
 - **Selectable menu bar icons** — eight presets.
 - **Launch at login** (bundled build only).
 - **Appearance** — system / light / dark, and system / 简体中文 / English.
