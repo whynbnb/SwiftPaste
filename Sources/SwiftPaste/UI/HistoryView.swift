@@ -40,6 +40,8 @@ struct HistoryRootView: View {
     @State private var selectedTab: MainTab = .history
     /// Live search query for filtering the list.
     @State private var query = ""
+    /// Keyboard-highlighted row (arrow keys / quick select).
+    @State private var keyboardSelectionID: UUID?
     /// Text items whose *body* matches `query`, mapped to a snippet around the
     /// match. Filled in asynchronously so search stays memory-light.
     @State private var deepSnippets: [UUID: String] = [:]
@@ -106,6 +108,10 @@ struct HistoryRootView: View {
                 Text(L10n.t("file.missing_all"))
             }
         }
+        .onChange(of: filePasteIssue != nil) { _, presented in
+            // Let the alert own Return/arrow keys while it's visible.
+            router.keyboardNavigationEnabled = !presented
+        }
     }
 
     /// Pastes an entry, but asks first when a file clip is missing originals.
@@ -138,11 +144,22 @@ struct HistoryRootView: View {
         .padding(.top, 6)
         .onChange(of: query) { _, _ in
             hoveredItemID = nil
+            keyboardSelectionID = nil
             onHoverItem?(nil)
         }
         .onChange(of: router.presentationCount) { _, _ in
-            // Fresh session: don't carry a stale filter into the reopened panel.
+            // Fresh session: don't carry a stale filter or selection.
             if !query.isEmpty { query = "" }
+            keyboardSelectionID = nil
+            filePasteIssue = nil
+            router.keyboardNavigationEnabled = true
+        }
+        .onChange(of: selectedTab) { _, _ in
+            keyboardSelectionID = nil
+        }
+        .onChange(of: router.command) { _, command in
+            guard let command else { return }
+            handleKeyboardCommand(command.kind)
         }
         .task(id: query) {
             await updateDeepMatches()
@@ -151,9 +168,63 @@ struct HistoryRootView: View {
             if !enabled {
                 selectedTab = .history
                 hoveredItemID = nil
+                keyboardSelectionID = nil
                 onHoverItem?(nil)
             }
         }
+    }
+
+    // MARK: - Keyboard navigation
+
+    /// Items currently shown in the active tab, in display order.
+    private var visibleItems: [ClipboardItem] {
+        let tab = prefs.favoritesEnabled ? selectedTab : .history
+        let source = tab == .history ? store.items : store.favorites
+        return filteredItems(source)
+    }
+
+    private func handleKeyboardCommand(_ kind: PanelRouter.KeyboardCommand.Kind) {
+        switch kind {
+        case .moveUp:
+            moveSelection(by: -1)
+        case .moveDown:
+            moveSelection(by: 1)
+        case .commit:
+            commitSelection()
+        case .quickSelect(let position):
+            quickSelect(position)
+        }
+    }
+
+    private func moveSelection(by delta: Int) {
+        let items = visibleItems
+        guard !items.isEmpty else { return }
+        // Continue from whatever is highlighted now — mouse hover or keyboard.
+        let currentID = keyboardSelectionID ?? hoveredItemID
+        let nextIndex: Int
+        if let current = items.firstIndex(where: { $0.id == currentID }) {
+            nextIndex = min(max(current + delta, 0), items.count - 1)
+        } else {
+            // Nothing highlighted: start at the top when going down, bottom when up.
+            nextIndex = delta > 0 ? 0 : items.count - 1
+        }
+        let item = items[nextIndex]
+        keyboardSelectionID = item.id
+        hoveredItemID = nil
+        onHoverItem?(item)
+    }
+
+    private func commitSelection() {
+        let items = visibleItems
+        guard !items.isEmpty else { return }
+        let item = items.first { $0.id == keyboardSelectionID } ?? items[0]
+        requestPaste(item)
+    }
+
+    private func quickSelect(_ position: Int) {
+        let items = visibleItems
+        guard position >= 1, position <= items.count else { return }
+        requestPaste(items[position - 1])
     }
 
     // MARK: - Header
@@ -513,35 +584,47 @@ struct HistoryRootView: View {
 
     private func itemList(_ items: [ClipboardItem], allowsDelete: Bool) -> some View {
         ThinScrollView {
-            LazyVStack(spacing: 2) {
-                ForEach(items) { item in
-                    HistoryRow(
-                        item: item,
-                        store: store,
-                        isHighlighted: hoveredItemID == item.id,
-                        showsDelete: allowsDelete,
-                        showsFavorite: prefs.favoritesEnabled,
-                        style: prefs.rowStyle,
-                        searchQuery: query,
-                        searchSnippet: deepSnippets[item.id]
-                    ) {
-                        requestPaste(item)
-                    } onDelete: {
-                        if hoveredItemID == item.id {
-                            hoveredItemID = nil
-                            onHoverItem?(nil)
+            ScrollViewReader { proxy in
+                LazyVStack(spacing: 2) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                        HistoryRow(
+                            item: item,
+                            store: store,
+                            isHighlighted: hoveredItemID == item.id || keyboardSelectionID == item.id,
+                            showsDelete: allowsDelete,
+                            showsFavorite: prefs.favoritesEnabled,
+                            style: prefs.rowStyle,
+                            searchQuery: query,
+                            searchSnippet: deepSnippets[item.id],
+                            shortcutIndex: index < 9 ? index + 1 : nil
+                        ) {
+                            requestPaste(item)
+                        } onDelete: {
+                            if hoveredItemID == item.id {
+                                hoveredItemID = nil
+                                onHoverItem?(nil)
+                            }
+                            store.delete(item)
+                        } onFavorite: {
+                            store.toggleFavorite(item)
+                        } onHover: {
+                            // Mouse hover takes over as the single highlight.
+                            keyboardSelectionID = nil
+                            hoveredItemID = item.id
+                            onHoverItem?(item)
                         }
-                        store.delete(item)
-                    } onFavorite: {
-                        store.toggleFavorite(item)
-                    } onHover: {
-                        hoveredItemID = item.id
-                        onHoverItem?(item)
+                        .id(item.id)
+                    }
+                }
+                .padding(.horizontal, 2)
+                .padding(.vertical, 4)
+                .onChange(of: keyboardSelectionID) { _, id in
+                    guard let id else { return }
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        proxy.scrollTo(id, anchor: .center)
                     }
                 }
             }
-            .padding(.horizontal, 2)
-            .padding(.vertical, 4)
         }
     }
 
@@ -594,6 +677,8 @@ struct HistoryRow: View {
     var searchQuery: String = ""
     /// Body snippet around a match, shown instead of the short preview.
     var searchSnippet: String? = nil
+    /// Position in the visible list (1-based) when within the ⌘-number range.
+    var shortcutIndex: Int? = nil
     var onPaste: () -> Void
     var onDelete: () -> Void
     var onFavorite: () -> Void
@@ -663,6 +748,7 @@ struct HistoryRow: View {
                 Spacer(minLength: 4)
             }
 
+            if let shortcutIndex { shortcutBadge(shortcutIndex) }
             if showsFavorite { favoriteButton }
             if showsDelete { deleteButton }
         }
@@ -755,6 +841,24 @@ struct HistoryRow: View {
             .font(.system(size: 9, weight: .semibold))
             .foregroundStyle(.orange)
             .help(L10n.t("file.missing_badge"))
+    }
+
+    /// Keycap hint (`⌘1`…`⌘9`) marking the quick-paste shortcuts.
+    private func shortcutBadge(_ index: Int) -> some View {
+        Text("⌘\(index)")
+            .font(.system(size: 9, weight: .semibold, design: .rounded))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1.5)
+            .background(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(Color.primary.opacity(hovering ? 0.14 : 0.07))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
+            )
+            .help(L10n.format("shortcut.quick_paste", index))
     }
 
     private var favoriteButton: some View {

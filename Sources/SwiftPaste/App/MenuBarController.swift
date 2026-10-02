@@ -553,8 +553,37 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         removeDismissMonitors()
 
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            // While a modal alert is up, let it keep Return/arrow keys.
+            guard self.router.keyboardNavigationEnabled else { return event }
             if event.keyCode == 53 { // Esc
-                self?.hidePanel(restoreFocus: true)
+                self.hidePanel(restoreFocus: true)
+                return nil
+            }
+            // List navigation only makes sense on the main screen; let text
+            // fields elsewhere (e.g. settings) keep their keys.
+            guard self.router.route == .main else { return event }
+
+            switch event.keyCode {
+            case 126: // Up arrow
+                self.router.command = .init(kind: .moveUp)
+                return nil
+            case 125: // Down arrow
+                self.router.command = .init(kind: .moveDown)
+                return nil
+            case 36, 76: // Return / keypad Enter
+                self.router.command = .init(kind: .commit)
+                return nil
+            default:
+                break
+            }
+
+            if event.modifierFlags.contains(.command),
+               let characters = event.charactersIgnoringModifiers,
+               characters.count == 1,
+               let digit = Int(characters),
+               (1...9).contains(digit) {
+                self.router.command = .init(kind: .quickSelect(digit))
                 return nil
             }
             return event

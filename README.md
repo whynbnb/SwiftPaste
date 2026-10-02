@@ -24,6 +24,8 @@ macOS 15+.
   live on disk and are read on demand.
 - **Menu bar app** (`LSUIElement`) — no Dock icon.
 - **Global hotkey** `⌘⇧C` to toggle the panel (can be disabled).
+- **Keyboard navigation** — `↑`/`↓` to move, `Enter` to paste, and `⌘1`–`⌘9`
+  to paste one of the first nine entries.
 - **Pause / resume recording** at any time; the menu bar icon shows a slash
   while paused.
 - **Click to paste** — clicking an entry writes it back to the system
