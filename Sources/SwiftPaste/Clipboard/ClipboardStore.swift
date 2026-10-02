@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import Combine
+import ImageIO
 import UniformTypeIdentifiers
 
 @MainActor
@@ -223,6 +224,19 @@ final class ClipboardStore: ObservableObject {
         storage.deletePayloads(for: removed)
     }
 
+    /// Applies the current history limit immediately, e.g. after the setting is
+    /// lowered, deleting any trimmed payloads and persisting the index.
+    func enforceItemLimit() {
+        let before = items.count
+        trimIfNeeded()
+        if items.count != before {
+            storage.saveIndex(items)
+            if let current = currentClipboard {
+                currentExistsInHistory = knownHashes.contains(current.contentHash)
+            }
+        }
+    }
+
     // MARK: - Privacy
 
     /// Pasteboard types a source can publish to flag content as short-lived,
@@ -279,38 +293,30 @@ final class ClipboardStore: ObservableObject {
 
     private func makeImageDraft(from pasteboard: NSPasteboard) -> Draft? {
         let raw: Data?
+        let inputType: UTType
         if let tiff = pasteboard.data(forType: .tiff), !tiff.isEmpty {
             raw = tiff
+            inputType = .tiff
         } else if let png = pasteboard.data(forType: .png), !png.isEmpty {
             raw = png
+            inputType = .png
         } else if let img = NSImage(pasteboard: pasteboard),
                   let tiff = img.tiffRepresentation {
             raw = tiff
+            inputType = .tiff
         } else {
             return nil
         }
         guard let raw, !raw.isEmpty else { return nil }
 
-        let png = Self.pngData(from: raw)
-        let storeData = png ?? raw
-        let utType: UTType = png != nil ? .png : .tiff
+        // Transcode straight to PNG with ImageIO: no NSImage/TIFF round-trip, so
+        // large screenshots don't briefly hold several full-size copies.
+        let encoded = Self.encodeImage(raw, inputType: inputType)
         // Hash stored bytes so re-paste from history matches.
-        let hash = DiskStorage.hashData(storeData)
-
-        var w: Int?
-        var h: Int?
-        if let img = NSImage(data: raw) {
-            if let rep = img.representations.compactMap({ $0 as? NSBitmapImageRep }).first {
-                w = rep.pixelsWide
-                h = rep.pixelsHigh
-            } else {
-                w = Int(img.size.width)
-                h = Int(img.size.height)
-            }
-        }
+        let hash = DiskStorage.hashData(encoded.data)
 
         let sizeLabel: String
-        if let w, let h {
+        if let w = encoded.width, let h = encoded.height {
             sizeLabel = L10n.format("image.label_size", w, h)
         } else {
             sizeLabel = L10n.t("image.label")
@@ -321,12 +327,12 @@ final class ClipboardStore: ObservableObject {
             preview: sizeLabel,
             contentHash: hash,
             textLength: 0,
-            imagePixelWidth: w,
-            imagePixelHeight: h,
+            imagePixelWidth: encoded.width,
+            imagePixelHeight: encoded.height,
             filePaths: [],
             pendingText: nil,
-            pendingImageData: storeData,
-            pendingImageType: utType
+            pendingImageData: encoded.data,
+            pendingImageType: encoded.utType
         )
     }
 
@@ -406,11 +412,41 @@ final class ClipboardStore: ObservableObject {
         _ = draft
     }
 
-    private static func pngData(from data: Data) -> Data? {
-        guard let image = NSImage(data: data) else { return nil }
-        guard let tiff = image.tiffRepresentation,
-              let rep = NSBitmapImageRep(data: tiff) else { return nil }
-        return rep.representation(using: .png, properties: [:])
+    /// Converts pasteboard image bytes to PNG via ImageIO, returning the bytes
+    /// to store plus the pixel size. An incoming PNG is kept as-is.
+    private static func encodeImage(
+        _ data: Data,
+        inputType: UTType
+    ) -> (data: Data, utType: UTType, width: Int?, height: Int?) {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+            return (data, inputType, nil, nil)
+        }
+        let size = pixelSize(of: source)
+        if inputType == .png || (CGImageSourceGetType(source) as String?) == UTType.png.identifier {
+            return (data, .png, size.width, size.height)
+        }
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            output as CFMutableData,
+            UTType.png.identifier as CFString,
+            1,
+            nil
+        ) else {
+            return (data, inputType, size.width, size.height)
+        }
+        CGImageDestinationAddImageFromSource(destination, source, 0, nil)
+        guard CGImageDestinationFinalize(destination), output.length > 0 else {
+            return (data, inputType, size.width, size.height)
+        }
+        return (output as Data, .png, size.width, size.height)
+    }
+
+    /// Reads only the pixel dimensions from an image source, without decoding it.
+    private static func pixelSize(of source: CGImageSource) -> (width: Int?, height: Int?) {
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let width = (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue
+        let height = (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue
+        return (width, height)
     }
 
     // MARK: - Paste / delete
@@ -495,7 +531,7 @@ final class ClipboardStore: ObservableObject {
 
     /// True when an entry can no longer be used: a text/image payload is gone,
     /// or every file a file clip references has been moved or deleted.
-    private func isInvalid(_ item: ClipboardItem) -> Bool {
+    nonisolated private func isInvalid(_ item: ClipboardItem) -> Bool {
         switch item.type {
         case .text, .image:
             return !storage.payloadExists(relativePath: item.payloadRelativePath)
@@ -507,6 +543,11 @@ final class ClipboardStore: ObservableObject {
 
     /// Count of invalid entries across history and favorites.
     func invalidItemCount() -> Int {
+        invalidItemCount(in: items, favorites: favorites)
+    }
+
+    /// Nonisolated variant so callers can scan off the main actor.
+    nonisolated func invalidItemCount(in items: [ClipboardItem], favorites: [ClipboardItem]) -> Int {
         items.filter { isInvalid($0) }.count + favorites.filter { isInvalid($0) }.count
     }
 

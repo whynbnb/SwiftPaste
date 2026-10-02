@@ -16,6 +16,14 @@ final class AppLog: @unchecked Sendable {
     private let lock = NSLock()
     private var enabled: Bool
 
+    /// Reused formatter. Only ever touched on `queue`, which is serial.
+    private let formatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
+        return formatter
+    }()
+
     private init() {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         let dir = base.appendingPathComponent("SwiftPaste/Logs", isDirectory: true)
@@ -46,10 +54,10 @@ final class AppLog: @unchecked Sendable {
         lock.unlock()
         guard isOn else { return }
 
-        let line = "[\(Self.timestamp())] \(message)\n"
         let url = fileURL
         let limit = maxBytes
-        queue.async {
+        queue.async { [self] in
+            let line = "[\(formatter.string(from: Date()))] \(message)\n"
             Self.append(line, to: url, maxBytes: limit)
         }
     }
@@ -76,13 +84,6 @@ final class AppLog: @unchecked Sendable {
     }
 
     // MARK: - Private
-
-    private static func timestamp() -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
-        return formatter.string(from: Date())
-    }
 
     private static func append(_ line: String, to url: URL, maxBytes: Int) {
         let fm = FileManager.default

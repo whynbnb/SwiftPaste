@@ -39,19 +39,35 @@ enum Palette {
 }
 
 /// Resolves an app's icon and display name from a bundle identifier.
+///
+/// Results are cached: rows call these on every render, and a LaunchServices
+/// lookup plus icon decode per row is wasteful. `NSCache` is thread-safe and
+/// evicts under memory pressure.
+@MainActor
 enum AppInfo {
+    private static let iconCache = NSCache<NSString, NSImage>()
+    private static let nameCache = NSCache<NSString, NSString>()
+
     static func icon(forBundleID bundleID: String) -> NSImage? {
+        let key = bundleID as NSString
+        if let cached = iconCache.object(forKey: key) { return cached }
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
             return nil
         }
-        return NSWorkspace.shared.icon(forFile: url.path)
+        let icon = NSWorkspace.shared.icon(forFile: url.path)
+        iconCache.setObject(icon, forKey: key)
+        return icon
     }
 
     static func name(forBundleID bundleID: String) -> String {
+        let key = bundleID as NSString
+        if let cached = nameCache.object(forKey: key) { return cached as String }
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
             return bundleID
         }
-        return FileManager.default.displayName(atPath: url.path)
+        let name = FileManager.default.displayName(atPath: url.path)
+        nameCache.setObject(name as NSString, forKey: key)
+        return name
     }
 }
 

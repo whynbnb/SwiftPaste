@@ -218,7 +218,13 @@ struct HistoryRootView: View {
             await updateDeepMatches()
         }
         .task(id: invalidScanKey) {
-            invalidCount = store.invalidItemCount()
+            // Existence checks hit the disk; keep them off the main actor.
+            let store = self.store
+            let items = store.items
+            let favorites = store.favorites
+            invalidCount = await Task.detached(priority: .utility) {
+                store.invalidItemCount(in: items, favorites: favorites)
+            }.value
         }
         .onChange(of: prefs.favoritesEnabled) { _, enabled in
             if !enabled {
@@ -564,15 +570,22 @@ struct HistoryRootView: View {
 
         let candidates = (store.items + store.favorites).filter { $0.type == .text }
         let store = self.store
-        let matched = await Task.detached(priority: .utility) {
+        // Detached so the scans run off the main actor; the cancellation handler
+        // stops them when the query changes or the view goes away.
+        let work: Task<[UUID: String], Never> = Task.detached(priority: .utility) {
             var snippets: [UUID: String] = [:]
             for item in candidates {
+                if Task.isCancelled { break }
                 if let snippet = store.textSearchSnippet(item, query: q) {
                     snippets[item.id] = snippet
                 }
             }
             return snippets
-        }.value
+        }
+        let matched: [UUID: String] = await withTaskCancellationHandler(
+            operation: { await work.value },
+            onCancel: { work.cancel() }
+        )
         if Task.isCancelled { return }
         deepSnippets = matched
     }
@@ -969,12 +982,19 @@ struct HistoryRow: View {
             swatch = (item.type == .text)
                 ? ColorMatcher.color(from: item.preview)
                 : nil
-            missingFileCount = item.type == .file
-                ? store.missingFilePaths(for: item).count
-                : 0
             linkURL = item.type == .text
                 ? detectedWebURL(in: store.loadTextPreview(for: item, maxChars: 400) ?? item.preview)
                 : nil
+            if item.type == .file {
+                // File existence checks hit the disk; keep them off the main actor.
+                let store = self.store
+                let item = self.item
+                missingFileCount = await Task.detached(priority: .utility) {
+                    store.missingFilePaths(for: item).count
+                }.value
+            } else {
+                missingFileCount = 0
+            }
             guard style == .detailed, item.type == .image else {
                 thumb = nil
                 return
@@ -1249,6 +1269,9 @@ struct ItemDetailPane: View {
     @State private var byteSize: Int64?
     @State private var loadFailed = false
     @State private var isLoading = false
+    /// For file clips: paths that are gone, and those still present.
+    @State private var missingPaths: Set<String> = []
+    @State private var existingPaths: [String] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -1363,11 +1386,6 @@ struct ItemDetailPane: View {
         }
     }
 
-    private var missingPaths: Set<String> {
-        guard item.type == .file else { return [] }
-        return Set(store.missingFilePaths(for: item))
-    }
-
     private func placeholder(_ message: String) -> some View {
         VStack(spacing: 6) {
             Image(systemName: "exclamationmark.triangle")
@@ -1389,7 +1407,7 @@ struct ItemDetailPane: View {
             }
         }
         if item.type == .file {
-            let files = existingFilePaths
+            let files = existingPaths
             if let first = files.first {
                 actionButton("arrow.up.forward.app", help: L10n.t("action.open_file")) {
                     NSWorkspace.shared.open(URL(fileURLWithPath: first))
@@ -1450,11 +1468,6 @@ struct ItemDetailPane: View {
     private var linkURL: URL? {
         guard item.type == .text, let textBody else { return nil }
         return detectedWebURL(in: textBody)
-    }
-
-    private var existingFilePaths: [String] {
-        guard item.type == .file else { return [] }
-        return item.filePaths.filter { FileManager.default.fileExists(atPath: $0) }
     }
 
     /// Opens the default browser searching the item's text.
@@ -1532,6 +1545,8 @@ struct ItemDetailPane: View {
         byteSize = nil
         loadFailed = false
         isLoading = true
+        missingPaths = []
+        existingPaths = []
 
         byteSize = store.payloadByteSize(for: item)
 
@@ -1548,7 +1563,14 @@ struct ItemDetailPane: View {
                 if image == nil { loadFailed = true }
             }
         case .file:
-            break
+            // File existence checks hit the disk; keep them off the main actor.
+            let store = self.store
+            let item = self.item
+            let missing = await Task.detached(priority: .utility) {
+                Set(store.missingFilePaths(for: item))
+            }.value
+            missingPaths = missing
+            existingPaths = item.filePaths.filter { !missing.contains($0) }
         }
 
         isLoading = false

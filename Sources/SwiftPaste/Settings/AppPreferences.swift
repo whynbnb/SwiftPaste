@@ -29,6 +29,8 @@ final class AppPreferences: ObservableObject {
                 return
             }
             AppSettings.maxItems = maxItems
+            // Trim existing history right away when the limit is lowered.
+            ClipboardStore.shared.enforceItemLimit()
         }
     }
 
