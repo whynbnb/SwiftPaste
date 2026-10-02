@@ -825,6 +825,7 @@ struct HistoryRow: View {
                 NSCursor.pop()
             }
         }
+        .onDrag { dragProvider() }
         .contextMenu {
             if item.type == .text {
                 Menu(L10n.t("action.transform")) {
@@ -956,6 +957,74 @@ struct HistoryRow: View {
                     .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
             )
             .help(L10n.format("shortcut.quick_paste", index))
+    }
+
+    /// Drag payload: text as a string, images and files as their stored file URL.
+    private func dragProvider() -> NSItemProvider {
+        switch item.type {
+        case .text:
+            let text = store.loadFullText(for: item) ?? item.preview
+            guard !text.isEmpty else { return NSItemProvider() }
+            return NSItemProvider(object: text as NSString)
+        case .image:
+            if let rel = item.payloadRelativePath {
+                let url = DiskStorage.shared.absoluteURL(for: rel)
+                if FileManager.default.fileExists(atPath: url.path),
+                   let provider = NSItemProvider(contentsOf: url) {
+                    // Finder derives the dropped name from `suggestedName`; without
+                    // it, disk images and other types get a generic UTI name.
+                    let ext = url.pathExtension.isEmpty ? "png" : url.pathExtension
+                    provider.suggestedName = "Image.\(ext)"
+                    return provider
+                }
+            }
+            return NSItemProvider()
+        case .file:
+            let existing = item.filePaths.filter { FileManager.default.fileExists(atPath: $0) }
+            if existing.count == 1 {
+                let url = URL(fileURLWithPath: existing[0])
+                guard let provider = NSItemProvider(contentsOf: url) else { return NSItemProvider() }
+                provider.suggestedName = url.lastPathComponent
+                return provider
+            }
+            if existing.count > 1,
+               let directory = makeDragExportFolder(for: existing),
+               let provider = NSItemProvider(contentsOf: directory) {
+                provider.suggestedName = directory.lastPathComponent
+                return provider
+            }
+            return NSItemProvider()
+        }
+    }
+
+    /// Builds a temporary folder holding a multi-file clip (hard links where
+    /// possible, copies otherwise) so it can be dragged out as one folder.
+    private func makeDragExportFolder(for paths: [String]) -> URL? {
+        let firstName = URL(fileURLWithPath: paths[0]).deletingPathExtension().lastPathComponent
+        guard let directory = DiskStorage.shared.makeDragExportDirectory(named: firstName) else {
+            return nil
+        }
+        var used = Set<String>()
+        for path in paths {
+            let source = URL(fileURLWithPath: path)
+            var name = source.lastPathComponent
+            if name.isEmpty { name = "File" }
+            if used.contains(name) {
+                let base = source.deletingPathExtension().lastPathComponent
+                let ext = source.pathExtension
+                var index = 2
+                repeat {
+                    name = ext.isEmpty ? "\(base) \(index)" : "\(base) \(index).\(ext)"
+                    index += 1
+                } while used.contains(name)
+            }
+            used.insert(name)
+            let destination = directory.appendingPathComponent(name)
+            if (try? FileManager.default.linkItem(at: source, to: destination)) == nil {
+                try? FileManager.default.copyItem(at: source, to: destination)
+            }
+        }
+        return directory
     }
 
     private var favoriteButton: some View {

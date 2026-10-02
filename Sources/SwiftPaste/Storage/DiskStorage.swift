@@ -22,6 +22,8 @@ final class DiskStorage: @unchecked Sendable {
         try? fileManager.createDirectory(at: rootURL, withIntermediateDirectories: true)
         try? fileManager.createDirectory(at: payloadsDir, withIntermediateDirectories: true)
         try? fileManager.createDirectory(at: favoritesPayloadsDir, withIntermediateDirectories: true)
+        // Drop any drag-export folders left over from a previous run.
+        try? fileManager.removeItem(at: dragExportDir)
     }
 
     private var payloadsDir: URL {
@@ -30,6 +32,28 @@ final class DiskStorage: @unchecked Sendable {
 
     private var favoritesPayloadsDir: URL {
         rootURL.appendingPathComponent("favorites", isDirectory: true)
+    }
+
+    private var dragExportDir: URL {
+        rootURL.appendingPathComponent("DragExport", isDirectory: true)
+    }
+
+    /// Creates a uniquely named folder used to drag a multi-file clip out as a
+    /// single folder. Hard-links files when possible so it stays cheap.
+    func makeDragExportDirectory(named name: String) -> URL? {
+        let folderName = name.isEmpty ? "Files" : name
+        var candidate = dragExportDir.appendingPathComponent(folderName, isDirectory: true)
+        var index = 2
+        while fileManager.fileExists(atPath: candidate.path) {
+            candidate = dragExportDir.appendingPathComponent("\(folderName) \(index)", isDirectory: true)
+            index += 1
+        }
+        do {
+            try fileManager.createDirectory(at: candidate, withIntermediateDirectories: true)
+            return candidate
+        } catch {
+            return nil
+        }
     }
 
     func loadIndex() -> [ClipboardItem] {

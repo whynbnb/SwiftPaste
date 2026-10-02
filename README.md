@@ -45,6 +45,9 @@ macOS 15+.
   transient/concealed, and never records copies from apps you exclude.
 - **Source app** — each entry shows a small icon of the app it was copied
   from (can be turned off).
+- **Drag out** — drag an entry into another app; images and files export the
+  stored file, text exports as a string, and multi-file clips export as one
+  folder (hard-linked where possible).
 - **Clear current clipboard** without touching history.
 - **Clean up invalid entries** — one click removes clips whose stored payload
   or original files are gone.
