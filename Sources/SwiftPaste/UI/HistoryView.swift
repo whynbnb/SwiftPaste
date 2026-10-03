@@ -467,6 +467,11 @@ struct HistoryRootView: View {
                 } onFavorite: {
                     store.toggleFavorite(item)
                 } onHover: {
+                    // The current entry is previewable too; drop any list
+                    // highlight so only the hovered entry is marked.
+                    keyboardSelectionID = nil
+                    hoveredItemID = nil
+                    onHoverItem?(item)
                 } onTransform: { transform in
                     performTransform(item, transform)
                 } onQuickAction: { action in
