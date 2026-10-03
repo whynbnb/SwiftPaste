@@ -735,7 +735,8 @@ struct HistoryRootView: View {
                             searchQuery: query,
                             searchSnippet: deepSnippets[item.id],
                             shortcutIndex: index < 9 ? index + 1 : nil,
-                            showsSourceApp: prefs.recordSourceApp
+                            showsSourceApp: prefs.recordSourceApp,
+                            isCurrentClipboard: store.currentClipboard?.id == item.id
                         ) {
                             requestPaste(item)
                         } onDelete: {
@@ -840,6 +841,9 @@ struct HistoryRow: View {
     var shortcutIndex: Int? = nil
     /// Whether to show the source app icon.
     var showsSourceApp: Bool = true
+    /// Marks the entry that matches the live "current clipboard" strip, so the
+    /// duplicate shown in the list reads as the same item rather than a new one.
+    var isCurrentClipboard: Bool = false
     var onPaste: () -> Void
     var onDelete: () -> Void
     var onFavorite: () -> Void
@@ -895,10 +899,13 @@ struct HistoryRow: View {
                     .font(.system(size: titleFontSize))
                 sourceBadge
                 if hasMissingFiles { missingFileBadge }
+                if isCurrentClipboard { currentMarker }
                 Spacer(minLength: 4)
                 Text(shortTime)
                     .font(.system(size: metaFontSize))
                     .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .fixedSize()
             } else {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(highlighted(displayText(item.preview)))
@@ -907,6 +914,7 @@ struct HistoryRow: View {
                     HStack(spacing: 4) {
                         sourceBadge
                         if hasMissingFiles { missingFileBadge }
+                        if isCurrentClipboard { currentMarker }
                         Text(subtitle)
                             .font(.system(size: 10))
                             .foregroundStyle(hasMissingFiles ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.tertiary))
@@ -1069,6 +1077,20 @@ struct HistoryRow: View {
             .help(L10n.t("file.missing_badge"))
     }
 
+    /// Ties the history entry to the live "current clipboard" strip above, so
+    /// the same content isn't mistaken for two separate items.
+    private var currentMarker: some View {
+        Text(L10n.t("row.current"))
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(Color.accentColor)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(Color.accentColor.opacity(0.16), in: Capsule())
+            .help(L10n.t("row.current.help"))
+    }
+
     /// Small icon of the app this clip was copied from.
     @ViewBuilder
     private var sourceBadge: some View {
@@ -1102,6 +1124,8 @@ struct HistoryRow: View {
         Text("⌘\(index)")
             .font(.system(size: 9, weight: .semibold, design: .rounded))
             .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .fixedSize()
             .padding(.horizontal, 5)
             .padding(.vertical, 1.5)
             .background(
