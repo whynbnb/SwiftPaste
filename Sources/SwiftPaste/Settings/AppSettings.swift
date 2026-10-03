@@ -80,6 +80,7 @@ enum AppSettings {
         static let ignoreConcealed = "ignoreConcealed"
         static let blacklistedApps = "blacklistedApps"
         static let recordSourceApp = "recordSourceApp"
+        static let searchEnabled = "searchEnabled"
     }
 
     static var recordingEnabled: Bool {
@@ -221,6 +222,15 @@ enum AppSettings {
             return defaults.bool(forKey: Key.recordSourceApp)
         }
         set { defaults.set(newValue, forKey: Key.recordSourceApp) }
+    }
+
+    /// Show the in-panel search box that filters history by content.
+    static var searchEnabled: Bool {
+        get {
+            if defaults.object(forKey: Key.searchEnabled) == nil { return true }
+            return defaults.bool(forKey: Key.searchEnabled)
+        }
+        set { defaults.set(newValue, forKey: Key.searchEnabled) }
     }
 }
 

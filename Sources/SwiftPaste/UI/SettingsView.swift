@@ -225,6 +225,14 @@ struct SettingsView: View {
 
             Divider().opacity(0.4)
 
+            toggleRow(
+                L10n.t("settings.search_enabled"),
+                help: L10n.t("settings.search_enabled_help"),
+                isOn: $prefs.searchEnabled
+            )
+
+            Divider().opacity(0.4)
+
             labeledRow(L10n.t("settings.max_items")) {
                 Picker("", selection: $prefs.maxItems) {
                     ForEach(AppPreferences.maxItemOptions, id: \.self) { count in

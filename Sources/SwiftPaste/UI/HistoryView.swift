@@ -185,7 +185,9 @@ struct HistoryRootView: View {
             header
             Divider().opacity(0.5)
             currentSection
-            searchBar
+            if prefs.searchEnabled {
+                searchBar
+            }
             if prefs.favoritesEnabled {
                 tabBar
             }
@@ -229,6 +231,16 @@ struct HistoryRootView: View {
         .onChange(of: prefs.favoritesEnabled) { _, enabled in
             if !enabled {
                 selectedTab = .history
+                hoveredItemID = nil
+                keyboardSelectionID = nil
+                onHoverItem?(nil)
+            }
+        }
+        .onChange(of: prefs.searchEnabled) { _, enabled in
+            if !enabled {
+                // Drop any active filter so the full list shows again.
+                if !query.isEmpty { query = "" }
+                if !deepSnippets.isEmpty { deepSnippets = [:] }
                 hoveredItemID = nil
                 keyboardSelectionID = nil
                 onHoverItem?(nil)
@@ -554,6 +566,7 @@ struct HistoryRootView: View {
     }
 
     private func filteredItems(_ source: [ClipboardItem]) -> [ClipboardItem] {
+        guard prefs.searchEnabled else { return source }
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return source }
         return source.filter { item in
