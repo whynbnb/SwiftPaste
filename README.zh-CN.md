@@ -2,6 +2,13 @@
 
 [English](README.md) · **简体中文**
 
+<p align="center">
+  <img src="https://img.shields.io/badge/macOS-15%2B-blue?logo=apple&logoColor=white" alt="macOS 15+">
+  <img src="https://img.shields.io/badge/Swift-6.0-orange?logo=swift&logoColor=white" alt="Swift 6.0">
+  <img src="https://img.shields.io/badge/Apple%20Silicon-arm64-lightgrey?logo=apple&logoColor=white" alt="Apple 芯片">
+  <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT">
+</p>
+
 > **提示**：本项目使用 Vibe Coding 构建（DeepSeek V4.1 Flash / OpenCode）。
 
 低内存的 macOS 菜单栏剪切板历史。复制文字、图片、文件即被记录；大体积内容一律落盘，内存中只保留轻量元数据。基于 Swift 6 + SwiftUI，仅 Apple 芯片，macOS 15+。
@@ -23,11 +30,13 @@
 - **键盘导航**：`↑`/`↓` 选择、`Enter` 粘贴、`⌘1`–`⌘9` 快速粘贴前九条
 - **暂停/继续记录**：暂停时菜单栏图标显示一条斜杠
 - **点击即粘贴**：点击条目写回系统剪切板并关闭面板
+- **当前剪切板**：面板顶部实时显示当前剪切板内容，已在历史中会标注
 - **收藏**：星标条目，单独 Tab 浏览
-- **悬浮预览**：悬停显示详情浮层，面板顶部有一键开关
+- **悬浮预览**：悬停片刻后显示详情浮层，面板顶部有一键开关
 - **显示模式**：详细 / 单行 / 紧凑
 - **面板高度**：少 / 普通 / 多
 - **颜色预览**：hex / `rgb()` / `hsl()` 等文本显示色块
+- **不可见字符**：零宽等无字形字符在预览中以 `◌` 占位符显示，避免看起来是空白
 - **搜索历史**：输入即过滤；短预览即时匹配，长文本会在后台检索正文（可在设置中关闭）
 - **浏览器搜索**：在预览或右键菜单中搜索文本，引擎可配置（Google、Bing、DuckDuckGo、百度、Yandex，或带 `%@` 的自定义 URL 模板）
 - **隐私过滤**（可选）：可忽略被标记为临时/隐藏的剪贴板内容，并可设置不记录指定 App

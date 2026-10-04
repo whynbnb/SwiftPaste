@@ -2,6 +2,13 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
+<p align="center">
+  <img src="https://img.shields.io/badge/macOS-15%2B-blue?logo=apple&logoColor=white" alt="macOS 15+">
+  <img src="https://img.shields.io/badge/Swift-6.0-orange?logo=swift&logoColor=white" alt="Swift 6.0">
+  <img src="https://img.shields.io/badge/Apple%20Silicon-arm64-lightgrey?logo=apple&logoColor=white" alt="Apple Silicon">
+  <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT">
+</p>
+
 > **Note:** This project is vibe-coded with **DeepSeek V4.1 Flash** via **OpenCode**.
 
 A low-memory clipboard history for the macOS menu bar. Text, images, and files
@@ -31,12 +38,17 @@ macOS 15+.
   while paused.
 - **Click to paste** — clicking an entry writes it back to the system
   clipboard and closes the panel.
+- **Current clipboard** — a live strip shows what is on the clipboard right
+  now, marked when it is already in history.
 - **Favorites** — star entries and browse them in a separate tab.
-- **Hover preview** — a detail popover on hover, with a quick toggle in the
-  header.
+- **Hover preview** — a detail popover after a brief hover, with a quick
+  toggle in the header.
 - **Row styles** — detailed, compact, or dense.
 - **Panel height** — few, normal, or many rows visible.
 - **Color previews** — hex / `rgb()` / `hsl()` text shows a swatch.
+- **Invisible characters** — zero-width and other glyphless formatting
+  characters are shown as a `◌` placeholder, so a clip that is only invisible
+  characters no longer looks blank.
 - **Search history** — filter the list as you type; previews match instantly and
   longer text bodies are searched in the background. Can be turned off in
   Settings.
