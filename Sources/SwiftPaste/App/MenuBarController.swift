@@ -249,7 +249,16 @@ final class MenuBarController: NSObject, NSWindowDelegate {
 
     // MARK: - Detail popover (system positions / flips)
 
+    /// How long the pointer must rest on a row before its preview opens, so
+    /// sweeping across rows doesn't build a detail pane for every one.
+    private static let hoverPreviewDelay = Duration.milliseconds(150)
+    private var hoverTask: Task<Void, Never>?
+
     private func handleHoverItem(_ item: ClipboardItem?) {
+        // Any new hover cancels the pending preview from the previous row.
+        hoverTask?.cancel()
+        hoverTask = nil
+
         guard AppPreferences.shared.hoverPreviewEnabled else {
             closeDetailPopover()
             return
@@ -258,7 +267,14 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             closeDetailPopover()
             return
         }
-        showDetailPopover(for: item)
+        // Already showing this entry's preview.
+        if hoveredItemID == item.id, detailPopover?.isShown == true { return }
+
+        hoverTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.hoverPreviewDelay)
+            guard !Task.isCancelled, let self else { return }
+            self.showDetailPopover(for: item)
+        }
     }
 
     private func showDetailPopover(for item: ClipboardItem) {
@@ -300,6 +316,8 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     }
 
     private func closeDetailPopover() {
+        hoverTask?.cancel()
+        hoverTask = nil
         detailPopover?.performClose(nil)
         detailPopover = nil
         hoveredItemID = nil
