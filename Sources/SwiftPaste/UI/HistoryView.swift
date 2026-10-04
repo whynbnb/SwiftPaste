@@ -880,8 +880,10 @@ struct HistoryRow: View {
 
     /// A matched body snippet replaces the short preview when present.
     private func displayText(_ fallback: String) -> String {
-        guard item.type == .text, let searchSnippet, !searchSnippet.isEmpty else { return fallback }
-        return searchSnippet
+        if item.type == .text, let searchSnippet, !searchSnippet.isEmpty {
+            return ZeroWidth.visible(searchSnippet)
+        }
+        return ZeroWidth.visible(fallback)
     }
 
     /// Highlights every case-insensitive occurrence of the active search query.
@@ -1371,7 +1373,7 @@ struct ItemDetailPane: View {
                 VStack(spacing: 12) {
                     ColorSwatch(color: swatch, size: 132)
                     if let textBody {
-                        Text(textBody)
+                        Text(ZeroWidth.visible(textBody))
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
@@ -1381,7 +1383,7 @@ struct ItemDetailPane: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let textBody {
                 ThinScrollView {
-                    Text(textBody)
+                    Text(ZeroWidth.visible(textBody))
                         .font(.system(size: 12, design: .monospaced))
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
