@@ -9,7 +9,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     private let router = PanelRouter()
 
     private static var appVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.1"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.2"
     }
     private var panel: NSPanel?
     private var detailPopover: NSPopover?
