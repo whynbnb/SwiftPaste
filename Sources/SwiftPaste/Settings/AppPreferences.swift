@@ -85,6 +85,15 @@ final class AppPreferences: ObservableObject {
         didSet { AppSettings.searchEnabled = searchEnabled }
     }
 
+    /// Global shortcut; persisted and re-registered on change.
+    @Published var hotkey: Hotkey {
+        didSet {
+            AppSettings.hotkeyKeyCode = Int(hotkey.keyCode)
+            AppSettings.hotkeyModifiers = hotkey.modifiers
+            HotkeyManager.shared.applyFromSettings()
+        }
+    }
+
     /// System login-item status; only meaningful in the bundled Xcode build.
     @Published private(set) var launchAtLogin: LaunchAtLogin.Status = .unavailable
 
@@ -111,6 +120,7 @@ final class AppPreferences: ObservableObject {
         blacklistedApps = AppSettings.blacklistedApps
         recordSourceApp = AppSettings.recordSourceApp
         searchEnabled = AppSettings.searchEnabled
+        hotkey = Hotkey(keyCode: UInt32(AppSettings.hotkeyKeyCode), modifiers: AppSettings.hotkeyModifiers)
     }
 
     func bootstrap() {
@@ -130,6 +140,7 @@ final class AppPreferences: ObservableObject {
         blacklistedApps = AppSettings.blacklistedApps
         recordSourceApp = AppSettings.recordSourceApp
         searchEnabled = AppSettings.searchEnabled
+        hotkey = Hotkey(keyCode: UInt32(AppSettings.hotkeyKeyCode), modifiers: AppSettings.hotkeyModifiers)
         AppLog.shared.setEnabled(loggingEnabled)
         theme.apply()
         localizationRevision &+= 1

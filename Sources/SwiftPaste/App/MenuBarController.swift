@@ -208,6 +208,8 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     /// so those use the default `false`.
     func hidePanel(restoreFocus: Bool = false) {
         closeDetailPopover()
+        // Ensure an in-progress shortcut recording can't leave key handling off.
+        router.keyboardNavigationEnabled = true
         guard panel?.isVisible == true else {
             removeDismissMonitors()
             return

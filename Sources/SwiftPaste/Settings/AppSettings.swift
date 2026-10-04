@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import Carbon
 
 enum AppLanguage: String, CaseIterable, Identifiable {
     case system
@@ -81,6 +82,8 @@ enum AppSettings {
         static let blacklistedApps = "blacklistedApps"
         static let recordSourceApp = "recordSourceApp"
         static let searchEnabled = "searchEnabled"
+        static let hotkeyKeyCode = "hotkeyKeyCode"
+        static let hotkeyModifiers = "hotkeyModifiers"
     }
 
     static var recordingEnabled: Bool {
@@ -231,6 +234,26 @@ enum AppSettings {
             return defaults.bool(forKey: Key.searchEnabled)
         }
         set { defaults.set(newValue, forKey: Key.searchEnabled) }
+    }
+
+    /// Default global shortcut: ⌘⇧C.
+    static let defaultHotkeyKeyCode = 8
+    static let defaultHotkeyModifiers = UInt32(cmdKey | shiftKey)
+
+    static var hotkeyKeyCode: Int {
+        get {
+            if defaults.object(forKey: Key.hotkeyKeyCode) == nil { return defaultHotkeyKeyCode }
+            return defaults.integer(forKey: Key.hotkeyKeyCode)
+        }
+        set { defaults.set(newValue, forKey: Key.hotkeyKeyCode) }
+    }
+
+    static var hotkeyModifiers: UInt32 {
+        get {
+            if defaults.object(forKey: Key.hotkeyModifiers) == nil { return defaultHotkeyModifiers }
+            return UInt32(truncatingIfNeeded: defaults.integer(forKey: Key.hotkeyModifiers))
+        }
+        set { defaults.set(Int(newValue), forKey: Key.hotkeyModifiers) }
     }
 }
 

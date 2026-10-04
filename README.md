@@ -23,7 +23,8 @@ macOS 15+.
 - **Memory-first design** — the list holds only metadata; full text and images
   live on disk and are read on demand.
 - **Menu bar app** (`LSUIElement`) — no Dock icon.
-- **Global hotkey** `⌘⇧C` to toggle the panel (can be disabled).
+- **Global hotkey** to toggle the panel; record your own, defaults to `⌘⇧C`
+  (can be disabled).
 - **Keyboard navigation** — `↑`/`↓` to move, `Enter` to paste, and `⌘1`–`⌘9`
   to paste one of the first nine entries.
 - **Pause / resume recording** at any time; the menu bar icon shows a slash

@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
     @ObservedObject var store: ClipboardStore
     @ObservedObject var prefs: AppPreferences
+    var router: PanelRouter
     var onBack: () -> Void
     var onShowAbout: () -> Void
 
@@ -183,6 +184,23 @@ struct SettingsView: View {
             Divider().opacity(0.4)
 
             toggleRow(L10n.t("settings.hotkey"), isOn: $store.hotkeyEnabled)
+
+            Divider().opacity(0.4)
+
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.t("settings.hotkey_shortcut"))
+                        .font(.system(size: 12))
+                    Text(L10n.t("settings.hotkey_help"))
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                ShortcutRecorderView(prefs: prefs, router: router)
+                    .disabled(!store.hotkeyEnabled)
+                    .opacity(store.hotkeyEnabled ? 1 : 0.4)
+            }
 
             if LaunchAtLogin.isSupported {
                 Divider().opacity(0.4)
@@ -564,6 +582,143 @@ struct SettingsView: View {
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
+        }
+    }
+}
+
+/// Records a global shortcut. While recording it captures key-down events and
+/// validates the combination before committing it to preferences.
+@MainActor
+final class ShortcutRecorderModel: ObservableObject {
+    @Published private(set) var isRecording = false
+    @Published var errorText: String?
+
+    /// Called with a validated shortcut; the view persists it.
+    var onCommit: ((Hotkey) -> Void)?
+
+    private var monitor: Any?
+    private weak var router: PanelRouter?
+
+    func toggle(router: PanelRouter) {
+        if isRecording { stop() } else { start(router: router) }
+    }
+
+    func start(router: PanelRouter) {
+        guard !isRecording else { return }
+        self.router = router
+        errorText = nil
+        isRecording = true
+        // Suspend the active global hotkey so pressing it (or a combo it
+        // shadows) is captured by the recorder instead of firing.
+        HotkeyManager.shared.unregister()
+        // Let the panel's key monitor pass events through to us (Esc included).
+        router.keyboardNavigationEnabled = false
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            return self.handle(event)
+        }
+    }
+
+    func stop() {
+        guard isRecording else { return }
+        isRecording = false
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+        router?.keyboardNavigationEnabled = true
+        router = nil
+        // Restore the (possibly newly committed) hotkey.
+        HotkeyManager.shared.applyFromSettings()
+    }
+
+    private func handle(_ event: NSEvent) -> NSEvent? {
+        if event.keyCode == 53 { // Esc cancels recording
+            stop()
+            return nil
+        }
+        guard !event.isARepeat else { return nil }
+
+        let hotkey = Hotkey(
+            keyCode: UInt32(event.keyCode),
+            modifiers: Hotkey.carbonModifiers(from: event.modifierFlags)
+        )
+        switch hotkey.validate() {
+        case .ok:
+            onCommit?(hotkey)
+            stop()
+        case .needsModifier:
+            errorText = L10n.t("settings.hotkey_need_modifier")
+        case .reserved(let name):
+            errorText = L10n.format("settings.hotkey_reserved", name)
+        }
+        return nil
+    }
+}
+
+/// A button that shows the current shortcut and records a new one when clicked.
+struct ShortcutRecorderView: View {
+    @ObservedObject var prefs: AppPreferences
+    let router: PanelRouter
+
+    @StateObject private var model = ShortcutRecorderModel()
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 3) {
+            HStack(spacing: 6) {
+                Button {
+                    model.stop()
+                    prefs.hotkey = .default
+                } label: {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                        .background(Color.primary.opacity(0.06), in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(prefs.hotkey == .default)
+                .opacity(prefs.hotkey == .default ? 0.35 : 1)
+                .help(L10n.t("settings.hotkey_reset"))
+
+                Button {
+                    model.toggle(router: router)
+                } label: {
+                    Text(model.isRecording ? L10n.t("settings.hotkey_recording") : HotkeyDisplay.string(prefs.hotkey))
+                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                        .frame(minWidth: 78)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(Color.primary.opacity(model.isRecording ? 0.14 : 0.07))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(
+                                    model.isRecording ? Color.accentColor : Color.primary.opacity(0.12),
+                                    lineWidth: 0.5
+                                )
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            if let error = model.errorText {
+                Text(error)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.red)
+                    .multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .onAppear { model.onCommit = { prefs.hotkey = $0 } }
+        .onDisappear { model.stop() }
+        .onChange(of: router.presentationCount) { _, _ in model.stop() }
+        .onChange(of: router.keyboardNavigationEnabled) { _, enabled in
+            if enabled { model.stop() }
         }
     }
 }

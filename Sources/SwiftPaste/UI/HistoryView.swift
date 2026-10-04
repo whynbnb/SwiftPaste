@@ -108,7 +108,7 @@ struct HistoryRootView: View {
         Group {
             switch router.route {
             case .settings:
-                SettingsView(store: store, prefs: prefs, onBack: {
+                SettingsView(store: store, prefs: prefs, router: router, onBack: {
                     router.route = .main
                 }, onShowAbout: {
                     router.route = .about
@@ -790,7 +790,7 @@ struct HistoryRootView: View {
     private var footer: some View {
         HStack(spacing: 12) {
             Toggle(isOn: $store.hotkeyEnabled) {
-                Text(L10n.t("hotkey.toggle"))
+                Text(L10n.format("hotkey.toggle", HotkeyDisplay.string(prefs.hotkey)))
                     .font(.system(size: 10))
             }
             .toggleStyle(.checkbox)
