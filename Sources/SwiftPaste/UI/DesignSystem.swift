@@ -45,8 +45,20 @@ enum Palette {
 /// evicts under memory pressure.
 @MainActor
 enum AppInfo {
-    private static let iconCache = NSCache<NSString, NSImage>()
-    private static let nameCache = NSCache<NSString, NSString>()
+    // Icons are only ever drawn at ≤32 pt, but `NSWorkspace` hands back full
+    // multi-representation app icons (hundreds of px). Store a small raster and
+    // cap the cache so a long session with many source apps stays bounded.
+    private static let iconCache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 64
+        cache.totalCostLimit = 2 * 1024 * 1024
+        return cache
+    }()
+    private static let nameCache: NSCache<NSString, NSString> = {
+        let cache = NSCache<NSString, NSString>()
+        cache.countLimit = 128
+        return cache
+    }()
 
     static func icon(forBundleID bundleID: String) -> NSImage? {
         let key = bundleID as NSString
@@ -54,9 +66,38 @@ enum AppInfo {
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
             return nil
         }
-        let icon = NSWorkspace.shared.icon(forFile: url.path)
-        iconCache.setObject(icon, forKey: key)
+        let full = NSWorkspace.shared.icon(forFile: url.path)
+        let icon = Self.rasterized(full, pixels: 64) ?? full
+        iconCache.setObject(icon, forKey: key, cost: 64 * 64 * 4)
         return icon
+    }
+
+    /// Redraws an image into a small bitmap so the original's large
+    /// representations can be released.
+    private static func rasterized(_ image: NSImage, pixels: Int) -> NSImage? {
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: pixels,
+            pixelsHigh: pixels,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else { return nil }
+        let size = NSSize(width: pixels, height: pixels)
+        rep.size = size
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        guard let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        NSGraphicsContext.current = context
+        context.imageInterpolation = .high
+        image.draw(in: NSRect(origin: .zero, size: size), from: .zero, operation: .copy, fraction: 1)
+        let out = NSImage(size: size)
+        out.addRepresentation(rep)
+        return out
     }
 
     static func name(forBundleID bundleID: String) -> String {
