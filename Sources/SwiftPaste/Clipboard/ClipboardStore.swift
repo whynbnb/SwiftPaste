@@ -52,6 +52,9 @@ final class ClipboardStore: ObservableObject {
     private var clipboardClearTask: Task<Void, Never>?
     /// Change count when the clear was scheduled, so a newer copy isn't wiped.
     private var clipboardClearChangeCount: Int?
+    /// Monotonic token used to discard captures that finish after a newer
+    /// change or a forced refresh.
+    private var captureGeneration: UInt = 0
 
     private init() {}
 
@@ -68,10 +71,6 @@ final class ClipboardStore: ObservableObject {
 
     func isFavorite(_ item: ClipboardItem) -> Bool {
         favoriteHashes.contains(item.contentHash)
-    }
-
-    func isFavoriteHash(_ hash: String) -> Bool {
-        favoriteHashes.contains(hash)
     }
 
     /// Toggle favorite. Stores a disk-backed metadata copy; heavy body never stays in RAM.
@@ -295,12 +294,46 @@ final class ClipboardStore: ObservableObject {
 
     // MARK: - Capture
 
-    func captureFromPasteboard(_ pasteboard: NSPasteboard) {
-        refreshFromPasteboard(pasteboard, force: false)
+    private struct CaptureContext {
+        let sourceBundleID: String?
     }
 
-    private func refreshFromPasteboard(_ pasteboard: NSPasteboard, force: Bool, record: Bool = true) {
-        if isWritingPasteboard && !force { return }
+    func captureFromPasteboard(_ pasteboard: NSPasteboard) {
+        captureGeneration &+= 1
+        let generation = captureGeneration
+        guard let context = prepareCapture(pasteboard, force: false) else { return }
+
+        let changeCount = pasteboard.changeCount
+        let snapshot = Self.makeSnapshot(from: pasteboard)
+        guard pasteboard.changeCount == changeCount else { return }
+        guard snapshot.kind != nil else {
+            handleNoDraft(pasteboardIsEmpty: snapshot.pasteboardIsEmpty)
+            return
+        }
+
+        Task { @MainActor [weak self] in
+            let draft = await Task.detached(priority: .userInitiated) {
+                Self.process(snapshot)
+            }.value
+            guard let self,
+                  generation == self.captureGeneration,
+                  NSPasteboard.general.changeCount == changeCount else { return }
+            guard let draft else {
+                self.handleNoDraft(pasteboardIsEmpty: snapshot.pasteboardIsEmpty)
+                return
+            }
+            self.applyDraft(
+                draft,
+                force: false,
+                sourceBundleID: context.sourceBundleID
+            )
+        }
+    }
+
+    /// Runs the pasteboard privacy checks and schedules auto-clear. Returns nil
+    /// when this change should be ignored.
+    private func prepareCapture(_ pasteboard: NSPasteboard, force: Bool) -> CaptureContext? {
+        if isWritingPasteboard && !force { return nil }
 
         // Schedule before any privacy/format filtering: the auto-clear setting
         // applies to every clipboard change, including content we don't record.
@@ -310,7 +343,7 @@ final class ClipboardStore: ObservableObject {
         // (password managers, secure fields) and content from excluded apps.
         if AppSettings.ignoreConcealed, Self.containsPrivateTypes(pasteboard) {
             AppLog.shared.log("skipped transient/concealed pasteboard content")
-            return
+            return nil
         }
         // The app that made this copy, when this is a real capture event.
         let frontmostBundleID: String? = {
@@ -323,22 +356,48 @@ final class ClipboardStore: ObservableObject {
 
         if let frontmostBundleID, AppSettings.blacklistedApps.contains(frontmostBundleID) {
             AppLog.shared.log("skipped blacklisted app \(frontmostBundleID)")
-            return
+            return nil
         }
 
-        let sourceBundleID = AppSettings.recordSourceApp ? frontmostBundleID : nil
+        return CaptureContext(
+            sourceBundleID: AppSettings.recordSourceApp ? frontmostBundleID : nil
+        )
+    }
 
-        guard let draft = makeDraft(from: pasteboard) else {
-            currentClipboard = nil
-            currentExistsInHistory = false
-            // Keep a pending clear for unreadable content; cancel only when
-            // the pasteboard is genuinely empty.
-            if pasteboard.types?.isEmpty ?? true {
-                cancelScheduledClipboardClear()
-            }
+    private func refreshFromPasteboard(_ pasteboard: NSPasteboard, force: Bool, record: Bool = true) {
+        // Invalidate any capture still running on a background queue.
+        captureGeneration &+= 1
+        guard let context = prepareCapture(pasteboard, force: force) else { return }
+
+        let snapshot = Self.makeSnapshot(from: pasteboard)
+        guard let draft = Self.process(snapshot) else {
+            handleNoDraft(pasteboardIsEmpty: snapshot.pasteboardIsEmpty)
             return
         }
+        applyDraft(
+            draft,
+            force: force,
+            record: record,
+            sourceBundleID: context.sourceBundleID
+        )
+    }
 
+    private func handleNoDraft(pasteboardIsEmpty: Bool) {
+        currentClipboard = nil
+        currentExistsInHistory = false
+        // Keep a pending clear for unreadable content; cancel only when the
+        // pasteboard is genuinely empty.
+        if pasteboardIsEmpty {
+            cancelScheduledClipboardClear()
+        }
+    }
+
+    private func applyDraft(
+        _ draft: Draft,
+        force: Bool,
+        record: Bool = true,
+        sourceBundleID: String?
+    ) {
         if let existing = items.first(where: { $0.contentHash == draft.contentHash }) {
             // A real re-copy bumps the known entry to the top with a fresh time;
             // forced refreshes (launch, our own paste) leave the order alone.
@@ -357,7 +416,6 @@ final class ClipboardStore: ObservableObject {
                 currentClipboard = existing
             }
             currentExistsInHistory = true
-            discardDraftPayload(draft)
             // The live strip now shows the history entry; any paused-mode
             // temp payload is no longer referenced.
             clearEphemeralCurrent()
@@ -449,9 +507,9 @@ final class ClipboardStore: ObservableObject {
         return types.contains { privatePasteboardTypes.contains($0) }
     }
 
-    // MARK: - Draft (parse pasteboard; may write temp payload for images)
+    // MARK: - Draft (parse pasteboard; expensive work runs off the main actor)
 
-    private struct Draft {
+    private struct Draft: Sendable {
         let type: ClipboardContentType
         let preview: String
         let contentHash: String
@@ -465,15 +523,77 @@ final class ClipboardStore: ObservableObject {
         let pendingImageType: UTType?
     }
 
-    private func makeDraft(from pasteboard: NSPasteboard) -> Draft? {
-        if let draft = makeFileDraft(from: pasteboard) { return draft }
-        if let draft = makeImageDraft(from: pasteboard) { return draft }
-        if let draft = makeTextDraft(from: pasteboard) { return draft }
-        return nil
+    /// A thread-safe copy of the pasteboard's payload. Building this only does
+    /// cheap representation lookups; hashing, transcode, and line counting run
+    /// on a background task.
+    private struct PasteboardSnapshot: Sendable {
+        enum Kind: Sendable {
+            case file([String])
+            case image(Data, UTType)
+            case text(String)
+        }
+
+        let kind: Kind?
+        let pasteboardIsEmpty: Bool
     }
 
-    private func makeTextDraft(from pasteboard: NSPasteboard) -> Draft? {
-        guard let raw = pasteboard.string(forType: .string), !raw.isEmpty else { return nil }
+    private nonisolated static func makeSnapshot(from pasteboard: NSPasteboard) -> PasteboardSnapshot {
+        let isEmpty = pasteboard.types?.isEmpty ?? true
+
+        if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [
+            .urlReadingFileURLsOnly: true
+        ]) as? [URL], !urls.isEmpty {
+            return PasteboardSnapshot(
+                kind: .file(urls.map(\.path)),
+                pasteboardIsEmpty: false
+            )
+        }
+
+        var imageData: Data?
+        var imageType: UTType?
+        // Prefer an already-encoded PNG when the source offers both: a TIFF
+        // representation of a full-screen shot can be hundreds of MB, while the
+        // PNG is a fraction of that, and it needs no transcode.
+        if let png = pasteboard.data(forType: .png), !png.isEmpty {
+            imageData = png
+            imageType = .png
+        } else if let tiff = pasteboard.data(forType: .tiff), !tiff.isEmpty {
+            imageData = tiff
+            imageType = .tiff
+        } else if let img = NSImage(pasteboard: pasteboard),
+                  let tiff = img.tiffRepresentation {
+            imageData = tiff
+            imageType = .tiff
+        }
+        if let imageData, let imageType {
+            return PasteboardSnapshot(
+                kind: .image(imageData, imageType),
+                pasteboardIsEmpty: false
+            )
+        }
+
+        if let text = pasteboard.string(forType: .string), !text.isEmpty {
+            return PasteboardSnapshot(kind: .text(text), pasteboardIsEmpty: false)
+        }
+
+        return PasteboardSnapshot(kind: nil, pasteboardIsEmpty: isEmpty)
+    }
+
+    private nonisolated static func process(_ snapshot: PasteboardSnapshot) -> Draft? {
+        switch snapshot.kind {
+        case .file(let paths):
+            return makeFileDraft(paths)
+        case .image(let data, let type):
+            return makeImageDraft(data, inputType: type)
+        case .text(let text):
+            return makeTextDraft(text)
+        case nil:
+            return nil
+        }
+    }
+
+    private nonisolated static func makeTextDraft(_ raw: String) -> Draft? {
+        guard !raw.isEmpty else { return nil }
         return Draft(
             type: .text,
             preview: Self.makePreview(raw, limit: 80),
@@ -488,26 +608,8 @@ final class ClipboardStore: ObservableObject {
         )
     }
 
-    private func makeImageDraft(from pasteboard: NSPasteboard) -> Draft? {
-        let raw: Data?
-        let inputType: UTType
-        // Prefer an already-encoded PNG when the source offers both: a TIFF
-        // representation of a full-screen shot can be hundreds of MB, while the
-        // PNG is a fraction of that, and it needs no transcode.
-        if let png = pasteboard.data(forType: .png), !png.isEmpty {
-            raw = png
-            inputType = .png
-        } else if let tiff = pasteboard.data(forType: .tiff), !tiff.isEmpty {
-            raw = tiff
-            inputType = .tiff
-        } else if let img = NSImage(pasteboard: pasteboard),
-                  let tiff = img.tiffRepresentation {
-            raw = tiff
-            inputType = .tiff
-        } else {
-            return nil
-        }
-        guard let raw, !raw.isEmpty else { return nil }
+    private nonisolated static func makeImageDraft(_ raw: Data, inputType: UTType) -> Draft? {
+        guard !raw.isEmpty else { return nil }
 
         // Transcode straight to PNG with ImageIO: no NSImage/TIFF round-trip, so
         // large screenshots don't briefly hold several full-size copies.
@@ -536,13 +638,10 @@ final class ClipboardStore: ObservableObject {
         )
     }
 
-    private func makeFileDraft(from pasteboard: NSPasteboard) -> Draft? {
-        guard let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [
-            .urlReadingFileURLsOnly: true
-        ]) as? [URL], !urls.isEmpty else { return nil }
+    private nonisolated static func makeFileDraft(_ paths: [String]) -> Draft? {
+        guard !paths.isEmpty else { return nil }
 
-        let paths = urls.map(\.path)
-        let names = urls.map(\.lastPathComponent)
+        let names = paths.map { URL(fileURLWithPath: $0).lastPathComponent }
         let preview: String
         if names.count == 1 {
             preview = names[0]
@@ -607,14 +706,9 @@ final class ClipboardStore: ObservableObject {
         )
     }
 
-    private func discardDraftPayload(_ draft: Draft) {
-        // Nothing on disk yet — drafts only hold RAM briefly.
-        _ = draft
-    }
-
     /// Converts pasteboard image bytes to PNG via ImageIO, returning the bytes
     /// to store plus the pixel size. An incoming PNG is kept as-is.
-    private static func encodeImage(
+    private nonisolated static func encodeImage(
         _ data: Data,
         inputType: UTType
     ) -> (data: Data, utType: UTType, width: Int?, height: Int?) {
@@ -642,7 +736,7 @@ final class ClipboardStore: ObservableObject {
     }
 
     /// Reads only the pixel dimensions from an image source, without decoding it.
-    private static func pixelSize(of source: CGImageSource) -> (width: Int?, height: Int?) {
+    private nonisolated static func pixelSize(of source: CGImageSource) -> (width: Int?, height: Int?) {
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
         let width = (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue
         let height = (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue
@@ -1015,7 +1109,7 @@ final class ClipboardStore: ObservableObject {
         storage.payloadExists(relativePath: item.payloadRelativePath)
     }
 
-    private static func makePreview(_ text: String, limit: Int) -> String {
+    private nonisolated static func makePreview(_ text: String, limit: Int) -> String {
         // Only a bounded head is ever needed. Normalizing the whole clip would
         // copy it several times, which is costly for large text pastes.
         var start = text.startIndex
@@ -1036,7 +1130,7 @@ final class ClipboardStore: ObservableObject {
 
     /// Counts lines without splitting the string into an array of substrings
     /// (which would duplicate a large clip's storage just for an icon hint).
-    private static func lineCount(of text: String) -> Int {
+    private nonisolated static func lineCount(of text: String) -> Int {
         var count = 1
         var previousValue: UInt32?
         for scalar in text.unicodeScalars {

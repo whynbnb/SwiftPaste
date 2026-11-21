@@ -36,7 +36,6 @@ enum RowQuickAction {
     case openFile(String)
     case revealFiles([String])
     case searchWeb(String)
-    case saveText(String, suggestedName: String)
     case saveFile(source: URL, suggestedName: String)
     case recognizeText(ClipboardItem)
     case copyToPasteboard(String)
@@ -158,6 +157,8 @@ struct HistoryRootView: View {
     @State private var deepSnippets: [UUID: String] = [:]
     /// Pending file-paste problem shown as an alert.
     @State private var filePasteIssue: FilePasteIssue?
+    @State private var confirmClearHistory = false
+    @State private var confirmClearFavorites = false
     /// Image whose text is currently being recognized (nil when idle).
     @State private var recognizingTextID: UUID?
     /// Becomes true when recognition is taking long enough to be worth a hint
@@ -243,6 +244,28 @@ struct HistoryRootView: View {
             // Let the alert own Return/arrow keys while it's visible.
             router.keyboardNavigationEnabled = !presented
         }
+        .alert(
+            L10n.t("settings.clear_history_confirm_title"),
+            isPresented: $confirmClearHistory
+        ) {
+            Button(L10n.t("action.cancel"), role: .cancel) {}
+            Button(L10n.t("action.confirm"), role: .destructive) {
+                store.clearAll()
+            }
+        } message: {
+            Text(L10n.t("settings.clear_history_confirm_message"))
+        }
+        .alert(
+            L10n.t("settings.clear_favorites_confirm_title"),
+            isPresented: $confirmClearFavorites
+        ) {
+            Button(L10n.t("action.cancel"), role: .cancel) {}
+            Button(L10n.t("action.confirm"), role: .destructive) {
+                store.clearFavorites()
+            }
+        } message: {
+            Text(L10n.t("settings.clear_favorites_confirm_message"))
+        }
     }
 
     /// Pastes an entry, but asks first when a file clip is missing originals.
@@ -291,6 +314,8 @@ struct HistoryRootView: View {
             typeFilter = nil
             keyboardSelectionID = nil
             filePasteIssue = nil
+            confirmClearHistory = false
+            confirmClearFavorites = false
             router.keyboardNavigationEnabled = true
         }
         .onChange(of: selectedTab) { _, _ in
@@ -401,6 +426,20 @@ struct HistoryRootView: View {
         invalidCount = store.invalidItemCount()
     }
 
+    private func requestClearHistory() {
+        hoveredItemID = nil
+        keyboardSelectionID = nil
+        onHoverItem?(nil)
+        confirmClearHistory = true
+    }
+
+    private func requestClearFavorites() {
+        hoveredItemID = nil
+        keyboardSelectionID = nil
+        onHoverItem?(nil)
+        confirmClearFavorites = true
+    }
+
     /// Transforms a text entry into a new top entry and copies it, keeping the
     /// panel open so the result is visible.
     private func performTransform(_ item: ClipboardItem, _ transform: TextTransform) {
@@ -475,10 +514,6 @@ struct HistoryRootView: View {
                       customTemplate: prefs.searchEngineTemplate
                   ) else { return }
             NSWorkspace.shared.open(url)
-        case .saveText(let text, let name):
-            presentSavePanel(name: name, allowedType: .plainText) { url in
-                try? text.write(to: url, atomically: true, encoding: .utf8)
-            }
         case .saveFile(let source, let name):
             presentSavePanel(name: name, allowedType: nil) { url in
                 copyFileReplacingDestination(from: source, to: url)
@@ -1060,9 +1095,7 @@ struct HistoryRootView: View {
 
             if prefs.favoritesEnabled && selectedTab == .favorites {
                 Button(L10n.t("action.clear_favorites")) {
-                    hoveredItemID = nil
-                    onHoverItem?(nil)
-                    store.clearFavorites()
+                    requestClearFavorites()
                 }
                 .font(.system(size: 11))
                 .buttonStyle(.plain)
@@ -1070,9 +1103,7 @@ struct HistoryRootView: View {
                 .disabled(store.favorites.isEmpty)
             } else {
                 Button(L10n.t("action.clear")) {
-                    hoveredItemID = nil
-                    onHoverItem?(nil)
-                    store.clearAll()
+                    requestClearHistory()
                 }
                 .font(.system(size: 11))
                 .buttonStyle(.plain)
@@ -1247,8 +1278,13 @@ struct HistoryRow: View {
                     }
                 }
                 Button(L10n.t("action.export_text")) {
-                    let text = store.loadFullText(for: item) ?? item.preview
-                    onQuickAction(.saveText(text, suggestedName: suggestedTextFileName(for: item)))
+                    presentSavePanel(
+                        name: suggestedTextFileName(for: item),
+                        allowedType: .plainText
+                    ) { url in
+                        let text = store.loadFullText(for: item) ?? item.preview
+                        try? text.write(to: url, atomically: true, encoding: .utf8)
+                    }
                 }
             }
             if let imageURL = imageExportURL(for: item) {
@@ -1947,10 +1983,11 @@ struct ItemDetailPane: View {
     }
 
     private func exportText() {
-        // `textBody` is only a bounded preview, so always reload the full body
-        // when exporting from the hover pane.
-        let text = store.loadFullText(for: item) ?? textBody ?? item.preview
         presentSavePanel(name: suggestedTextFileName(for: item), allowedType: .plainText) { url in
+            // `textBody` is only a bounded preview, so always reload the full
+            // body. Load it after the user picks a destination so cancelling
+            // the panel doesn't read a large clip.
+            let text = store.loadFullText(for: item) ?? textBody ?? item.preview
             try? text.write(to: url, atomically: true, encoding: .utf8)
         }
     }

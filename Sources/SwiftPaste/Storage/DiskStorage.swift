@@ -192,12 +192,6 @@ final class DiskStorage: @unchecked Sendable {
         return String(decoding: data, as: UTF8.self)
     }
 
-    /// Loads image only when needed for paste/preview; caller should release promptly.
-    func readImage(relativePath: String) -> NSImage? {
-        let url = absoluteURL(for: relativePath)
-        return NSImage(contentsOf: url)
-    }
-
     /// Downsample via ImageIO — reliable for TIFF/PNG from pasteboard; keeps RAM low.
     func readDownsampledImage(relativePath: String, maxPixel: CGFloat) -> NSImage? {
         let url = absoluteURL(for: relativePath)

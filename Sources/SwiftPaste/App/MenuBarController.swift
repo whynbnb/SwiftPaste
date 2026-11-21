@@ -581,6 +581,13 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     }
 
     @objc private func clearHistory() {
+        let alert = NSAlert()
+        alert.messageText = L10n.t("settings.clear_history_confirm_title")
+        alert.informativeText = L10n.t("settings.clear_history_confirm_message")
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: L10n.t("action.cancel"))
+        alert.addButton(withTitle: L10n.t("action.confirm"))
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
         store.clearAll()
     }
 

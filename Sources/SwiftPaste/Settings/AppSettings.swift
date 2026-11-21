@@ -71,7 +71,6 @@ enum AppSettings {
         static let favoritesEnabled = "favoritesEnabled"
         static let hoverPreviewEnabled = "hoverPreviewEnabled"
         static let maxItems = "maxItems"
-        static let largeTextThreshold = "largeTextThreshold"
         static let language = "appLanguage"
         static let theme = "appTheme"
         static let panelDensity = "panelDensity"
@@ -142,14 +141,6 @@ enum AppSettings {
             return v > 0 ? v : 50
         }
         set { defaults.set(newValue, forKey: Key.maxItems) }
-    }
-
-    static var largeTextThreshold: Int {
-        get {
-            let v = defaults.integer(forKey: Key.largeTextThreshold)
-            return v > 0 ? v : 256
-        }
-        set { defaults.set(newValue, forKey: Key.largeTextThreshold) }
     }
 
     static var language: AppLanguage {
