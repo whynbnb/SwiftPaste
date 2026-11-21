@@ -39,6 +39,8 @@ enum RowQuickAction {
     case saveText(String, suggestedName: String)
     case saveFile(source: URL, suggestedName: String)
     case recognizeText(ClipboardItem)
+    case copyToPasteboard(String)
+    case openInPreview(URL)
 }
 
 /// Returns a web URL when `text` is a single http(s) link.
@@ -67,6 +69,35 @@ func imageExportURL(for item: ClipboardItem) -> URL? {
     guard item.type == .image, let rel = item.payloadRelativePath else { return nil }
     let url = DiskStorage.shared.absoluteURL(for: rel)
     return FileManager.default.fileExists(atPath: url.path) ? url : nil
+}
+
+/// Newline-joined full paths for a file clip.
+func filePathsText(for item: ClipboardItem) -> String {
+    item.filePaths.joined(separator: "\n")
+}
+
+/// Newline-joined file names for a file clip.
+func fileNamesText(for item: ClipboardItem) -> String {
+    item.filePaths
+        .map { URL(fileURLWithPath: $0).lastPathComponent }
+        .joined(separator: "\n")
+}
+
+/// Opens an image with Preview when available, falling back to the default app.
+@MainActor
+func openInPreview(_ url: URL) {
+    if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Preview") {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.addsToRecentItems = false
+        NSWorkspace.shared.open(
+            [url],
+            withApplicationAt: appURL,
+            configuration: configuration,
+            completionHandler: nil
+        )
+    } else {
+        NSWorkspace.shared.open(url)
+    }
 }
 
 /// Presents a save panel and writes the chosen file.
@@ -420,6 +451,10 @@ struct HistoryRootView: View {
             }
         case .recognizeText(let item):
             extractText(from: item)
+        case .copyToPasteboard(let text):
+            store.copyText(text)
+        case .openInPreview(let url):
+            openInPreview(url)
         }
     }
 
@@ -1139,8 +1174,16 @@ struct HistoryRow: View {
                 if !files.isEmpty {
                     Button(L10n.t("action.reveal_in_finder")) { onQuickAction(.revealFiles(files)) }
                 }
+                if !item.filePaths.isEmpty {
+                    Button(L10n.t("action.copy_path")) {
+                        onQuickAction(.copyToPasteboard(filePathsText(for: item)))
+                    }
+                    Button(L10n.t("action.copy_name")) {
+                        onQuickAction(.copyToPasteboard(fileNamesText(for: item)))
+                    }
+                }
             }
-            if linkURL != nil || (item.type == .file && !existingFilePaths.isEmpty) {
+            if linkURL != nil || (item.type == .file && !item.filePaths.isEmpty) {
                 Divider()
             }
             if item.type == .text {
@@ -1162,6 +1205,9 @@ struct HistoryRow: View {
                 }
             }
             if let imageURL = imageExportURL(for: item) {
+                Button(L10n.t("action.open_in_preview")) {
+                    onQuickAction(.openInPreview(imageURL))
+                }
                 Button(L10n.t("action.extract_text")) {
                     onQuickAction(.recognizeText(item))
                 }
@@ -1652,8 +1698,14 @@ struct ItemDetailPane: View {
                     NSWorkspace.shared.activateFileViewerSelecting(files.map { URL(fileURLWithPath: $0) })
                 }
             }
+            if !item.filePaths.isEmpty {
+                fileCopyMenu
+            }
         }
-        if item.type == .image, imageExportURL(for: item) != nil {
+        if item.type == .image, let imageURL = imageExportURL(for: item) {
+            actionButton("eye", help: L10n.t("action.open_in_preview")) {
+                openInPreview(imageURL)
+            }
             if isExtractingText {
                 ProgressView()
                     .controlSize(.small)
@@ -1766,6 +1818,30 @@ struct ItemDetailPane: View {
         .background(Color.primary.opacity(0.06), in: Circle())
         .contentShape(Circle())
         .help(L10n.t("action.transform"))
+    }
+
+    /// Copy the original file path(s) or just the file name(s).
+    private var fileCopyMenu: some View {
+        Menu {
+            Button(L10n.t("action.copy_path")) {
+                store.copyText(filePathsText(for: item))
+            }
+            Button(L10n.t("action.copy_name")) {
+                store.copyText(fileNamesText(for: item))
+            }
+        } label: {
+            Image(systemName: "doc.on.doc")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 24, height: 24)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .frame(width: 24, height: 24)
+        .background(Color.primary.opacity(0.06), in: Circle())
+        .contentShape(Circle())
+        .help(L10n.t("action.copy_path"))
     }
 
     private var linkURL: URL? {

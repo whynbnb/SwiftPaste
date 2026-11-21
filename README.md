@@ -38,6 +38,8 @@ macOS 15+.
   resumes automatically. The menu bar icon shows a slash while paused.
 - **Click to paste** — clicking an entry writes it back to the system
   clipboard and closes the panel.
+- **Quick actions** — open files or links, reveal in Finder, copy a file's
+  path or name, open images in Preview, and export text or images.
 - **Current clipboard** — a live strip shows what is on the clipboard right
   now, marked when it is already in history.
 - **Favorites** — star entries and browse them in a separate tab.

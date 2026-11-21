@@ -571,6 +571,15 @@ final class ClipboardStore: ObservableObject {
         return item.filePaths.filter { !storage.fileExists(atAbsolutePath: $0) }
     }
 
+    /// Puts plain text on the system pasteboard. The monitor records it like a
+    /// normal copy, so it follows the recording and auto-clear settings.
+    func copyText(_ text: String) {
+        guard !text.isEmpty else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+    }
+
     /// Writes an item back to the system pasteboard. File clips whose original
     /// files are gone are skipped; returns whether anything was written.
     @discardableResult
