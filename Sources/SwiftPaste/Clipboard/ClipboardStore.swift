@@ -631,6 +631,14 @@ final class ClipboardStore: ObservableObject {
         return await ImageTextRecognizer.text(fromImageAt: storage.absoluteURL(for: rel))
     }
 
+    /// Runs on-demand OCR and, when it finds text, adds it as the newest entry
+    /// and copies it to the pasteboard.
+    @discardableResult
+    func extractText(from item: ClipboardItem) async -> ClipboardItem? {
+        guard let text = await recognizeText(in: item) else { return nil }
+        return addExtractedText(text)
+    }
+
     /// Adds text extracted from an image as the newest entry and copies it to
     /// the pasteboard, matching the behavior of text transforms.
     @discardableResult

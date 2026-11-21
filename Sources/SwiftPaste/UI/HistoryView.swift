@@ -351,12 +351,12 @@ struct HistoryRootView: View {
             isSlowRecognition = true
         }
         Task { @MainActor in
-            let text = await store.recognizeText(in: item)
+            let newItem = await store.extractText(from: item)
             slowRecognitionTask?.cancel()
             slowRecognitionTask = nil
             isSlowRecognition = false
             recognizingTextID = nil
-            guard let text, let newItem = store.addExtractedText(text) else {
+            guard let newItem else {
                 showRecognitionNotice(L10n.t("action.extract_text_failed"))
                 return
             }
@@ -1389,8 +1389,10 @@ struct HistoryRow: View {
 struct ItemDetailPane: View {
     let item: ClipboardItem
     @ObservedObject var store: ClipboardStore
-    /// Called after a transform is applied, so the host can close the popover.
-    var onTransform: (() -> Void)? = nil
+    /// Called with this preview's item id after an action makes it stale
+    /// (transform, OCR, delete), so the host can close the popover only if it
+    /// still shows the same item.
+    var onClose: ((UUID) -> Void)? = nil
     @ObservedObject private var prefs = AppPreferences.shared
 
     @State private var textBody: String?
@@ -1401,6 +1403,9 @@ struct ItemDetailPane: View {
     /// For file clips: paths that are gone, and those still present.
     @State private var missingPaths: Set<String> = []
     @State private var existingPaths: [String] = []
+    /// Image OCR progress and inline failure notice.
+    @State private var isExtractingText = false
+    @State private var extractionNotice: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -1424,11 +1429,6 @@ struct ItemDetailPane: View {
                 Spacer()
                 HStack(spacing: 6) {
                     actionButtons
-                    if AppPreferences.shared.favoritesEnabled, store.isFavorite(item) {
-                        Image(systemName: "star.fill")
-                            .foregroundStyle(.yellow)
-                            .font(.system(size: 11))
-                    }
                 }
             }
 
@@ -1437,10 +1437,23 @@ struct ItemDetailPane: View {
                 .insetSurface(cornerRadius: 12, opacity: 0.05)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
-            Text(metaText)
-                .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
-                .lineLimit(2)
+            HStack(alignment: .center, spacing: 6) {
+                Text(extractionNotice ?? metaText)
+                    .font(.system(size: 10))
+                    .foregroundStyle(
+                        extractionNotice == nil
+                            ? AnyShapeStyle(.tertiary)
+                            : AnyShapeStyle(Color.orange)
+                    )
+                    .lineLimit(2)
+                Spacer(minLength: 4)
+                if prefs.favoritesEnabled {
+                    favoriteButton
+                }
+                if isInHistory {
+                    deleteButton
+                }
+            }
         }
         .padding(14)
         .frame(width: PanelMetrics.detailWidth, height: PanelMetrics.detailHeight)
@@ -1527,7 +1540,7 @@ struct ItemDetailPane: View {
     }
 
     /// Actions shown in the preview header: open link/file, reveal in Finder,
-    /// search the web, and transform text.
+    /// extract image text, search the web, and transform text.
     @ViewBuilder
     private var actionButtons: some View {
         if let linkURL {
@@ -1549,6 +1562,15 @@ struct ItemDetailPane: View {
             }
         }
         if item.type == .image, imageExportURL(for: item) != nil {
+            if isExtractingText {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(width: 24, height: 24)
+            } else {
+                actionButton("text.viewfinder", help: L10n.t("action.extract_text")) {
+                    extractText()
+                }
+            }
             actionButton("square.and.arrow.down", help: L10n.t("action.export_image"), action: exportImage)
         }
         if item.type == .text {
@@ -1556,6 +1578,66 @@ struct ItemDetailPane: View {
             transformMenu
             actionButton("square.and.arrow.down", help: L10n.t("action.export_text"), action: exportText)
         }
+    }
+
+    /// True only for items actually stored in history. Favorites have their own
+    /// copy and are removed by unfavoriting, not by deleting history.
+    private var isInHistory: Bool {
+        store.items.contains { $0.id == item.id }
+    }
+
+    /// Extracts text from the image and closes the popover on success.
+    private func extractText() {
+        guard !isExtractingText else { return }
+        isExtractingText = true
+        extractionNotice = nil
+        Task { @MainActor in
+            let newItem = await store.extractText(from: item)
+            isExtractingText = false
+            if newItem != nil {
+                onClose?(item.id)
+            } else {
+                extractionNotice = L10n.t("action.extract_text_failed")
+            }
+        }
+    }
+
+    private var favoriteButton: some View {
+        let favorited = store.isFavorite(item)
+        return Button {
+            toggleFavorite()
+        } label: {
+            Image(systemName: favorited ? "star.fill" : "star")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(favorited ? Color.yellow : Color.secondary.opacity(0.6))
+                .frame(width: 20, height: 20)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(favorited ? L10n.t("action.unfavorite") : L10n.t("action.favorite"))
+    }
+
+    /// Toggling a favorite-only copy removes it from the list, so close the
+    /// popover; history items remain visible and keep the preview open.
+    private func toggleFavorite() {
+        let wasFavoriteOnly = !isInHistory && store.favorites.contains { $0.id == item.id }
+        store.toggleFavorite(item)
+        if wasFavoriteOnly { onClose?(item.id) }
+    }
+
+    private var deleteButton: some View {
+        Button {
+            store.delete(item)
+            onClose?(item.id)
+        } label: {
+            Image(systemName: "trash")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 20, height: 20)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(L10n.t("action.delete"))
     }
 
     private func actionButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
@@ -1576,7 +1658,7 @@ struct ItemDetailPane: View {
             ForEach(TextTransform.allCases) { transform in
                 Button(L10n.t(transform.titleKey)) {
                     store.convertText(item, using: transform)
-                    onTransform?()
+                    onClose?(item.id)
                 }
             }
         } label: {

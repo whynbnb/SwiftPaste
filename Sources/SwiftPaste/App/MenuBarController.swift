@@ -290,7 +290,10 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         let hosting = NSHostingController(rootView: ItemDetailPane(
             item: item,
             store: store,
-            onTransform: { [weak self] in self?.closeDetailPopover() }
+            onClose: { [weak self] id in
+                guard let self, self.hoveredItemID == id else { return }
+                self.closeDetailPopover()
+            }
         ))
         hosting.view.frame = NSRect(
             x: 0, y: 0,
