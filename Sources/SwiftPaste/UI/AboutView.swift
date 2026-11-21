@@ -58,7 +58,7 @@ struct AboutView: View {
 
             VStack(spacing: 8) {
                 aboutLink(L10n.t("about.license"), "MIT License", Self.licenseURL)
-                aboutLink(L10n.t("about.github"), "WHYBBE/SwiftPaste", Self.repositoryURL)
+                aboutLink(L10n.t("about.github"), "whynbnb/SwiftPaste", Self.repositoryURL)
             }
             .padding(.top, 6)
 
@@ -108,8 +108,8 @@ struct AboutView: View {
         .insetSurface(cornerRadius: 10, opacity: 0.05)
     }
 
-    private static let repositoryURL = URL(string: "https://github.com/WHYBBE/SwiftPaste")!
-    private static let licenseURL = URL(string: "https://github.com/WHYBBE/SwiftPaste/blob/main/LICENSE")!
+    private static let repositoryURL = URL(string: "https://github.com/whynbnb/SwiftPaste")!
+    private static let licenseURL = URL(string: "https://github.com/whynbnb/SwiftPaste/blob/main/LICENSE")!
 
     private static var version: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.2"
