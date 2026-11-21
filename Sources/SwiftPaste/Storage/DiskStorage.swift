@@ -11,6 +11,7 @@ final class DiskStorage: @unchecked Sendable {
     let rootURL: URL
     private let indexURL: URL
     private let favoritesURL: URL
+    private let snippetsURL: URL
     private let fileManager = FileManager.default
     private let ioQueue = DispatchQueue(label: "me.whynbnb.SwiftPaste.disk", qos: .utility)
 
@@ -19,6 +20,7 @@ final class DiskStorage: @unchecked Sendable {
         rootURL = base.appendingPathComponent("SwiftPaste", isDirectory: true)
         indexURL = rootURL.appendingPathComponent("index.json")
         favoritesURL = rootURL.appendingPathComponent("favorites.json")
+        snippetsURL = rootURL.appendingPathComponent("snippets.json")
         try? fileManager.createDirectory(at: rootURL, withIntermediateDirectories: true)
         try? fileManager.createDirectory(at: payloadsDir, withIntermediateDirectories: true)
         try? fileManager.createDirectory(at: favoritesPayloadsDir, withIntermediateDirectories: true)
@@ -70,6 +72,23 @@ final class DiskStorage: @unchecked Sendable {
 
     func saveFavorites(_ items: [ClipboardItem]) {
         saveItems(items, to: favoritesURL)
+    }
+
+    func loadSnippets() -> [Snippet] {
+        guard fileManager.fileExists(atPath: snippetsURL.path),
+              let data = try? Data(contentsOf: snippetsURL),
+              let snippets = try? JSONDecoder().decode([Snippet].self, from: data)
+        else { return [] }
+        return snippets
+    }
+
+    /// Snippets are small user-authored strings, so the whole list is encoded
+    /// together and written off the main thread like the history index.
+    func saveSnippets(_ snippets: [Snippet]) {
+        ioQueue.async {
+            guard let data = try? JSONEncoder().encode(snippets) else { return }
+            try? data.write(to: self.snippetsURL, options: .atomic)
+        }
     }
 
     private func loadItems(from url: URL) -> [ClipboardItem] {

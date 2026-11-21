@@ -160,6 +160,15 @@ struct HistoryRootView: View {
                 AboutView {
                     router.route = .main
                 }
+            case .snippets:
+                SnippetsView(
+                    snippets: .shared,
+                    onBack: { router.route = .main },
+                    onUse: { snippet in
+                        store.copyText(snippet.content)
+                        onClose()
+                    }
+                )
             case .main:
                 mainContent
             }
@@ -493,6 +502,19 @@ struct HistoryRootView: View {
             }
 
             Spacer()
+
+            Button {
+                router.route = .snippets
+            } label: {
+                Image(systemName: "bookmark")
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(width: 28, height: 28)
+                    .background(Color.primary.opacity(0.06), in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help(L10n.t("snippets.title"))
+            .accessibilityLabel(L10n.t("snippets.title"))
 
             Button {
                 prefs.hoverPreviewEnabled.toggle()

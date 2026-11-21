@@ -1,0 +1,376 @@
+import SwiftUI
+import AppKit
+
+/// Dedicated page for reusable snippets. Clicking a row copies its body and
+/// closes the panel so the user can paste immediately.
+struct SnippetsView: View {
+    @ObservedObject var snippets: SnippetStore
+    var onBack: () -> Void
+    var onUse: (Snippet) -> Void
+
+    @State private var editing: EditorTarget?
+    @State private var pendingDelete: Snippet?
+
+    private struct EditorTarget {
+        let snippet: Snippet?
+    }
+
+    var body: some View {
+        Group {
+            if let target = editing {
+                SnippetEditorView(
+                    snippet: target.snippet,
+                    onCancel: { editing = nil },
+                    onSave: { title, content in
+                        if let existing = target.snippet {
+                            snippets.update(id: existing.id, title: title, content: content)
+                        } else {
+                            snippets.add(title: title, content: content)
+                        }
+                        editing = nil
+                    },
+                    onDelete: {
+                        guard let snippet = target.snippet else { return }
+                        editing = nil
+                        pendingDelete = snippet
+                    }
+                )
+            } else {
+                listContent
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .alert(
+            L10n.t("snippets.delete_title"),
+            isPresented: Binding(
+                get: { pendingDelete != nil },
+                set: { if !$0 { pendingDelete = nil } }
+            ),
+            presenting: pendingDelete
+        ) { snippet in
+            Button(L10n.t("action.cancel"), role: .cancel) {}
+            Button(L10n.t("action.delete"), role: .destructive) {
+                snippets.delete(snippet)
+                pendingDelete = nil
+            }
+        } message: { _ in
+            Text(L10n.t("snippets.delete_message"))
+        }
+    }
+
+    // MARK: - List
+
+    private var listContent: some View {
+        VStack(spacing: 0) {
+            header
+            Divider().opacity(0.5)
+            if snippets.snippets.isEmpty {
+                emptyState
+            } else {
+                ThinScrollView {
+                    LazyVStack(spacing: 6) {
+                        ForEach(snippets.snippets) { snippet in
+                            SnippetRow(
+                                snippet: snippet,
+                                onUse: { onUse(snippet) },
+                                onEdit: { editing = EditorTarget(snippet: snippet) },
+                                onDelete: { pendingDelete = snippet }
+                            )
+                        }
+                    }
+                    .padding(12)
+                }
+            }
+        }
+    }
+
+    private var header: some View {
+        ZStack {
+            Text(L10n.t("snippets.title"))
+                .font(.system(size: 14, weight: .semibold))
+
+            HStack(spacing: 8) {
+                Button(action: onBack) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(L10n.t("action.back"))
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .insetSurface(cornerRadius: 999, opacity: 0.06)
+
+                Spacer()
+
+                Button {
+                    editing = EditorTarget(snippet: nil)
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 12, weight: .semibold))
+                        .frame(width: 26, height: 26)
+                        .background(Color.primary.opacity(0.06), in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help(L10n.t("snippets.new"))
+                .accessibilityLabel(L10n.t("snippets.new"))
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "bookmark")
+                .font(.system(size: 34, weight: .light))
+                .foregroundStyle(.tertiary)
+            Text(L10n.t("snippets.empty.title"))
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.secondary)
+            Text(L10n.t("snippets.empty.hint"))
+                .font(.system(size: 11))
+                .foregroundStyle(.tertiary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
+
+            Button {
+                editing = EditorTarget(snippet: nil)
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text(L10n.t("snippets.new"))
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.accentColor)
+            .background(Color.accentColor.opacity(0.12), in: Capsule())
+            .padding(.top, 2)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+// MARK: - Row
+
+private struct SnippetRow: View {
+    let snippet: Snippet
+    var onUse: () -> Void
+    var onEdit: () -> Void
+    var onDelete: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 10) {
+                IconTile(systemName: "text.quote", color: .accentColor, size: 30)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(ZeroWidth.visible(snippet.displayTitle))
+                        .font(.system(size: 12, weight: .semibold))
+                        .lineLimit(1)
+                    Text(ZeroWidth.visible(snippet.preview))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onUse)
+
+            Menu {
+                Button(L10n.t("snippets.edit"), action: onEdit)
+                Button(L10n.t("snippets.copy"), action: onUse)
+                Divider()
+                Button(L10n.t("action.delete"), role: .destructive, action: onDelete)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Circle())
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(L10n.t("snippets.more"))
+            .accessibilityLabel(L10n.t("snippets.more"))
+            .opacity(isHovered ? 1 : 0)
+            .allowsHitTesting(isHovered)
+        }
+        .padding(8)
+        .background(
+            Color.primary.opacity(isHovered ? 0.08 : 0.04),
+            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.primary.opacity(isHovered ? 0.10 : 0.04), lineWidth: 0.5)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .onHover { isHovered = $0 }
+        .contextMenu {
+            Button(L10n.t("snippets.copy"), action: onUse)
+            Button(L10n.t("snippets.edit"), action: onEdit)
+            Divider()
+            Button(L10n.t("action.delete"), role: .destructive, action: onDelete)
+        }
+        .help(L10n.t("snippets.use_help"))
+    }
+}
+
+// MARK: - Editor
+
+private struct SnippetEditorView: View {
+    let snippet: Snippet?
+    var onCancel: () -> Void
+    var onSave: (String, String) -> Void
+    var onDelete: () -> Void
+
+    @State private var title: String
+    @State private var content: String
+    @FocusState private var contentFocused: Bool
+
+    init(
+        snippet: Snippet?,
+        onCancel: @escaping () -> Void,
+        onSave: @escaping (String, String) -> Void,
+        onDelete: @escaping () -> Void
+    ) {
+        self.snippet = snippet
+        self.onCancel = onCancel
+        self.onSave = onSave
+        self.onDelete = onDelete
+        _title = State(initialValue: snippet?.title ?? "")
+        _content = State(initialValue: snippet?.content ?? "")
+    }
+
+    private var canSave: Bool {
+        !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider().opacity(0.5)
+
+            VStack(alignment: .leading, spacing: 10) {
+                TextField(L10n.t("snippets.name_placeholder"), text: $title)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12, weight: .medium))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .insetSurface(cornerRadius: 10, opacity: 0.06)
+
+                ZStack(alignment: .topLeading) {
+                    TextEditor(text: $content)
+                        .font(.system(size: 12))
+                        .scrollContentBackground(.hidden)
+                        .focused($contentFocused)
+                        .padding(6)
+
+                    if content.isEmpty {
+                        Text(L10n.t("snippets.content_placeholder"))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
+                )
+
+                HStack(spacing: 8) {
+                    if snippet != nil {
+                        Button(action: onDelete) {
+                            HStack(spacing: 4) {
+                                Image(systemName: "trash")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text(L10n.t("snippets.delete"))
+                                    .font(.system(size: 11))
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.red)
+                    }
+
+                    Spacer()
+
+                    Text(L10n.format("detail.chars", content.count))
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .padding(14)
+        }
+        .onAppear {
+            guard snippet == nil else { return }
+            Task { @MainActor in
+                await Task.yield()
+                contentFocused = true
+            }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Button(action: onCancel) {
+                HStack(spacing: 4) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text(L10n.t("action.cancel"))
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .insetSurface(cornerRadius: 999, opacity: 0.06)
+
+            Spacer()
+
+            Text(L10n.t(snippet == nil ? "snippets.new_title" : "snippets.edit_title"))
+                .font(.system(size: 14, weight: .semibold))
+
+            Spacer()
+
+            Button {
+                onSave(title, content)
+            } label: {
+                Text(L10n.t("snippets.save"))
+                    .font(.system(size: 12, weight: .semibold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(canSave ? Color.white : Color.secondary)
+            .background(
+                (canSave ? Color.accentColor : Color.primary.opacity(0.08)),
+                in: Capsule()
+            )
+            .disabled(!canSave)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+    }
+}

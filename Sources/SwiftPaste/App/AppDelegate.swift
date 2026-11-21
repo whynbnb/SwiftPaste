@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppLog.shared.log("launched v\(version) pid=\(ProcessInfo.processInfo.processIdentifier)")
         let store = ClipboardStore.shared
         store.bootstrap()
+        SnippetStore.shared.bootstrap()
         AppPreferences.shared.bootstrap()
         menuBar = MenuBarController(store: store)
         monitor.start()

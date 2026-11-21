@@ -1,0 +1,111 @@
+import Foundation
+import Combine
+
+/// A user-saved reusable snippet: a reply, address, or template that can be
+/// copied to the clipboard with one click.
+struct Snippet: Identifiable, Codable, Equatable, Sendable {
+    let id: UUID
+    var title: String
+    var content: String
+    var createdAt: Date
+    var updatedAt: Date
+
+    /// Title shown in the list; falls back to the first non-empty content line.
+    var displayTitle: String {
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedTitle.isEmpty { return trimmedTitle }
+        // Only the head is needed; snippets can be long templates, and rows
+        // re-render often.
+        let firstLine = content.prefix(400)
+            .split(whereSeparator: { $0.isNewline })
+            .first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        guard let firstLine else { return "" }
+        return String(firstLine.prefix(60))
+    }
+
+    /// Short two-line preview of the body. When the name is empty, the first
+    /// non-empty line becomes the title, so skip it here to avoid repeating it.
+    var preview: String {
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lines = content.prefix(600)
+            .split(omittingEmptySubsequences: false, whereSeparator: { $0.isNewline })
+        let start: Int
+        if trimmedTitle.isEmpty {
+            guard let index = lines.firstIndex(where: {
+                !$0.trimmingCharacters(in: .whitespaces).isEmpty
+            }) else { return "" }
+            start = index + 1
+        } else {
+            start = 0
+        }
+        guard start < lines.count else { return "" }
+        return lines[start...]
+            .prefix(4)
+            .joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// Owns the small, in-memory snippet list and writes changes to disk. Snippets
+/// are user-authored text, so keeping the full bodies resident is cheap.
+@MainActor
+final class SnippetStore: ObservableObject {
+    static let shared = SnippetStore()
+
+    @Published private(set) var snippets: [Snippet] = []
+
+    private let storage = DiskStorage.shared
+
+    private init() {}
+
+    func bootstrap() {
+        snippets = storage.loadSnippets()
+    }
+
+    /// Adds a snippet at the top. Empty content is rejected.
+    @discardableResult
+    func add(title: String, content: String) -> Snippet? {
+        guard !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        let now = Date()
+        let snippet = Snippet(
+            id: UUID(),
+            title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+            content: content,
+            createdAt: now,
+            updatedAt: now
+        )
+        snippets.insert(snippet, at: 0)
+        persist()
+        return snippet
+    }
+
+    /// Replaces the title and body of an existing snippet. Returns false when
+    /// the snippet no longer exists or the new body is empty.
+    @discardableResult
+    func update(id: UUID, title: String, content: String) -> Bool {
+        guard let index = snippets.firstIndex(where: { $0.id == id }),
+              !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return false }
+        snippets[index].title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        snippets[index].content = content
+        snippets[index].updatedAt = Date()
+        persist()
+        return true
+    }
+
+    func delete(_ id: UUID) {
+        guard snippets.contains(where: { $0.id == id }) else { return }
+        snippets.removeAll { $0.id == id }
+        persist()
+    }
+
+    func delete(_ snippet: Snippet) {
+        delete(snippet.id)
+    }
+
+    private func persist() {
+        storage.saveSnippets(snippets)
+    }
+}

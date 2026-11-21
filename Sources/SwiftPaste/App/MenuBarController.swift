@@ -535,6 +535,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: L10n.t("menu.clear"), action: #selector(clearHistory), keyEquivalent: ""))
         menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: L10n.t("snippets.title"), action: #selector(showSnippets), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: L10n.t("action.settings"), action: #selector(showSettings), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: L10n.format("about.menu", Self.appVersion), action: #selector(showAbout), keyEquivalent: ""))
         menu.addItem(.separator())
@@ -575,6 +576,11 @@ final class MenuBarController: NSObject, NSWindowDelegate {
 
     @objc private func showSettings() {
         router.route = .settings
+        showPanel()
+    }
+
+    @objc private func showSnippets() {
+        router.route = .snippets
         showPanel()
     }
 

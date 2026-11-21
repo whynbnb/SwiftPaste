@@ -7,6 +7,7 @@ import Foundation
 final class PanelRouter: ObservableObject {
     enum Route: Equatable {
         case main
+        case snippets
         case settings
         case about
     }
