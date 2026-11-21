@@ -10,7 +10,6 @@ enum L10n {
     }
 
     private static let en: [String: String] = [
-        "app.title": "Clipboard History",
         "app.name": "SwiftPaste",
         "about.title": "About",
         "about.menu": "About %@",
@@ -207,7 +206,6 @@ enum L10n {
     ]
 
     private static let zh: [String: String] = [
-        "app.title": "剪切板历史",
         "app.name": "SwiftPaste",
         "about.title": "关于",
         "about.menu": "关于 %@",

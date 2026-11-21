@@ -475,9 +475,6 @@ struct HistoryRootView: View {
             .buttonStyle(.plain)
             .help(L10n.t("about.title"))
 
-            Text(L10n.t("app.title"))
-                .font(.system(size: 14, weight: .semibold))
-
             HStack(spacing: 6) {
                 recordingStatus
 
@@ -534,6 +531,8 @@ struct HistoryRootView: View {
             Text(store.recordingEnabled ? L10n.t("recording.on") : L10n.t("recording.off"))
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
         }
     }
 
