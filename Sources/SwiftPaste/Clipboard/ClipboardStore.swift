@@ -17,9 +17,11 @@ final class ClipboardStore: ObservableObject {
     /// True when current content already exists in history (not re-recorded).
     @Published private(set) var currentExistsInHistory = false
 
-    @Published var recordingEnabled: Bool = AppSettings.recordingEnabled {
+    @Published private(set) var recordingEnabled: Bool = AppSettings.recordingEnabled {
         didSet { AppSettings.recordingEnabled = recordingEnabled }
     }
+    /// Wall-clock deadline for a timed pause, when one is active.
+    @Published private(set) var pauseUntil: Date?
     @Published var hotkeyEnabled: Bool = AppSettings.hotkeyEnabled {
         didSet {
             AppSettings.hotkeyEnabled = hotkeyEnabled
@@ -45,6 +47,12 @@ final class ClipboardStore: ObservableObject {
         return cache
     }()
 
+    /// Pending auto-resume and clipboard-clear timers.
+    private var pauseResumeTask: Task<Void, Never>?
+    private var clipboardClearTask: Task<Void, Never>?
+    /// Change count when the clear was scheduled, so a newer copy isn't wiped.
+    private var clipboardClearChangeCount: Int?
+
     private init() {}
 
     func bootstrap() {
@@ -54,6 +62,7 @@ final class ClipboardStore: ObservableObject {
         favoriteHashes = Set(favorites.map(\.contentHash))
         recordingEnabled = AppSettings.recordingEnabled
         hotkeyEnabled = AppSettings.hotkeyEnabled
+        restoreRecordingPause()
         refreshFromPasteboard(NSPasteboard.general, force: true)
     }
 
@@ -133,8 +142,84 @@ final class ClipboardStore: ObservableObject {
     }
 
     func setRecordingEnabled(_ enabled: Bool) {
-        recordingEnabled = enabled
-        AppLog.shared.log("recording \(enabled ? "on" : "off")")
+        if enabled {
+            resumeRecording()
+        } else {
+            pauseRecording(for: nil)
+        }
+    }
+
+    /// Pauses recording. Pass a duration for a timed pause, or nil to stay
+    /// paused until the user resumes.
+    func pauseRecording(for interval: TimeInterval?) {
+        pauseResumeTask?.cancel()
+        pauseResumeTask = nil
+
+        if let interval {
+            let until = Date().addingTimeInterval(max(0, interval))
+            pauseUntil = until
+            AppSettings.recordingPauseUntil = until
+            scheduleResume(at: until)
+            AppLog.shared.log("recording paused for \(Int(interval / 60))m")
+        } else {
+            pauseUntil = nil
+            AppSettings.recordingPauseUntil = nil
+            AppLog.shared.log("recording paused")
+        }
+
+        if recordingEnabled { recordingEnabled = false }
+        AppSettings.recordingEnabled = false
+    }
+
+    func resumeRecording() {
+        pauseResumeTask?.cancel()
+        pauseResumeTask = nil
+        pauseUntil = nil
+        AppSettings.recordingPauseUntil = nil
+        if !recordingEnabled { recordingEnabled = true }
+        AppSettings.recordingEnabled = true
+        AppLog.shared.log("recording resumed")
+    }
+
+    private func resumeFromTimedPause() {
+        pauseResumeTask = nil
+        pauseUntil = nil
+        AppSettings.recordingPauseUntil = nil
+        if !recordingEnabled { recordingEnabled = true }
+        AppSettings.recordingEnabled = true
+        AppLog.shared.log("recording auto-resumed")
+    }
+
+    private func scheduleResume(at date: Date) {
+        pauseResumeTask?.cancel()
+        let interval = max(0, date.timeIntervalSinceNow)
+        pauseResumeTask = Task { @MainActor [weak self] in
+            if interval > 0 {
+                try? await Task.sleep(for: .seconds(interval))
+            }
+            guard !Task.isCancelled, let self else { return }
+            // A manual resume or a new pause replaced this deadline.
+            guard self.pauseUntil == date else { return }
+            self.resumeFromTimedPause()
+        }
+    }
+
+    /// Restores a timed pause that survived a relaunch, or resumes if its
+    /// deadline has already passed.
+    private func restoreRecordingPause() {
+        guard let until = AppSettings.recordingPauseUntil else { return }
+        guard !recordingEnabled else {
+            AppSettings.recordingPauseUntil = nil
+            return
+        }
+        if until > Date() {
+            pauseUntil = until
+            scheduleResume(at: until)
+            AppLog.shared.log("restored recording pause")
+        } else {
+            AppSettings.recordingPauseUntil = nil
+            resumeFromTimedPause()
+        }
     }
 
     // MARK: - Capture
@@ -145,6 +230,10 @@ final class ClipboardStore: ObservableObject {
 
     private func refreshFromPasteboard(_ pasteboard: NSPasteboard, force: Bool) {
         if isWritingPasteboard && !force { return }
+
+        // Schedule before any privacy/format filtering: the auto-clear setting
+        // applies to every clipboard change, including content we don't record.
+        if !force { scheduleClipboardClear() }
 
         // Privacy: ignore pasteboard items a source marked transient/concealed
         // (password managers, secure fields) and content from excluded apps.
@@ -171,6 +260,11 @@ final class ClipboardStore: ObservableObject {
         guard let draft = makeDraft(from: pasteboard) else {
             currentClipboard = nil
             currentExistsInHistory = false
+            // Keep a pending clear for unreadable content; cancel only when
+            // the pasteboard is genuinely empty.
+            if pasteboard.types?.isEmpty ?? true {
+                cancelScheduledClipboardClear()
+            }
             return
         }
 
@@ -514,6 +608,12 @@ final class ClipboardStore: ObservableObject {
         currentClipboard = item
         currentExistsInHistory = knownHashes.contains(item.contentHash)
 
+        if wrote {
+            scheduleClipboardClear()
+        } else {
+            cancelScheduledClipboardClear()
+        }
+
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
             guard let self else { return }
             self.isWritingPasteboard = false
@@ -685,11 +785,48 @@ final class ClipboardStore: ObservableObject {
     /// Empties the system pasteboard and the live "current clipboard" strip.
     /// History and favorites are left untouched.
     func clearCurrentClipboard() {
+        cancelScheduledClipboardClear()
         NSPasteboard.general.clearContents()
         clearEphemeralCurrent()
         currentClipboard = nil
         currentExistsInHistory = false
         AppLog.shared.log("cleared current clipboard")
+    }
+
+    // MARK: - Auto-clear clipboard
+
+    func cancelScheduledClipboardClear() {
+        clipboardClearTask?.cancel()
+        clipboardClearTask = nil
+        clipboardClearChangeCount = nil
+    }
+
+    /// Re-evaluates the clear timer after the preference changes (0 cancels;
+    /// a new delay restarts the countdown for the current clipboard).
+    func updateClipboardClearSchedule() {
+        if NSPasteboard.general.types?.isEmpty ?? true {
+            cancelScheduledClipboardClear()
+        } else {
+            scheduleClipboardClear()
+        }
+    }
+
+    /// Schedules a one-shot clear N minutes after the latest copy. The change
+    /// count guard keeps a newer copy safe if it lands just before the timer.
+    private func scheduleClipboardClear() {
+        cancelScheduledClipboardClear()
+        let minutes = AppSettings.clipboardClearMinutes
+        guard minutes > 0 else { return }
+
+        let count = NSPasteboard.general.changeCount
+        clipboardClearChangeCount = count
+        clipboardClearTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(TimeInterval(minutes * 60)))
+            guard !Task.isCancelled, let self else { return }
+            guard NSPasteboard.general.changeCount == count else { return }
+            AppLog.shared.log("auto-clearing clipboard")
+            self.clearCurrentClipboard()
+        }
     }
 
     func loadFullText(for item: ClipboardItem) -> String? {

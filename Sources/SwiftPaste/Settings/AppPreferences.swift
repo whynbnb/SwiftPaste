@@ -73,6 +73,16 @@ final class AppPreferences: ObservableObject {
         didSet { AppSettings.ignoreConcealed = ignoreConcealed }
     }
 
+    /// Minutes after a copy before the system clipboard is cleared (0 = off).
+    @Published var clipboardClearMinutes: Int {
+        didSet {
+            AppSettings.clipboardClearMinutes = clipboardClearMinutes
+            if clipboardClearMinutes != oldValue {
+                ClipboardStore.shared.updateClipboardClearSchedule()
+            }
+        }
+    }
+
     @Published var blacklistedApps: [String] {
         didSet { AppSettings.blacklistedApps = blacklistedApps }
     }
@@ -117,6 +127,7 @@ final class AppPreferences: ObservableObject {
         launchAtLogin = LaunchAtLogin.status
         loggingEnabled = AppSettings.loggingEnabled
         ignoreConcealed = AppSettings.ignoreConcealed
+        clipboardClearMinutes = AppSettings.clipboardClearMinutes
         blacklistedApps = AppSettings.blacklistedApps
         recordSourceApp = AppSettings.recordSourceApp
         searchEnabled = AppSettings.searchEnabled
@@ -137,6 +148,7 @@ final class AppPreferences: ObservableObject {
         launchAtLogin = LaunchAtLogin.status
         loggingEnabled = AppSettings.loggingEnabled
         ignoreConcealed = AppSettings.ignoreConcealed
+        clipboardClearMinutes = AppSettings.clipboardClearMinutes
         blacklistedApps = AppSettings.blacklistedApps
         recordSourceApp = AppSettings.recordSourceApp
         searchEnabled = AppSettings.searchEnabled

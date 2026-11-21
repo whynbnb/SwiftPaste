@@ -502,6 +502,27 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         recordItem.state = store.recordingEnabled ? .on : .off
         menu.addItem(recordItem)
 
+        let timedItem = NSMenuItem(
+            title: L10n.t("recording.pause_timed"),
+            action: nil,
+            keyEquivalent: ""
+        )
+        let timedMenu = NSMenu()
+        timedMenu.autoenablesItems = false
+        for minutes in [5, 15, 60] {
+            let item = NSMenuItem(
+                title: L10n.format("recording.pause_minutes", minutes),
+                action: #selector(pauseRecordingTimed(_:)),
+                keyEquivalent: ""
+            )
+            item.tag = minutes
+            item.target = self
+            timedMenu.addItem(item)
+        }
+        timedItem.submenu = timedMenu
+        timedItem.state = store.pauseUntil == nil ? .off : .on
+        menu.addItem(timedItem)
+
         let loginItem = NSMenuItem(
             title: L10n.t("settings.launch_at_login"),
             action: #selector(toggleLaunchAtLogin),
@@ -532,6 +553,10 @@ final class MenuBarController: NSObject, NSWindowDelegate {
 
     @objc private func toggleRecording() {
         store.setRecordingEnabled(!store.recordingEnabled)
+    }
+
+    @objc private func pauseRecordingTimed(_ sender: NSMenuItem) {
+        store.pauseRecording(for: TimeInterval(sender.tag) * 60)
     }
 
     @objc private func toggleLaunchAtLogin() {

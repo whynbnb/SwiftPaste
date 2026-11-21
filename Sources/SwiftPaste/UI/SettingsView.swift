@@ -274,7 +274,34 @@ struct SettingsView: View {
 
             Divider().opacity(0.4)
 
+            clearClipboardRow
+
+            Divider().opacity(0.4)
+
             appBlacklistRow
+        }
+    }
+
+    private var clearClipboardRow: some View {
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L10n.t("settings.clear_clipboard"))
+                    .font(.system(size: 12))
+                Text(L10n.t("settings.clear_clipboard_help"))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Picker("", selection: $prefs.clipboardClearMinutes) {
+                Text(L10n.t("settings.clear_clipboard_off")).tag(0)
+                ForEach(AppSettings.clipboardClearOptions, id: \.self) { minutes in
+                    Text(L10n.format("settings.clear_clipboard_minutes", minutes)).tag(minutes)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .frame(maxWidth: 120, alignment: .trailing)
         }
     }
 

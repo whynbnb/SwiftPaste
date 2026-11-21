@@ -65,6 +65,8 @@ enum AppSettings {
 
     private enum Key {
         static let recordingEnabled = "recordingEnabled"
+        static let recordingPauseUntil = "recordingPauseUntil"
+        static let clipboardClearMinutes = "clipboardClearMinutes"
         static let hotkeyEnabled = "hotkeyEnabled"
         static let favoritesEnabled = "favoritesEnabled"
         static let hoverPreviewEnabled = "hoverPreviewEnabled"
@@ -92,6 +94,22 @@ enum AppSettings {
             return defaults.bool(forKey: Key.recordingEnabled)
         }
         set { defaults.set(newValue, forKey: Key.recordingEnabled) }
+    }
+
+    /// Wall-clock deadline for a timed recording pause, when one is active.
+    static var recordingPauseUntil: Date? {
+        get { defaults.object(forKey: Key.recordingPauseUntil) as? Date }
+        set { defaults.set(newValue, forKey: Key.recordingPauseUntil) }
+    }
+
+    /// Minutes after a copy before the system clipboard is cleared; 0 = off.
+    static let clipboardClearOptions = [1, 5, 15, 30]
+    static var clipboardClearMinutes: Int {
+        get {
+            let value = defaults.integer(forKey: Key.clipboardClearMinutes)
+            return clipboardClearOptions.contains(value) ? value : 0
+        }
+        set { defaults.set(newValue, forKey: Key.clipboardClearMinutes) }
     }
 
     static var hotkeyEnabled: Bool {

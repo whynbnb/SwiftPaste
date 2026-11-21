@@ -34,8 +34,8 @@ macOS 15+.
   (can be disabled).
 - **Keyboard navigation** — `↑`/`↓` to move, `Enter` to paste, and `⌘1`–`⌘9`
   to paste one of the first nine entries.
-- **Pause / resume recording** at any time; the menu bar icon shows a slash
-  while paused.
+- **Pause / resume recording** at any time; pause for 5/15/60 minutes and it
+  resumes automatically. The menu bar icon shows a slash while paused.
 - **Click to paste** — clicking an entry writes it back to the system
   clipboard and closes the panel.
 - **Current clipboard** — a live strip shows what is on the clipboard right
@@ -57,8 +57,9 @@ macOS 15+.
 - **Search in browser** — search a text entry from its preview or entry menu;
   the engine is configurable (Google, Bing, DuckDuckGo, Baidu, Yandex, or a
   custom URL template with `%@`).
-- **Privacy filters** (optional) — can ignore pasteboard content marked
-  transient/concealed, and never records copies from apps you exclude.
+- **Privacy filters** (optional) — ignore pasteboard content marked
+  transient/concealed, never record copies from excluded apps, and optionally
+  clear the system clipboard a few minutes after a copy (history is kept).
 - **Source app** — each entry shows a small icon of the app it was copied
   from (can be turned off).
 - **Drag out** — drag an entry into another app; images and files export the

@@ -456,6 +456,8 @@ struct HistoryRootView: View {
                 .toggleStyle(.switch)
                 .controlSize(.mini)
                 .help(L10n.t("recording.help"))
+
+                timedPauseMenu
             }
 
             Spacer()
@@ -498,6 +500,47 @@ struct HistoryRootView: View {
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(.secondary)
         }
+    }
+
+    /// Small clock menu for timed recording pauses.
+    private var timedPauseMenu: some View {
+        Menu {
+            if let until = store.pauseUntil {
+                Button(L10n.format(
+                    "recording.paused_until",
+                    until.formatted(date: .omitted, time: .shortened)
+                )) {}
+                .disabled(true)
+            }
+            Button(L10n.format("recording.pause_minutes", 5)) {
+                store.pauseRecording(for: 5 * 60)
+            }
+            Button(L10n.format("recording.pause_minutes", 15)) {
+                store.pauseRecording(for: 15 * 60)
+            }
+            Button(L10n.format("recording.pause_minutes", 60)) {
+                store.pauseRecording(for: 60 * 60)
+            }
+            if !store.recordingEnabled {
+                Divider()
+                Button(L10n.t("recording.resume_now")) {
+                    store.resumeRecording()
+                }
+            }
+        } label: {
+            Image(systemName: "clock")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(store.pauseUntil == nil ? Color.secondary : Color.accentColor)
+                .frame(width: 16, height: 16)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(store.pauseUntil.map {
+            L10n.format("recording.paused_until", $0.formatted(date: .omitted, time: .shortened))
+        } ?? L10n.t("recording.pause_timed"))
+        .accessibilityLabel(L10n.t("recording.pause_timed"))
     }
 
     // MARK: - Current clipboard
