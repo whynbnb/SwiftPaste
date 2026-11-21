@@ -112,7 +112,7 @@ struct AboutView: View {
     private static let licenseURL = URL(string: "https://github.com/whynbnb/SwiftPaste/blob/main/LICENSE")!
 
     private static var version: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.2"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.3"
     }
 
     @MainActor
