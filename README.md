@@ -52,8 +52,8 @@ macOS 15+.
 - **Image OCR** — right-click an image to extract its text on-device with
   Vision; the result becomes a new text entry and is copied automatically.
 - **Search history** — filter the list as you type; previews match instantly and
-  longer text bodies are searched in the background. Can be turned off in
-  Settings.
+  longer text bodies are searched in the background. A funnel menu beside the
+  field narrows results to text, images, or files. Can be turned off in Settings.
 - **Search in browser** — search a text entry from its preview or entry menu;
   the engine is configurable (Google, Bing, DuckDuckGo, Baidu, Yandex, or a
   custom URL template with `%@`).

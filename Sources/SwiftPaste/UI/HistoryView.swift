@@ -92,6 +92,8 @@ struct HistoryRootView: View {
     @State private var selectedTab: MainTab = .history
     /// Live search query for filtering the list.
     @State private var query = ""
+    /// Restricts the list to one content type; nil shows everything.
+    @State private var typeFilter: ClipboardContentType?
     /// Keyboard-highlighted row (arrow keys / quick select).
     @State private var keyboardSelectionID: UUID?
     /// Text items whose *body* matches `query`, mapped to a snippet around the
@@ -212,9 +214,15 @@ struct HistoryRootView: View {
             keyboardSelectionID = nil
             onHoverItem?(nil)
         }
+        .onChange(of: typeFilter) { _, _ in
+            hoveredItemID = nil
+            keyboardSelectionID = nil
+            onHoverItem?(nil)
+        }
         .onChange(of: router.presentationCount) { _, _ in
             // Fresh session: don't carry a stale filter or selection.
             if !query.isEmpty { query = "" }
+            typeFilter = nil
             keyboardSelectionID = nil
             filePasteIssue = nil
             router.keyboardNavigationEnabled = true
@@ -250,6 +258,7 @@ struct HistoryRootView: View {
             if !enabled {
                 // Drop any active filter so the full list shows again.
                 if !query.isEmpty { query = "" }
+                typeFilter = nil
                 if !deepSnippets.isEmpty { deepSnippets = [:] }
                 hoveredItemID = nil
                 keyboardSelectionID = nil
@@ -612,6 +621,7 @@ struct HistoryRootView: View {
                 .buttonStyle(.plain)
                 .help(L10n.t("search.clear"))
             }
+            typeFilterMenu
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
@@ -619,11 +629,49 @@ struct HistoryRootView: View {
         .padding(.bottom, 6)
     }
 
+    /// Compact type filter that lives at the right edge of the search field.
+    private var typeFilterMenu: some View {
+        Menu {
+            // Toggles render as native checkmarked menu items; a Picker here
+            // leaves an empty label row at the top of the popup.
+            filterToggle(L10n.t("filter.all"), type: nil)
+            filterToggle(L10n.t("type.text"), type: ClipboardContentType.text)
+            filterToggle(L10n.t("type.image"), type: ClipboardContentType.image)
+            filterToggle(L10n.t("type.file"), type: ClipboardContentType.file)
+        } label: {
+            Image(systemName: typeFilter == nil
+                  ? "line.3.horizontal.decrease"
+                  : "line.3.horizontal.decrease.circle.fill")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(typeFilter == nil ? Color.secondary : Color.accentColor)
+                .frame(width: 20, height: 20)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(L10n.t("filter.title"))
+        .accessibilityLabel(L10n.t("filter.title"))
+    }
+
+    private func filterToggle(_ title: String, type: ClipboardContentType?) -> some View {
+        Toggle(title, isOn: Binding(
+            get: { typeFilter == type },
+            set: { isOn in
+                // Clicking the selected item keeps it selected.
+                if isOn { typeFilter = type }
+            }
+        ))
+    }
+
     private func filteredItems(_ source: [ClipboardItem]) -> [ClipboardItem] {
         guard prefs.searchEnabled else { return source }
+        let typed = typeFilter.map { type in
+            source.filter { $0.type == type }
+        } ?? source
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return source }
-        return source.filter { item in
+        guard !q.isEmpty else { return typed }
+        return typed.filter { item in
             item.preview.localizedCaseInsensitiveContains(q) || deepSnippets[item.id] != nil
         }
     }
@@ -757,10 +805,11 @@ struct HistoryRootView: View {
     }
 
     private var noResultsState: some View {
-        emptyState(
-            icon: "magnifyingglass",
-            title: L10n.t("search.no_results"),
-            hint: L10n.t("search.no_results.hint"),
+        let filteringOnly = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return emptyState(
+            icon: filteringOnly ? "line.3.horizontal.decrease" : "magnifyingglass",
+            title: L10n.t(filteringOnly ? "filter.empty" : "search.no_results"),
+            hint: L10n.t(filteringOnly ? "filter.empty.hint" : "search.no_results.hint"),
             subhint: nil
         )
     }

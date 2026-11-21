@@ -1,6 +1,6 @@
 import Foundation
 
-enum ClipboardContentType: String, Codable, Sendable {
+enum ClipboardContentType: String, Codable, Hashable, Sendable {
     case text
     case image
     case file
