@@ -253,7 +253,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
 
     /// How long the pointer must rest on a row before its preview opens, so
     /// sweeping across rows doesn't build a detail pane for every one.
-    private static let hoverPreviewDelay = Duration.milliseconds(150)
+    private static let hoverPreviewDelay = Duration.milliseconds(100)
     private var hoverTask: Task<Void, Never>?
 
     private func handleHoverItem(_ item: ClipboardItem?) {

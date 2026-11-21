@@ -1567,7 +1567,10 @@ struct ItemDetailPane: View {
                 }
                 Spacer()
                 HStack(spacing: 6) {
-                    actionButtons
+                    primaryActions
+                    if hasOverflowActions {
+                        overflowMenu
+                    }
                 }
             }
 
@@ -1678,16 +1681,14 @@ struct ItemDetailPane: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// Actions shown in the preview header: open link/file, reveal in Finder,
-    /// extract image text, search the web, and transform text.
+    /// Primary actions stay visible; the rest live in the overflow menu.
     @ViewBuilder
-    private var actionButtons: some View {
-        if let linkURL {
-            actionButton("link", help: L10n.t("action.open_link")) {
-                NSWorkspace.shared.open(linkURL)
-            }
-        }
-        if item.type == .file {
+    private var primaryActions: some View {
+        switch item.type {
+        case .text:
+            actionButton("magnifyingglass", help: L10n.t("action.search_web"), action: searchInBrowser)
+            transformMenu
+        case .file:
             let files = existingPaths
             if let first = files.first {
                 actionButton("arrow.up.forward.app", help: L10n.t("action.open_file")) {
@@ -1699,29 +1700,77 @@ struct ItemDetailPane: View {
                     NSWorkspace.shared.activateFileViewerSelecting(files.map { URL(fileURLWithPath: $0) })
                 }
             }
-            if !item.filePaths.isEmpty {
-                fileCopyMenu
-            }
-        }
-        if item.type == .image, let imageURL = imageExportURL(for: item) {
-            actionButton("eye", help: L10n.t("action.open_in_preview")) {
-                openInPreview(imageURL)
-            }
-            if isExtractingText {
-                ProgressView()
-                    .controlSize(.small)
-                    .frame(width: 24, height: 24)
-            } else {
-                actionButton("text.viewfinder", help: L10n.t("action.extract_text")) {
-                    extractText()
+        case .image:
+            if let imageURL = imageExportURL(for: item) {
+                actionButton("eye", help: L10n.t("action.open_in_preview")) {
+                    openInPreview(imageURL)
+                }
+                if isExtractingText {
+                    ProgressView()
+                        .controlSize(.small)
+                        .frame(width: 24, height: 24)
+                        .help(L10n.t("action.extracting_text"))
+                } else {
+                    actionButton("text.viewfinder", help: L10n.t("action.extract_text")) {
+                        extractText()
+                    }
                 }
             }
-            actionButton("square.and.arrow.down", help: L10n.t("action.export_image"), action: exportImage)
         }
-        if item.type == .text {
-            actionButton("magnifyingglass", help: L10n.t("action.search_web"), action: searchInBrowser)
-            transformMenu
-            actionButton("square.and.arrow.down", help: L10n.t("action.export_text"), action: exportText)
+    }
+
+    /// Whether the current item has actions that don't fit in the header.
+    private var hasOverflowActions: Bool {
+        switch item.type {
+        case .text: return true
+        case .file: return !item.filePaths.isEmpty
+        case .image: return imageExportURL(for: item) != nil
+        }
+    }
+
+    /// Grey ellipsis button that collapses less-used actions into a menu.
+    private var overflowMenu: some View {
+        Menu {
+            overflowActions
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 24, height: 24)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .frame(width: 24, height: 24)
+        .background(Color.primary.opacity(0.06), in: Circle())
+        .contentShape(Circle())
+        .help(L10n.t("action.more"))
+        .accessibilityLabel(L10n.t("action.more"))
+    }
+
+    @ViewBuilder
+    private var overflowActions: some View {
+        switch item.type {
+        case .text:
+            if let linkURL {
+                Button(L10n.t("action.open_link")) {
+                    NSWorkspace.shared.open(linkURL)
+                }
+            }
+            Button(L10n.t("action.export_text")) {
+                exportText()
+            }
+        case .file:
+            Button(L10n.t("action.copy_path")) {
+                store.copyText(filePathsText(for: item))
+            }
+            Button(L10n.t("action.copy_name")) {
+                store.copyText(fileNamesText(for: item))
+            }
+        case .image:
+            Button(L10n.t("action.export_image")) {
+                exportImage()
+            }
         }
     }
 
@@ -1749,6 +1798,7 @@ struct ItemDetailPane: View {
 
     private var favoriteButton: some View {
         let favorited = store.isFavorite(item)
+        let label = favorited ? L10n.t("action.unfavorite") : L10n.t("action.favorite")
         return Button {
             toggleFavorite()
         } label: {
@@ -1759,7 +1809,8 @@ struct ItemDetailPane: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(favorited ? L10n.t("action.unfavorite") : L10n.t("action.favorite"))
+        .help(label)
+        .accessibilityLabel(label)
     }
 
     /// Toggling a favorite-only copy removes it from the list, so close the
@@ -1783,6 +1834,7 @@ struct ItemDetailPane: View {
         }
         .buttonStyle(.plain)
         .help(L10n.t("action.delete"))
+        .accessibilityLabel(L10n.t("action.delete"))
     }
 
     private func actionButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
@@ -1796,6 +1848,7 @@ struct ItemDetailPane: View {
         }
         .buttonStyle(.plain)
         .help(help)
+        .accessibilityLabel(help)
     }
 
     private var transformMenu: some View {
@@ -1820,30 +1873,7 @@ struct ItemDetailPane: View {
         .background(Color.primary.opacity(0.06), in: Circle())
         .contentShape(Circle())
         .help(L10n.t("action.transform"))
-    }
-
-    /// Copy the original file path(s) or just the file name(s).
-    private var fileCopyMenu: some View {
-        Menu {
-            Button(L10n.t("action.copy_path")) {
-                store.copyText(filePathsText(for: item))
-            }
-            Button(L10n.t("action.copy_name")) {
-                store.copyText(fileNamesText(for: item))
-            }
-        } label: {
-            Image(systemName: "doc.on.doc")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 24, height: 24)
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .frame(width: 24, height: 24)
-        .background(Color.primary.opacity(0.06), in: Circle())
-        .contentShape(Circle())
-        .help(L10n.t("action.copy_path"))
+        .accessibilityLabel(L10n.t("action.transform"))
     }
 
     private var linkURL: URL? {
