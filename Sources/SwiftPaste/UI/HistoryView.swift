@@ -1194,6 +1194,7 @@ struct HistoryRow: View {
                 }
                 Menu(L10n.t("action.transform")) {
                     ForEach(TextTransform.allCases) { transform in
+                        if transform.startsGroup { Divider() }
                         Button(L10n.t(transform.titleKey)) {
                             onTransform(transform)
                         }
@@ -1800,6 +1801,7 @@ struct ItemDetailPane: View {
     private var transformMenu: some View {
         Menu {
             ForEach(TextTransform.allCases) { transform in
+                if transform.startsGroup { Divider() }
                 Button(L10n.t(transform.titleKey)) {
                     store.convertText(item, using: transform)
                     onClose?(item.id)

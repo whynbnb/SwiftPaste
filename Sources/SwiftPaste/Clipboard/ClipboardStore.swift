@@ -964,10 +964,26 @@ enum TextTransform: String, CaseIterable, Identifiable {
     case removeBlankLines
     case uppercase
     case lowercase
+    case jsonPretty
+    case jsonCompact
+    case base64Encode
+    case base64Decode
+    case urlEncode
+    case urlDecode
+    case sortLines
+    case dedupeLines
 
     var id: String { rawValue }
 
     var titleKey: String { "transform.\(rawValue)" }
+
+    /// Starts a new visual group in the transform menu.
+    var startsGroup: Bool {
+        switch self {
+        case .jsonPretty, .sortLines: return true
+        default: return false
+        }
+    }
 
     func apply(to text: String) -> String {
         switch self {
@@ -994,7 +1010,69 @@ enum TextTransform: String, CaseIterable, Identifiable {
             return text.uppercased()
         case .lowercase:
             return text.lowercased()
+        case .jsonPretty:
+            return Self.formattedJSON(text, pretty: true)
+        case .jsonCompact:
+            return Self.formattedJSON(text, pretty: false)
+        case .base64Encode:
+            return Data(text.utf8).base64EncodedString()
+        case .base64Decode:
+            guard let data = Data(base64Encoded: text, options: .ignoreUnknownCharacters),
+                  let decoded = String(data: data, encoding: .utf8) else { return text }
+            return decoded
+        case .urlEncode:
+            return text.addingPercentEncoding(withAllowedCharacters: Self.urlUnreserved) ?? text
+        case .urlDecode:
+            return text.removingPercentEncoding ?? text
+        case .sortLines:
+            return Self.sortedLines(text)
+        case .dedupeLines:
+            return Self.deduplicatedLines(text)
         }
+    }
+
+    private static let urlUnreserved = CharacterSet(
+        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+    )
+
+    private static func formattedJSON(_ text: String, pretty: Bool) -> String {
+        guard let data = text.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+        else { return text }
+
+        let options: JSONSerialization.WritingOptions = pretty
+            ? [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            : [.sortedKeys, .withoutEscapingSlashes]
+        guard let output = try? JSONSerialization.data(withJSONObject: object, options: options),
+              let result = String(data: output, encoding: .utf8) else { return text }
+        return result
+    }
+
+    /// Splits on any line ending and reports whether the input ended with a
+    /// newline, so sorting/deduping doesn't invent a trailing blank line.
+    private static func splitLines(_ text: String) -> (lines: [String], trailingNewline: Bool) {
+        let normalized = text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let trailing = normalized.hasSuffix("\n")
+        var lines = normalized.components(separatedBy: "\n")
+        if trailing, lines.last == "" { lines.removeLast() }
+        return (lines, trailing)
+    }
+
+    private static func sortedLines(_ text: String) -> String {
+        let (lines, trailing) = splitLines(text)
+        let sorted = lines.sorted {
+            $0.localizedStandardCompare($1) == .orderedAscending
+        }
+        return sorted.joined(separator: "\n") + (trailing ? "\n" : "")
+    }
+
+    private static func deduplicatedLines(_ text: String) -> String {
+        let (lines, trailing) = splitLines(text)
+        var seen = Set<String>()
+        let unique = lines.filter { seen.insert($0).inserted }
+        return unique.joined(separator: "\n") + (trailing ? "\n" : "")
     }
 
     /// Drops tags (turning block breaks into newlines) and decodes common HTML

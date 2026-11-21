@@ -40,6 +40,9 @@ macOS 15+.
   clipboard and closes the panel.
 - **Quick actions** — open files or links, reveal in Finder, copy a file's
   path or name, open images in Preview, and export text or images.
+- **Text transforms** — strip HTML/Markdown, trim or join lines, change case,
+  pretty-print/minify JSON, Base64 and URL encode/decode, and sort or dedupe
+  lines.
 - **Current clipboard** — a live strip shows what is on the clipboard right
   now, marked when it is already in history.
 - **Favorites** — star entries and browse them in a separate tab.
