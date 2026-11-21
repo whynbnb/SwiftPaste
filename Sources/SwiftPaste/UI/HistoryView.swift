@@ -38,6 +38,7 @@ enum RowQuickAction {
     case searchWeb(String)
     case saveText(String, suggestedName: String)
     case saveFile(source: URL, suggestedName: String)
+    case recognizeText(ClipboardItem)
 }
 
 /// Returns a web URL when `text` is a single http(s) link.
@@ -98,6 +99,15 @@ struct HistoryRootView: View {
     @State private var deepSnippets: [UUID: String] = [:]
     /// Pending file-paste problem shown as an alert.
     @State private var filePasteIssue: FilePasteIssue?
+    /// Image whose text is currently being recognized (nil when idle).
+    @State private var recognizingTextID: UUID?
+    /// Becomes true when recognition is taking long enough to be worth a hint
+    /// (the first Vision request may need to compile its on-device model).
+    @State private var isSlowRecognition = false
+    @State private var slowRecognitionTask: Task<Void, Never>?
+    /// Transient footer notice, e.g. when OCR finds no text.
+    @State private var recognitionNotice: String?
+    @State private var recognitionNoticeTask: Task<Void, Never>?
     /// Items that can no longer be pasted (missing payload / all files gone).
     @State private var invalidCount = 0
     /// Last measured height of the current-clipboard row, so the empty state
@@ -326,6 +336,48 @@ struct HistoryRootView: View {
         onHoverItem?(nil)
     }
 
+    /// Recognizes text in an image clip off the main actor, then adds the
+    /// result as the newest entry (and copies it) without closing the panel.
+    private func extractText(from item: ClipboardItem) {
+        guard recognizingTextID == nil else { return }
+        recognitionNoticeTask?.cancel()
+        recognitionNotice = nil
+        recognizingTextID = item.id
+        slowRecognitionTask?.cancel()
+        isSlowRecognition = false
+        slowRecognitionTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, recognizingTextID != nil else { return }
+            isSlowRecognition = true
+        }
+        Task { @MainActor in
+            let text = await store.recognizeText(in: item)
+            slowRecognitionTask?.cancel()
+            slowRecognitionTask = nil
+            isSlowRecognition = false
+            recognizingTextID = nil
+            guard let text, let newItem = store.addExtractedText(text) else {
+                showRecognitionNotice(L10n.t("action.extract_text_failed"))
+                return
+            }
+            if prefs.favoritesEnabled { selectedTab = .history }
+            hoveredItemID = nil
+            keyboardSelectionID = newItem.id
+            onHoverItem?(nil)
+        }
+    }
+
+    /// Shows a short-lived footer note (used when OCR finds no text).
+    private func showRecognitionNotice(_ message: String) {
+        recognitionNoticeTask?.cancel()
+        recognitionNotice = message
+        recognitionNoticeTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            recognitionNotice = nil
+        }
+    }
+
     /// Opens a link/file, reveals files in Finder, or searches the web.
     private func handleQuickAction(_ action: RowQuickAction) {
         switch action {
@@ -357,6 +409,8 @@ struct HistoryRootView: View {
                 try? FileManager.default.removeItem(at: url)
                 try? FileManager.default.copyItem(at: source, to: url)
             }
+        case .recognizeText(let item):
+            extractText(from: item)
         }
     }
 
@@ -795,6 +849,24 @@ struct HistoryRootView: View {
             }
             .toggleStyle(.checkbox)
 
+            if recognizingTextID != nil {
+                let progressText = L10n.t(isSlowRecognition ? "action.extracting_text_slow" : "action.extracting_text")
+                HStack(spacing: 4) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text(progressText)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .help(progressText)
+            } else if let recognitionNotice {
+                Text(recognitionNotice)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
             Spacer()
 
             Button {
@@ -998,6 +1070,9 @@ struct HistoryRow: View {
                 }
             }
             if let imageURL = imageExportURL(for: item) {
+                Button(L10n.t("action.extract_text")) {
+                    onQuickAction(.recognizeText(item))
+                }
                 let ext = imageURL.pathExtension.isEmpty ? "png" : imageURL.pathExtension
                 Button(L10n.t("action.export_image")) {
                     onQuickAction(.saveFile(source: imageURL, suggestedName: "Image.\(ext)"))

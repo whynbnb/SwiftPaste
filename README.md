@@ -49,6 +49,8 @@ macOS 15+.
 - **Invisible characters** — zero-width and other glyphless formatting
   characters are shown as a `◌` placeholder, so a clip that is only invisible
   characters no longer looks blank.
+- **Image OCR** — right-click an image to extract its text on-device with
+  Vision; the result becomes a new text entry and is copied automatically.
 - **Search history** — filter the list as you type; previews match instantly and
   longer text bodies are searched in the background. Can be turned off in
   Settings.

@@ -623,6 +623,23 @@ final class ClipboardStore: ObservableObject {
         return addAsNewEntry(result)
     }
 
+    /// Runs on-demand OCR for an image clip. The recognition itself happens off
+    /// the main actor; nothing is retained afterwards.
+    func recognizeText(in item: ClipboardItem) async -> String? {
+        guard item.type == .image, let rel = item.payloadRelativePath else { return nil }
+        guard storage.payloadExists(relativePath: rel) else { return nil }
+        return await ImageTextRecognizer.text(fromImageAt: storage.absoluteURL(for: rel))
+    }
+
+    /// Adds text extracted from an image as the newest entry and copies it to
+    /// the pasteboard, matching the behavior of text transforms.
+    @discardableResult
+    func addExtractedText(_ text: String) -> ClipboardItem? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return addAsNewEntry(trimmed)
+    }
+
     /// Inserts `text` at the top (reusing an existing entry when the same text
     /// is already known) and copies it to the pasteboard.
     @discardableResult
