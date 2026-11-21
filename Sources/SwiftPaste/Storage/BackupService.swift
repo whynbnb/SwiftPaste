@@ -1,0 +1,366 @@
+import Foundation
+
+/// A zip-based backup of the clipboard history and favorites. Archives contain
+/// a manifest plus the existing metadata JSON files and their payload files.
+enum BackupService {
+    static let formatVersion = 1
+    static let rootFolderName = "SwiftPasteBackup"
+
+    private static let archiveTool = URL(fileURLWithPath: "/usr/bin/ditto")
+
+    struct ExportResult: Sendable {
+        let historyCount: Int
+        let favoriteCount: Int
+    }
+
+    /// Items decoded from an archive, with payloads already copied into the
+    /// live store under fresh IDs. The caller merges them and deletes anything
+    /// that turns out to be a duplicate.
+    struct ImportedBackup: Sendable {
+        let history: [ClipboardItem]
+        let favorites: [ClipboardItem]
+        let invalidCount: Int
+    }
+
+    struct ApplyResult: Sendable {
+        let historyCount: Int
+        let favoriteCount: Int
+        let skippedCount: Int
+    }
+
+    /// A default file name such as `SwiftPaste-Backup-2026-11-21.zip`.
+    static func suggestedFileName() -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return "SwiftPaste-Backup-\(formatter.string(from: Date())).zip"
+    }
+
+    // MARK: - Export
+
+    static func export(
+        history: [ClipboardItem],
+        favorites: [ClipboardItem],
+        to destination: URL
+    ) throws -> ExportResult {
+        let fm = FileManager.default
+        let work = fm.temporaryDirectory
+            .appendingPathComponent("SwiftPasteBackup-\(UUID().uuidString)", isDirectory: true)
+        let root = work.appendingPathComponent(rootFolderName, isDirectory: true)
+        defer { try? fm.removeItem(at: work) }
+
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+
+        var copiedPaths = Set<String>()
+        let exportedHistory = try copyPayloads(
+            for: history,
+            into: root,
+            copiedPaths: &copiedPaths
+        )
+        let exportedFavorites = try copyPayloads(
+            for: favorites,
+            into: root,
+            copiedPaths: &copiedPaths
+        )
+
+        let encoder = JSONEncoder()
+        try encoder.encode(exportedHistory).write(
+            to: root.appendingPathComponent("index.json"),
+            options: .atomic
+        )
+        try encoder.encode(exportedFavorites).write(
+            to: root.appendingPathComponent("favorites.json"),
+            options: .atomic
+        )
+
+        let manifest = Manifest(
+            formatVersion: formatVersion,
+            appVersion: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev",
+            exportedAt: Date(),
+            historyCount: exportedHistory.count,
+            favoriteCount: exportedFavorites.count,
+            itemCount: exportedHistory.count + exportedFavorites.count
+        )
+        try encoder.encode(manifest).write(
+            to: root.appendingPathComponent("manifest.json"),
+            options: .atomic
+        )
+
+        let target = destination.pathExtension.lowercased() == "zip"
+            ? destination
+            : destination.appendingPathExtension("zip")
+        let temporaryTarget = target.deletingLastPathComponent()
+            .appendingPathComponent(".\(target.lastPathComponent).\(UUID().uuidString).tmp")
+        do {
+            try runArchiveTool(["-c", "-k", "--keepParent", root.path, temporaryTarget.path])
+            if fm.fileExists(atPath: target.path) {
+                try fm.removeItem(at: target)
+            }
+            try fm.moveItem(at: temporaryTarget, to: target)
+        } catch {
+            try? fm.removeItem(at: temporaryTarget)
+            throw error
+        }
+
+        return ExportResult(
+            historyCount: exportedHistory.count,
+            favoriteCount: exportedFavorites.count
+        )
+    }
+
+    /// Copies each item's payload into the staging folder, preserving its
+    /// relative path. Items whose payload is missing are left out so the
+    /// archive doesn't restore entries that can never be pasted.
+    private static func copyPayloads(
+        for items: [ClipboardItem],
+        into root: URL,
+        copiedPaths: inout Set<String>
+    ) throws -> [ClipboardItem] {
+        let fm = FileManager.default
+        var exported: [ClipboardItem] = []
+        exported.reserveCapacity(items.count)
+
+        for item in items {
+            if item.type == .file {
+                if !item.filePaths.isEmpty { exported.append(item) }
+                continue
+            }
+            guard let relativePath = item.payloadRelativePath,
+                  isSafeRelativePath(relativePath),
+                  let source = payloadURL(root: DiskStorage.shared.rootURL, relativePath: relativePath),
+                  fm.fileExists(atPath: source.path),
+                  isRegularFile(source)
+            else { continue }
+
+            if copiedPaths.insert(relativePath).inserted {
+                let destination = root.appendingPathComponent(relativePath)
+                try fm.createDirectory(
+                    at: destination.deletingLastPathComponent(),
+                    withIntermediateDirectories: true
+                )
+                // Hard-link when possible so exporting a large history doesn't
+                // write a second copy of every image; fall back to a real copy.
+                do {
+                    try fm.linkItem(at: source, to: destination)
+                } catch {
+                    try fm.copyItem(at: source, to: destination)
+                }
+            }
+            exported.append(item)
+        }
+        return exported
+    }
+
+    // MARK: - Import
+
+    static func readBackup(from archive: URL) throws -> ImportedBackup {
+        let fm = FileManager.default
+        let work = fm.temporaryDirectory
+            .appendingPathComponent("SwiftPasteImport-\(UUID().uuidString)", isDirectory: true)
+        let extraction = work.appendingPathComponent("Contents", isDirectory: true)
+        defer { try? fm.removeItem(at: work) }
+
+        try fm.createDirectory(at: extraction, withIntermediateDirectories: true)
+        try runArchiveTool(["-x", "-k", archive.path, extraction.path])
+
+        let root = try backupRoot(in: extraction)
+        let manifestURL = root.appendingPathComponent("manifest.json")
+        guard let manifestData = try? Data(contentsOf: manifestURL),
+              let manifest = try? JSONDecoder().decode(Manifest.self, from: manifestData)
+        else { throw BackupError.invalidArchive }
+        guard manifest.formatVersion >= 1 else { throw BackupError.invalidArchive }
+        guard manifest.formatVersion <= formatVersion else { throw BackupError.unsupportedVersion }
+
+        let history = try decodeItems(at: root.appendingPathComponent("index.json"))
+        let favorites = try decodeItems(at: root.appendingPathComponent("favorites.json"))
+
+        var importedHistory: [ClipboardItem] = []
+        var importedFavorites: [ClipboardItem] = []
+        var createdPaths: [String] = []
+        var invalidCount = 0
+
+        do {
+            for item in history {
+                if let imported = try importItem(
+                    item,
+                    from: root,
+                    intoFavorites: false,
+                    createdPaths: &createdPaths
+                ) {
+                    importedHistory.append(imported)
+                } else {
+                    invalidCount += 1
+                }
+            }
+            for item in favorites {
+                if let imported = try importItem(
+                    item,
+                    from: root,
+                    intoFavorites: true,
+                    createdPaths: &createdPaths
+                ) {
+                    importedFavorites.append(imported)
+                } else {
+                    invalidCount += 1
+                }
+            }
+        } catch {
+            for path in createdPaths {
+                DiskStorage.shared.deletePayload(relativePath: path)
+            }
+            throw error
+        }
+
+        guard !importedHistory.isEmpty || !importedFavorites.isEmpty else {
+            throw BackupError.empty
+        }
+        return ImportedBackup(
+            history: importedHistory,
+            favorites: importedFavorites,
+            invalidCount: invalidCount
+        )
+    }
+
+    private static func importItem(
+        _ item: ClipboardItem,
+        from root: URL,
+        intoFavorites: Bool,
+        createdPaths: inout [String]
+    ) throws -> ClipboardItem? {
+        let newID = UUID()
+        let newPayloadPath: String?
+
+        switch item.type {
+        case .file:
+            guard !item.filePaths.isEmpty else { return nil }
+            newPayloadPath = nil
+        case .text, .image:
+            guard let relativePath = item.payloadRelativePath,
+                  isSafeRelativePath(relativePath),
+                  let source = payloadURL(root: root, relativePath: relativePath),
+                  FileManager.default.fileExists(atPath: source.path),
+                  isRegularFile(source)
+            else { return nil }
+            guard let copied = DiskStorage.shared.copyImportedPayload(
+                from: source,
+                intoFavorites: intoFavorites,
+                id: newID
+            ) else { return nil }
+            newPayloadPath = copied
+            createdPaths.append(copied)
+        }
+
+        return ClipboardItem(
+            id: newID,
+            type: item.type,
+            createdAt: item.createdAt,
+            preview: item.preview,
+            payloadRelativePath: newPayloadPath,
+            filePaths: item.filePaths,
+            contentHash: item.contentHash,
+            textLength: item.textLength,
+            lineCount: item.lineCount,
+            sourceBundleID: item.sourceBundleID,
+            imagePixelWidth: item.imagePixelWidth,
+            imagePixelHeight: item.imagePixelHeight
+        )
+    }
+
+    private static func decodeItems(at url: URL) throws -> [ClipboardItem] {
+        guard let data = try? Data(contentsOf: url) else { return [] }
+        do {
+            return try JSONDecoder().decode([ClipboardItem].self, from: data)
+        } catch {
+            throw BackupError.invalidArchive
+        }
+    }
+
+    private static func backupRoot(in extraction: URL) throws -> URL {
+        let fm = FileManager.default
+        let nested = extraction.appendingPathComponent(rootFolderName, isDirectory: true)
+        if isRealDirectory(nested),
+           fm.fileExists(atPath: nested.appendingPathComponent("manifest.json").path) {
+            return nested
+        }
+        if isRealDirectory(extraction),
+           fm.fileExists(atPath: extraction.appendingPathComponent("manifest.json").path) {
+            return extraction
+        }
+        throw BackupError.invalidArchive
+    }
+
+    private static func payloadURL(root: URL, relativePath: String) -> URL? {
+        var url = root
+        for component in relativePath.split(separator: "/") {
+            url.appendPathComponent(String(component))
+        }
+        return url
+    }
+
+    private static func isSafeRelativePath(_ path: String) -> Bool {
+        guard !path.hasPrefix("/"), !path.isEmpty else { return false }
+        let components = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard !components.isEmpty else { return false }
+        return !components.contains { $0.isEmpty || $0 == ".." || $0 == "." }
+    }
+
+    private static func isRegularFile(_ url: URL) -> Bool {
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]) else {
+            return false
+        }
+        return values.isRegularFile == true && values.isSymbolicLink != true
+    }
+
+    private static func isRealDirectory(_ url: URL) -> Bool {
+        guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else {
+            return false
+        }
+        return values.isDirectory == true && values.isSymbolicLink != true
+    }
+
+    private static func runArchiveTool(_ arguments: [String]) throws {
+        let process = Process()
+        process.executableURL = archiveTool
+        process.arguments = arguments
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            throw BackupError.archiveToolFailed
+        }
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            throw BackupError.archiveToolFailed
+        }
+    }
+}
+
+private struct Manifest: Codable {
+    let formatVersion: Int
+    let appVersion: String
+    let exportedAt: Date
+    let historyCount: Int
+    let favoriteCount: Int
+    let itemCount: Int
+}
+
+enum BackupError: LocalizedError {
+    case invalidArchive
+    case unsupportedVersion
+    case empty
+    case archiveToolFailed
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidArchive:
+            return L10n.t("backup.error.invalid")
+        case .unsupportedVersion:
+            return L10n.t("backup.error.unsupported")
+        case .empty:
+            return L10n.t("backup.error.empty")
+        case .archiveToolFailed:
+            return L10n.t("backup.error.archive")
+        }
+    }
+}

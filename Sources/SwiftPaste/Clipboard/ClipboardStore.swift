@@ -141,6 +141,69 @@ final class ClipboardStore: ObservableObject {
         storage.saveFavorites(favorites)
     }
 
+    /// Merges an imported backup into the current data without deleting
+    /// anything. Duplicate content is skipped and its freshly copied payload
+    /// is removed. History stays capped by the current item limit.
+    @discardableResult
+    func applyImportedBackup(_ backup: BackupService.ImportedBackup) -> BackupService.ApplyResult {
+        var skipped = backup.invalidCount
+        var importedHistoryCount = 0
+        var importedFavoriteCount = 0
+
+        var seenHistory = knownHashes
+        var newHistory: [ClipboardItem] = []
+        for item in backup.history {
+            guard seenHistory.insert(item.contentHash).inserted else {
+                storage.deletePayload(relativePath: item.payloadRelativePath)
+                skipped += 1
+                continue
+            }
+            newHistory.append(item)
+        }
+
+        var seenFavorites = favoriteHashes
+        var newFavorites: [ClipboardItem] = []
+        for item in backup.favorites {
+            guard seenFavorites.insert(item.contentHash).inserted else {
+                storage.deletePayload(relativePath: item.payloadRelativePath)
+                skipped += 1
+                continue
+            }
+            newFavorites.append(item)
+        }
+
+        if !newHistory.isEmpty {
+            let importedIDs = Set(newHistory.map(\.id))
+            items = newHistory + items
+            for item in newHistory { knownHashes.insert(item.contentHash) }
+            enforceItemLimit()
+            let retained = items.reduce(0) { count, item in
+                count + (importedIDs.contains(item.id) ? 1 : 0)
+            }
+            importedHistoryCount = retained
+            skipped += newHistory.count - retained
+        }
+
+        if !newFavorites.isEmpty {
+            favorites = newFavorites + favorites
+            for item in newFavorites { favoriteHashes.insert(item.contentHash) }
+            importedFavoriteCount = newFavorites.count
+        }
+
+        if !newHistory.isEmpty { storage.saveIndex(items) }
+        if !newFavorites.isEmpty { storage.saveFavorites(favorites) }
+
+        if let current = currentClipboard {
+            currentExistsInHistory = knownHashes.contains(current.contentHash)
+        }
+
+        return BackupService.ApplyResult(
+            historyCount: importedHistoryCount,
+            favoriteCount: importedFavoriteCount,
+            skippedCount: skipped
+        )
+    }
+
     func setRecordingEnabled(_ enabled: Bool) {
         if enabled {
             resumeRecording()

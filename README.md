@@ -45,6 +45,8 @@ macOS 15+.
   lines.
 - **Snippets** — save common replies, addresses, and templates on their own
   page, then click one to copy it.
+- **Backup and restore** — export history and favorites as a zip, then merge
+  that backup on another Mac.
 - **Current clipboard** — a live strip shows what is on the clipboard right
   now, marked when it is already in history.
 - **Favorites** — star entries and browse them in a separate tab.

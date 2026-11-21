@@ -125,6 +125,24 @@ final class DiskStorage: @unchecked Sendable {
         }
     }
 
+    /// Copies a payload from an imported backup into the live store under a
+    /// fresh ID, so archive IDs can never collide with existing entries.
+    func copyImportedPayload(from source: URL, intoFavorites: Bool, id: UUID) -> String? {
+        let directory = intoFavorites ? favoritesPayloadsDir : payloadsDir
+        let ext = source.pathExtension.isEmpty ? "bin" : source.pathExtension
+        let name = "\(id.uuidString).\(ext)"
+        let destination = directory.appendingPathComponent(name)
+        do {
+            if fileManager.fileExists(atPath: destination.path) {
+                try fileManager.removeItem(at: destination)
+            }
+            try fileManager.copyItem(at: source, to: destination)
+            return (intoFavorites ? "favorites/" : "payloads/") + name
+        } catch {
+            return nil
+        }
+    }
+
     func writeText(_ text: String, id: UUID) -> String? {
         let name = "\(id.uuidString).txt"
         let url = payloadsDir.appendingPathComponent(name)

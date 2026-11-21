@@ -11,6 +11,14 @@ struct SettingsView: View {
 
     @State private var confirmClearHistory = false
     @State private var confirmClearFavorites = false
+    @State private var backupOperation: BackupOperation?
+    @State private var backupNotice: String?
+    @State private var backupError: String?
+
+    private enum BackupOperation {
+        case export
+        case importBackup
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -51,6 +59,17 @@ struct SettingsView: View {
             }
         } message: {
             Text(L10n.t("settings.clear_favorites_confirm_message"))
+        }
+        .alert(
+            L10n.t("backup.failed"),
+            isPresented: Binding(
+                get: { backupError != nil },
+                set: { if !$0 { backupError = nil } }
+            )
+        ) {
+            Button(L10n.t("action.ok"), role: .cancel) {}
+        } message: {
+            Text(backupError ?? "")
         }
     }
 
@@ -477,6 +496,36 @@ struct SettingsView: View {
     private var dataSection: some View {
         SettingsCard(title: L10n.t("settings.data")) {
             dataRow(
+                title: L10n.t("backup.export"),
+                subtitle: backupOperation == .export
+                    ? L10n.t("backup.exporting")
+                    : L10n.format(
+                        "backup.export_subtitle",
+                        store.items.count,
+                        store.favorites.count
+                    ),
+                actionTitle: L10n.t("action.export"),
+                disabled: backupOperation != nil || (store.items.isEmpty && store.favorites.isEmpty)
+            ) {
+                beginExportBackup()
+            }
+
+            Divider().opacity(0.4)
+
+            dataRow(
+                title: L10n.t("backup.import"),
+                subtitle: backupOperation == .importBackup
+                    ? L10n.t("backup.importing")
+                    : L10n.t("backup.import_subtitle"),
+                actionTitle: L10n.t("action.import"),
+                disabled: backupOperation != nil
+            ) {
+                beginImportBackup()
+            }
+
+            Divider().opacity(0.4)
+
+            dataRow(
                 title: L10n.t("settings.clear_history"),
                 subtitle: L10n.format("settings.max_items_value", store.items.count),
                 disabled: store.items.isEmpty
@@ -494,6 +543,98 @@ struct SettingsView: View {
                 ) {
                     confirmClearFavorites = true
                 }
+            }
+
+            if let backupOperation {
+                Divider().opacity(0.4)
+
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text(backupOperation == .export
+                         ? L10n.t("backup.exporting")
+                         : L10n.t("backup.importing"))
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+            } else if let backupNotice {
+                Divider().opacity(0.4)
+
+                Text(backupNotice)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    // MARK: - Backup
+
+    private func beginExportBackup() {
+        let panel = NSSavePanel()
+        panel.title = L10n.t("backup.export")
+        panel.prompt = L10n.t("action.export")
+        panel.allowedContentTypes = [.zip]
+        panel.nameFieldStringValue = BackupService.suggestedFileName()
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        let history = store.items
+        let favorites = store.favorites
+        backupNotice = nil
+        backupOperation = .export
+
+        Task { @MainActor in
+            defer { backupOperation = nil }
+            do {
+                let result = try await Task.detached(priority: .userInitiated) {
+                    try BackupService.export(
+                        history: history,
+                        favorites: favorites,
+                        to: url
+                    )
+                }.value
+                backupNotice = L10n.format(
+                    "backup.export_done",
+                    result.historyCount,
+                    result.favoriteCount
+                )
+            } catch {
+                backupError = error.localizedDescription
+            }
+        }
+    }
+
+    private func beginImportBackup() {
+        let panel = NSOpenPanel()
+        panel.title = L10n.t("backup.import")
+        panel.prompt = L10n.t("action.import")
+        panel.allowedContentTypes = [.zip]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        backupNotice = nil
+        backupOperation = .importBackup
+
+        Task { @MainActor in
+            defer { backupOperation = nil }
+            do {
+                let imported = try await Task.detached(priority: .userInitiated) {
+                    try BackupService.readBackup(from: url)
+                }.value
+                let result = store.applyImportedBackup(imported)
+                backupNotice = L10n.format(
+                    "backup.import_done",
+                    result.historyCount,
+                    result.favoriteCount,
+                    result.skippedCount
+                )
+            } catch {
+                backupError = error.localizedDescription
             }
         }
     }
@@ -558,7 +699,13 @@ struct SettingsView: View {
         .buttonStyle(.plain)
     }
 
-    private func dataRow(title: String, subtitle: String, disabled: Bool, action: @escaping () -> Void) -> some View {
+    private func dataRow(
+        title: String,
+        subtitle: String,
+        actionTitle: String = L10n.t("action.clear"),
+        disabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
@@ -568,7 +715,7 @@ struct SettingsView: View {
                     .foregroundStyle(.tertiary)
             }
             Spacer()
-            Button(L10n.t("action.clear"), action: action)
+            Button(actionTitle, action: action)
                 .font(.system(size: 11))
                 .modernButton()
                 .controlSize(.small)

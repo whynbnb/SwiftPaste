@@ -30,6 +30,7 @@
 		E47A154E1F030921233200CA /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB1148769EE9059B7B6A9650 /* HistoryView.swift */; };
 		E98E9402387DC657244A4517 /* ClipboardItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6717E0B5732D999DD10528E /* ClipboardItem.swift */; };
 		F3CB5F5433FC2A226436ECF3 /* LaunchAtLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9AA203D5E885EA7717B3641 /* LaunchAtLogin.swift */; };
+		F82212EB95A0B41164418266 /* BackupService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5D99B4D572C8BC3651B4E97 /* BackupService.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -47,6 +48,7 @@
 		AB1148769EE9059B7B6A9650 /* HistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryView.swift; sourceTree = "<group>"; };
 		BBA117512A3C1F77E255CD12 /* AppPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppPreferences.swift; sourceTree = "<group>"; };
 		C2A5E1BFACE7E76CEF86C2F9 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+		C5D99B4D572C8BC3651B4E97 /* BackupService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupService.swift; sourceTree = "<group>"; };
 		CE976C584F7717DDCE5358BA /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		CF99BADFD405C5FD66101E97 /* AppLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLog.swift; sourceTree = "<group>"; };
 		CFA43CAAE1DD87590A439C01 /* SwiftPaste.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SwiftPaste.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -94,6 +96,7 @@
 		661B2DEFC76BEFB6E90D4DED /* Storage */ = {
 			isa = PBXGroup;
 			children = (
+				C5D99B4D572C8BC3651B4E97 /* BackupService.swift */,
 				D96E1730FD9F45218110F3DE /* DiskStorage.swift */,
 			);
 			path = Storage;
@@ -253,6 +256,7 @@
 				DE2E52A0BA6E78B4A169DD42 /* AppLog.swift in Sources */,
 				97252782D3DDF441C8A2F09A /* AppPreferences.swift in Sources */,
 				CEA928C9E16803E5798EB881 /* AppSettings.swift in Sources */,
+				F82212EB95A0B41164418266 /* BackupService.swift in Sources */,
 				E98E9402387DC657244A4517 /* ClipboardItem.swift in Sources */,
 				865C5F519E69034ECBB1E8E6 /* ClipboardMonitor.swift in Sources */,
 				ABB529AD76FFCCC57D0043EB /* ClipboardStore.swift in Sources */,
