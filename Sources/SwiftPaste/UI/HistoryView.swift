@@ -112,6 +112,32 @@ func presentSavePanel(name: String, allowedType: UTType?, write: @escaping (URL)
     }
 }
 
+/// Copies `source` over `destination` without destroying either file when the
+/// user picks the same path, and without truncating the old destination before
+/// the new copy succeeds.
+@MainActor
+@discardableResult
+func copyFileReplacingDestination(from source: URL, to destination: URL) -> Bool {
+    let sourceURL = source.standardizedFileURL
+    let destinationURL = destination.standardizedFileURL
+    guard sourceURL != destinationURL else { return false }
+
+    let fileManager = FileManager.default
+    let temporary = destinationURL.deletingLastPathComponent()
+        .appendingPathComponent(".\(destinationURL.lastPathComponent).\(UUID().uuidString).tmp")
+    do {
+        try fileManager.copyItem(at: sourceURL, to: temporary)
+        if fileManager.fileExists(atPath: destinationURL.path) {
+            try fileManager.removeItem(at: destinationURL)
+        }
+        try fileManager.moveItem(at: temporary, to: destinationURL)
+        return true
+    } catch {
+        try? fileManager.removeItem(at: temporary)
+        return false
+    }
+}
+
 struct HistoryRootView: View {
     @ObservedObject var store: ClipboardStore
     @ObservedObject var prefs: AppPreferences
@@ -455,8 +481,7 @@ struct HistoryRootView: View {
             }
         case .saveFile(let source, let name):
             presentSavePanel(name: name, allowedType: nil) { url in
-                try? FileManager.default.removeItem(at: url)
-                try? FileManager.default.copyItem(at: source, to: url)
+                copyFileReplacingDestination(from: source, to: url)
             }
         case .recognizeText(let item):
             extractText(from: item)
@@ -1245,7 +1270,7 @@ struct HistoryRow: View {
                 Button(L10n.t("action.delete"), role: .destructive, action: onDelete)
             }
         }
-        .task(id: item.id) {
+        .task(id: "\(item.id.uuidString)-\(style.rawValue)") {
             swatch = (item.type == .text)
                 ? ColorMatcher.color(from: item.preview)
                 : nil
@@ -1259,10 +1284,11 @@ struct HistoryRow: View {
                 missingFileCount = await Task.detached(priority: .utility) {
                     store.missingFilePaths(for: item).count
                 }.value
+                guard !Task.isCancelled else { return }
             } else {
                 missingFileCount = 0
             }
-            guard style == .detailed, item.type == .image else {
+            guard style == .detailed, item.type == .image, !Task.isCancelled else {
                 thumb = nil
                 return
             }
@@ -1468,7 +1494,8 @@ struct HistoryRow: View {
     }
 
     private var favoriteButton: some View {
-        Button(action: onFavorite) {
+        let label = favorited ? L10n.t("action.unfavorite") : L10n.t("action.favorite")
+        return Button(action: onFavorite) {
             Image(systemName: favorited ? "star.fill" : "star")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(favorited ? Color.yellow : Color.secondary.opacity(0.55))
@@ -1476,7 +1503,8 @@ struct HistoryRow: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(favorited ? L10n.t("action.unfavorite") : L10n.t("action.favorite"))
+        .help(label)
+        .accessibilityLabel(label)
     }
 
     private var deleteButton: some View {
@@ -1489,6 +1517,7 @@ struct HistoryRow: View {
         }
         .buttonStyle(.plain)
         .help(L10n.t("action.delete"))
+        .accessibilityLabel(L10n.t("action.delete"))
     }
 
     private var compactTitle: String {
@@ -1877,8 +1906,9 @@ struct ItemDetailPane: View {
             ForEach(TextTransform.allCases) { transform in
                 if transform.startsGroup { Divider() }
                 Button(L10n.t(transform.titleKey)) {
-                    store.convertText(item, using: transform)
-                    onClose?(item.id)
+                    if store.convertText(item, using: transform) != nil {
+                        onClose?(item.id)
+                    }
                 }
             }
         } label: {
@@ -1917,7 +1947,9 @@ struct ItemDetailPane: View {
     }
 
     private func exportText() {
-        let text = textBody ?? store.loadFullText(for: item) ?? item.preview
+        // `textBody` is only a bounded preview, so always reload the full body
+        // when exporting from the hover pane.
+        let text = store.loadFullText(for: item) ?? textBody ?? item.preview
         presentSavePanel(name: suggestedTextFileName(for: item), allowedType: .plainText) { url in
             try? text.write(to: url, atomically: true, encoding: .utf8)
         }
@@ -1927,8 +1959,7 @@ struct ItemDetailPane: View {
         guard let source = imageExportURL(for: item) else { return }
         let ext = source.pathExtension.isEmpty ? "png" : source.pathExtension
         presentSavePanel(name: "Image.\(ext)", allowedType: nil) { url in
-            try? FileManager.default.removeItem(at: url)
-            try? FileManager.default.copyItem(at: source, to: url)
+            copyFileReplacingDestination(from: source, to: url)
         }
     }
 
@@ -2001,10 +2032,12 @@ struct ItemDetailPane: View {
             let missing = await Task.detached(priority: .utility) {
                 Set(store.missingFilePaths(for: item))
             }.value
+            guard !Task.isCancelled else { return }
             missingPaths = missing
             existingPaths = item.filePaths.filter { !missing.contains($0) }
         }
 
+        guard !Task.isCancelled else { return }
         isLoading = false
     }
 

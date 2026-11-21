@@ -16,6 +16,9 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     /// App that was frontmost before the panel activated SwiftPaste, so focus
     /// can be returned on close and the user can paste straight away.
     private var previousApp: NSRunningApplication?
+    /// Bundle identifier of the most recent non-SwiftPaste app, used by the
+    /// settings screen to offer the app the user came from.
+    private(set) static var lastExternalBundleID: String?
     private var hoveredItemID: UUID?
     private var localKeyMonitor: Any?
     private var localMouseMonitor: Any?
@@ -153,6 +156,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
 
     @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
         trace("statusItemClicked type=\(NSApp.currentEvent?.type.rawValue ?? 0)")
+        rememberFrontmostApp()
         guard let event = NSApp.currentEvent else {
             togglePanel()
             return
@@ -162,6 +166,14 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         } else {
             togglePanel()
         }
+    }
+
+    /// Records the app the user came from, before SwiftPaste takes focus.
+    private func rememberFrontmostApp() {
+        guard let front = NSWorkspace.shared.frontmostApplication,
+              front.bundleIdentifier != Bundle.main.bundleIdentifier else { return }
+        previousApp = front
+        Self.lastExternalBundleID = front.bundleIdentifier
     }
 
     enum PanelAnchor {
@@ -178,12 +190,15 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         }
     }
 
-    func showPanel(anchor: PanelAnchor = .statusItem) {
-        // Remember who had focus so we can give it back when the panel closes.
-        if let front = NSWorkspace.shared.frontmostApplication,
-           front.bundleIdentifier != Bundle.main.bundleIdentifier {
-            previousApp = front
+    func showPanel(anchor: PanelAnchor = .statusItem, preserveRoute: Bool = false) {
+        if !preserveRoute {
+            // The hotkey and status-item toggles always return to history, so
+            // closing the panel while in Settings/Snippets doesn't strand the
+            // next invocation on that page.
+            router.route = .main
         }
+        // Remember who had focus so we can give it back when the panel closes.
+        rememberFrontmostApp()
         let panel = ensurePanel()
         router.presentationCount &+= 1
         switch anchor {
@@ -571,17 +586,17 @@ final class MenuBarController: NSObject, NSWindowDelegate {
 
     @objc private func showAbout() {
         router.route = .about
-        showPanel()
+        showPanel(preserveRoute: true)
     }
 
     @objc private func showSettings() {
         router.route = .settings
-        showPanel()
+        showPanel(preserveRoute: true)
     }
 
     @objc private func showSnippets() {
         router.route = .snippets
-        showPanel()
+        showPanel(preserveRoute: true)
     }
 
     @objc private func restart() {
@@ -616,10 +631,19 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             guard let self else { return event }
             // While a modal alert is up, let it keep Return/arrow keys.
             guard self.router.keyboardNavigationEnabled else { return event }
+            // Save/open panels and alerts get their own keys; only the main
+            // panel's events belong to list navigation. Esc still closes the
+            // panel from the hover preview.
+            guard let panel = self.panel else { return event }
+            let popoverWindow = self.detailPopover?.contentViewController?.view.window
             if event.keyCode == 53 { // Esc
-                self.hidePanel(restoreFocus: true)
-                return nil
+                if event.window === panel || event.window === popoverWindow {
+                    self.hidePanel(restoreFocus: true)
+                    return nil
+                }
+                return event
             }
+            guard event.window === panel else { return event }
             // List navigation only makes sense on the main screen; let text
             // fields elsewhere (e.g. settings) keep their keys.
             guard self.router.route == .main else { return event }
@@ -684,6 +708,15 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         if let popoverWindow = detailPopover?.contentViewController?.view.window,
            event.window === popoverWindow {
             return
+        }
+        // Save/open panels and modal alerts belong to the action they present,
+        // not to the list behind them.
+        if let window = event.window {
+            if window is NSSavePanel
+                || window.sheetParent === panel
+                || window.level == .modalPanel {
+                return
+            }
         }
         // A click in an open menu (e.g. a row's context menu) must not dismiss
         // the panel — otherwise picking Paste/Favorite/Delete closes it before

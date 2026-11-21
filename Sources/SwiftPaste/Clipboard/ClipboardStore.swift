@@ -122,11 +122,15 @@ final class ClipboardStore: ObservableObject {
 
     private func removeFavorite(hash: String) {
         let removed = favorites.filter { $0.contentHash == hash }
+        let removedIDs = Set(removed.map(\.id))
         favorites.removeAll { $0.contentHash == hash }
         favoriteHashes.remove(hash)
         removed.forEach(invalidateThumbnail)
         storage.deletePayloads(for: removed)
         storage.saveFavorites(favorites)
+        if let current = currentClipboard, removedIDs.contains(current.id) {
+            refreshCurrentClipboardWithoutRecording()
+        }
     }
 
     func removeFavorite(_ item: ClipboardItem) {
@@ -134,11 +138,15 @@ final class ClipboardStore: ObservableObject {
     }
 
     func clearFavorites() {
+        let removedIDs = Set(favorites.map(\.id))
         favorites.forEach(invalidateThumbnail)
         storage.deletePayloads(for: favorites)
         favorites.removeAll()
         favoriteHashes.removeAll()
         storage.saveFavorites(favorites)
+        if let current = currentClipboard, removedIDs.contains(current.id) {
+            refreshCurrentClipboardWithoutRecording()
+        }
     }
 
     /// Merges an imported backup into the current data without deleting
@@ -291,7 +299,7 @@ final class ClipboardStore: ObservableObject {
         refreshFromPasteboard(pasteboard, force: false)
     }
 
-    private func refreshFromPasteboard(_ pasteboard: NSPasteboard, force: Bool) {
+    private func refreshFromPasteboard(_ pasteboard: NSPasteboard, force: Bool, record: Bool = true) {
         if isWritingPasteboard && !force { return }
 
         // Schedule before any privacy/format filtering: the auto-clear setting
@@ -359,7 +367,7 @@ final class ClipboardStore: ObservableObject {
         currentExistsInHistory = false
         clearEphemeralCurrent()
 
-        if recordingEnabled {
+        if recordingEnabled && record {
             let item = persistDraft(draft, sourceBundleID: sourceBundleID)
             insertNew(item)
             currentClipboard = item
@@ -367,6 +375,12 @@ final class ClipboardStore: ObservableObject {
             // Show live content without adding to history (ephemeral disk payload).
             currentClipboard = persistDraft(draft, ephemeral: true, sourceBundleID: sourceBundleID)
         }
+    }
+
+    /// Re-reads the live pasteboard without recording it. Used after deleting
+    /// the current entry so the strip can't point at a payload that is gone.
+    private func refreshCurrentClipboardWithoutRecording() {
+        refreshFromPasteboard(NSPasteboard.general, force: true, record: false)
     }
 
     private func clearEphemeralCurrent() {
@@ -400,11 +414,21 @@ final class ClipboardStore: ObservableObject {
     /// Applies the current history limit immediately, e.g. after the setting is
     /// lowered, deleting any trimmed payloads and persisting the index.
     func enforceItemLimit() {
+        let current = currentClipboard
+        let currentWasInHistory = current.map { current in
+            items.contains { $0.id == current.id }
+        } ?? false
         let before = items.count
         trimIfNeeded()
         if items.count != before {
             storage.saveIndex(items)
-            if let current = currentClipboard {
+            if currentWasInHistory,
+               let current,
+               !items.contains(where: { $0.id == current.id }) {
+                // The current entry was just trimmed; rebuild the live strip
+                // from the pasteboard instead of leaving a dead payload.
+                refreshCurrentClipboardWithoutRecording()
+            } else if let current = currentClipboard {
                 currentExistsInHistory = knownHashes.contains(current.contentHash)
             }
         }
@@ -696,6 +720,7 @@ final class ClipboardStore: ObservableObject {
     }
 
     func delete(_ item: ClipboardItem) {
+        let wasCurrent = currentClipboard?.id == item.id
         items.removeAll { $0.id == item.id }
         knownHashes.remove(item.contentHash)
         invalidateThumbnail(for: item)
@@ -703,8 +728,8 @@ final class ClipboardStore: ObservableObject {
         storage.deletePayload(relativePath: item.payloadRelativePath)
         storage.saveIndex(items)
 
-        if currentClipboard?.id == item.id {
-            currentExistsInHistory = false
+        if wasCurrent {
+            refreshCurrentClipboardWithoutRecording()
         } else if let current = currentClipboard {
             currentExistsInHistory = knownHashes.contains(current.contentHash)
         }
@@ -715,9 +740,19 @@ final class ClipboardStore: ObservableObject {
         items.removeAll()
         knownHashes.removeAll()
         thumbnailCache.removeAllObjects()
+        clearEphemeralCurrent()
         storage.saveIndex(items)
-        // Favorites untouched. Re-sync current pasteboard.
-        refreshFromPasteboard(NSPasteboard.general, force: true)
+        // Favorites untouched. Re-sync the live strip without re-recording the
+        // clipboard; otherwise clearing history immediately adds the current
+        // clipboard right back as a new entry.
+        refreshFromPasteboard(NSPasteboard.general, force: true, record: false)
+    }
+
+    /// Flushes queued metadata writes and drops the paused-mode payload before
+    /// the process exits. Without the flush the last capture can be lost.
+    func prepareForTermination() {
+        clearEphemeralCurrent()
+        storage.flushWrites()
     }
 
     // MARK: - Invalid entries
@@ -770,8 +805,11 @@ final class ClipboardStore: ObservableObject {
         storage.saveIndex(items)
         storage.saveFavorites(favorites)
 
-        if let current = currentClipboard, historyIDs.contains(current.id) {
-            currentExistsInHistory = false
+        let currentAffected = currentClipboard.map { current in
+            historyIDs.contains(current.id) || favoriteIDs.contains(current.id)
+        } ?? false
+        if currentAffected {
+            refreshCurrentClipboardWithoutRecording()
         } else if let current = currentClipboard {
             currentExistsInHistory = knownHashes.contains(current.contentHash)
         }

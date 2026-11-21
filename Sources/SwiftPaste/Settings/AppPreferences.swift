@@ -164,7 +164,9 @@ final class AppPreferences: ObservableObject {
     }
 
     func addBlacklistedApp(_ bundleID: String) {
-        guard !bundleID.isEmpty, !blacklistedApps.contains(bundleID) else { return }
+        guard !bundleID.isEmpty,
+              bundleID != Bundle.main.bundleIdentifier,
+              !blacklistedApps.contains(bundleID) else { return }
         blacklistedApps.append(bundleID)
     }
 

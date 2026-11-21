@@ -356,7 +356,9 @@ struct SettingsView: View {
     private var addAppMenu: some View {
         Menu {
             Button(L10n.t("settings.app_blacklist_frontmost")) {
-                if let bundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier {
+                let bundleID = MenuBarController.lastExternalBundleID
+                    ?? NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+                if let bundleID {
                     prefs.addBlacklistedApp(bundleID)
                 }
             }
@@ -410,6 +412,7 @@ struct SettingsView: View {
             }
             .buttonStyle(.plain)
             .help(L10n.t("action.delete"))
+            .accessibilityLabel(L10n.t("action.delete"))
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)

@@ -106,6 +106,12 @@ final class DiskStorage: @unchecked Sendable {
         }
     }
 
+    /// Waits for queued metadata writes so the latest history/favorites/
+    /// snippets survive an orderly app termination.
+    func flushWrites() {
+        ioQueue.sync {}
+    }
+
     /// Copy payload into favorites/ so history trim/delete cannot remove it.
     func copyPayloadToFavorites(from relativePath: String?, id: UUID) -> String? {
         guard let relativePath else { return nil }

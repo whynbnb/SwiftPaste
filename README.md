@@ -36,8 +36,8 @@ macOS 15+.
   to paste one of the first nine entries.
 - **Pause / resume recording** at any time; pause for 5/15/60 minutes and it
   resumes automatically. The menu bar icon shows a slash while paused.
-- **Click to paste** — clicking an entry writes it back to the system
-  clipboard and closes the panel.
+- **Click to copy** — clicking an entry writes it back to the system
+  clipboard and closes the panel, ready to paste.
 - **Quick actions** — open files or links, reveal in Finder, copy a file's
   path or name, open images in Preview, and export text or images.
 - **Text transforms** — strip HTML/Markdown, trim or join lines, change case,
@@ -143,7 +143,7 @@ compile the same code.
 ## Usage
 
 - Click the menu bar icon to open the panel, or press `⌘⇧C`.
-- Click an entry to paste it and close the panel.
+- Click an entry to copy it and close the panel.
 - Hover an entry to preview details.
 - Star an entry to add it to favorites.
 - Right-click the menu bar icon for quick actions:
@@ -163,10 +163,14 @@ compile the same code.
 
 - `index.json` — history metadata only
 - `favorites.json` — favorites metadata only
+- `snippets.json` — saved snippets
 - `payloads/` — text and image bodies
 - `favorites/` — standalone copies of favorited payloads
 - `DragExport/` — temporary folders for dragging multi-file clips out (cleared at launch)
 - `Logs/SwiftPaste.log` — diagnostic log (only when logging is enabled)
+
+Backups created from Settings store history, favorites, and their payloads in a
+zip; snippets and settings are not included.
 
 ## Memory strategy
 
