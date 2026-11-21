@@ -35,6 +35,16 @@ final class ClipboardStore: ObservableObject {
     /// Ephemeral payload used only for the live "current" strip when not in history.
     private var ephemeralCurrentPath: String?
 
+    /// Small thumbnails reused across row appearances. Rows come and go while
+    /// scrolling; re-reading and downsampling the same image every time is pure
+    /// CPU/disk waste. Bounded so a long session with many images stays cheap.
+    private let thumbnailCache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 128
+        cache.totalCostLimit = 2 * 1024 * 1024
+        return cache
+    }()
+
     private init() {}
 
     func bootstrap() {
@@ -105,6 +115,7 @@ final class ClipboardStore: ObservableObject {
         let removed = favorites.filter { $0.contentHash == hash }
         favorites.removeAll { $0.contentHash == hash }
         favoriteHashes.remove(hash)
+        removed.forEach(invalidateThumbnail)
         storage.deletePayloads(for: removed)
         storage.saveFavorites(favorites)
     }
@@ -114,6 +125,7 @@ final class ClipboardStore: ObservableObject {
     }
 
     func clearFavorites() {
+        favorites.forEach(invalidateThumbnail)
         storage.deletePayloads(for: favorites)
         favorites.removeAll()
         favoriteHashes.removeAll()
@@ -181,6 +193,9 @@ final class ClipboardStore: ObservableObject {
             }
             currentExistsInHistory = true
             discardDraftPayload(draft)
+            // The live strip now shows the history entry; any paused-mode
+            // temp payload is no longer referenced.
+            clearEphemeralCurrent()
             return
         }
 
@@ -220,6 +235,7 @@ final class ClipboardStore: ObservableObject {
         items = Array(items.prefix(max))
         for item in removed {
             knownHashes.remove(item.contentHash)
+            invalidateThumbnail(for: item)
         }
         storage.deletePayloads(for: removed)
     }
@@ -294,12 +310,15 @@ final class ClipboardStore: ObservableObject {
     private func makeImageDraft(from pasteboard: NSPasteboard) -> Draft? {
         let raw: Data?
         let inputType: UTType
-        if let tiff = pasteboard.data(forType: .tiff), !tiff.isEmpty {
-            raw = tiff
-            inputType = .tiff
-        } else if let png = pasteboard.data(forType: .png), !png.isEmpty {
+        // Prefer an already-encoded PNG when the source offers both: a TIFF
+        // representation of a full-screen shot can be hundreds of MB, while the
+        // PNG is a fraction of that, and it needs no transcode.
+        if let png = pasteboard.data(forType: .png), !png.isEmpty {
             raw = png
             inputType = .png
+        } else if let tiff = pasteboard.data(forType: .tiff), !tiff.isEmpty {
+            raw = tiff
+            inputType = .tiff
         } else if let img = NSImage(pasteboard: pasteboard),
                   let tiff = img.tiffRepresentation {
             raw = tiff
@@ -399,7 +418,7 @@ final class ClipboardStore: ObservableObject {
             contentHash: draft.contentHash,
             textLength: draft.textLength,
             lineCount: draft.type == .text
-                ? draft.pendingText.map { $0.components(separatedBy: .newlines).count }
+                ? draft.pendingText.map(Self.lineCount(of:))
                 : nil,
             sourceBundleID: sourceBundleID,
             imagePixelWidth: draft.imagePixelWidth,
@@ -507,6 +526,7 @@ final class ClipboardStore: ObservableObject {
     func delete(_ item: ClipboardItem) {
         items.removeAll { $0.id == item.id }
         knownHashes.remove(item.contentHash)
+        invalidateThumbnail(for: item)
         // History payload can go; favorites keep their own copy under favorites/.
         storage.deletePayload(relativePath: item.payloadRelativePath)
         storage.saveIndex(items)
@@ -522,6 +542,7 @@ final class ClipboardStore: ObservableObject {
         storage.deletePayloads(for: items)
         items.removeAll()
         knownHashes.removeAll()
+        thumbnailCache.removeAllObjects()
         storage.saveIndex(items)
         // Favorites untouched. Re-sync current pasteboard.
         refreshFromPasteboard(NSPasteboard.general, force: true)
@@ -566,10 +587,12 @@ final class ClipboardStore: ObservableObject {
         favorites.removeAll { favoriteIDs.contains($0.id) }
         for item in invalidHistory {
             knownHashes.remove(item.contentHash)
+            invalidateThumbnail(for: item)
             storage.deletePayload(relativePath: item.payloadRelativePath)
         }
         for item in invalidFavorites {
             favoriteHashes.remove(item.contentHash)
+            invalidateThumbnail(for: item)
             storage.deletePayload(relativePath: item.payloadRelativePath)
         }
         storage.saveIndex(items)
@@ -687,7 +710,24 @@ final class ClipboardStore: ObservableObject {
 
     func loadThumbnail(for item: ClipboardItem, maxPixel: CGFloat = 64) -> NSImage? {
         guard item.type == .image, let rel = item.payloadRelativePath else { return nil }
-        return storage.readDownsampledImage(relativePath: rel, maxPixel: maxPixel)
+        let key = Self.thumbnailKey(relativePath: rel, maxPixel: maxPixel)
+        if let cached = thumbnailCache.object(forKey: key) { return cached }
+        guard let image = storage.readDownsampledImage(relativePath: rel, maxPixel: maxPixel) else {
+            return nil
+        }
+        thumbnailCache.setObject(image, forKey: key, cost: Int(maxPixel * maxPixel * 4))
+        return image
+    }
+
+    private static func thumbnailKey(relativePath: String, maxPixel: CGFloat) -> NSString {
+        "\(relativePath)#\(Int(maxPixel))" as NSString
+    }
+
+    /// Drops a cached thumbnail when its payload is deleted, so a stale image
+    /// can't be shown if a path is ever reused.
+    private func invalidateThumbnail(for item: ClipboardItem) {
+        guard let rel = item.payloadRelativePath else { return }
+        thumbnailCache.removeObject(forKey: Self.thumbnailKey(relativePath: rel, maxPixel: 64))
     }
 
     func loadHoverPreviewImage(for item: ClipboardItem, maxPixel: CGFloat = 420) -> NSImage? {
@@ -704,13 +744,41 @@ final class ClipboardStore: ObservableObject {
     }
 
     private static func makePreview(_ text: String, limit: Int) -> String {
-        let single = text
+        // Only a bounded head is ever needed. Normalizing the whole clip would
+        // copy it several times, which is costly for large text pastes.
+        var start = text.startIndex
+        while start < text.endIndex, text[start].isWhitespace {
+            start = text.index(after: start)
+        }
+        guard start < text.endIndex else { return "" }
+        let cap = limit * 8 + 256
+        let sample = String(text[start...].prefix(cap))
+        let single = sample
             .replacingOccurrences(of: "\n", with: " ")
             .replacingOccurrences(of: "\t", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if single.count <= limit { return single }
         let idx = single.index(single.startIndex, offsetBy: limit)
         return String(single[..<idx]) + "…"
+    }
+
+    /// Counts lines without splitting the string into an array of substrings
+    /// (which would duplicate a large clip's storage just for an icon hint).
+    private static func lineCount(of text: String) -> Int {
+        var count = 1
+        var previousValue: UInt32?
+        for scalar in text.unicodeScalars {
+            switch scalar.value {
+            case 0x0A: // LF; skip when it is the second half of CRLF
+                if previousValue != 0x0D { count += 1 }
+            case 0x0B, 0x0C, 0x0D, 0x85, 0x2028, 0x2029:
+                count += 1
+            default:
+                break
+            }
+            previousValue = scalar.value
+        }
+        return count
     }
 }
 

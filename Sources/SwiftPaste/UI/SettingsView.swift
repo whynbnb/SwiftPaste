@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
     @ObservedObject var store: ClipboardStore
     @ObservedObject var prefs: AppPreferences
-    var router: PanelRouter
+    @ObservedObject var router: PanelRouter
     var onBack: () -> Void
     var onShowAbout: () -> Void
 
@@ -388,17 +388,11 @@ struct SettingsView: View {
     }
 
     private func appName(for bundleID: String) -> String {
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
-            return bundleID
-        }
-        return FileManager.default.displayName(atPath: url.path)
+        AppInfo.name(forBundleID: bundleID)
     }
 
     private func appIcon(for bundleID: String) -> NSImage? {
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
-            return nil
-        }
-        return NSWorkspace.shared.icon(forFile: url.path)
+        AppInfo.icon(forBundleID: bundleID)
     }
 
     private func chooseApp() {
@@ -659,7 +653,7 @@ final class ShortcutRecorderModel: ObservableObject {
 /// A button that shows the current shortcut and records a new one when clicked.
 struct ShortcutRecorderView: View {
     @ObservedObject var prefs: AppPreferences
-    let router: PanelRouter
+    @ObservedObject var router: PanelRouter
 
     @StateObject private var model = ShortcutRecorderModel()
 

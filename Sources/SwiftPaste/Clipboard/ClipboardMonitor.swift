@@ -24,6 +24,9 @@ final class ClipboardMonitor {
             }
         }
         self.timer = timer
+        // Let the system coalesce wakeups; a small delay before capture is
+        // invisible to users but reduces idle power.
+        timer.tolerance = interval * 0.2
         RunLoop.main.add(timer, forMode: .common)
     }
 

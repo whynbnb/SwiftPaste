@@ -841,7 +841,9 @@ struct HistoryRootView: View {
 
 struct HistoryRow: View {
     let item: ClipboardItem
-    @ObservedObject var store: ClipboardStore
+    /// Plain reference: the enclosing `HistoryRootView` already observes the
+    /// store, so a per-row subscription only causes redundant invalidations.
+    let store: ClipboardStore
     var isHighlighted: Bool
     var showsDelete: Bool = true
     var showsFavorite: Bool = true
@@ -950,11 +952,13 @@ struct HistoryRow: View {
         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .onTapGesture(perform: onPaste)
         .onHover { isHovering in
-            hovering = isHovering
             if isHovering {
+                guard !hovering else { return }
+                hovering = true
                 onHover()
                 NSCursor.pointingHand.push()
-            } else {
+            } else if hovering {
+                hovering = false
                 NSCursor.pop()
             }
         }
@@ -1031,6 +1035,12 @@ struct HistoryRow: View {
         }
         .onDisappear {
             thumb = nil
+            // Rows can be removed (filtering, deletion) while still hovered.
+            // Pop here too, otherwise the pushed cursor leaks onto the stack.
+            if hovering {
+                hovering = false
+                NSCursor.pop()
+            }
         }
     }
 
