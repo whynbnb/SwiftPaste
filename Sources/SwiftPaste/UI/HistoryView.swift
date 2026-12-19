@@ -122,15 +122,47 @@ func copyFileReplacingDestination(from source: URL, to destination: URL) -> Bool
     guard sourceURL != destinationURL else { return false }
 
     let fileManager = FileManager.default
-    let temporary = destinationURL.deletingLastPathComponent()
+    let directory = destinationURL.deletingLastPathComponent()
+    let temporary = directory
         .appendingPathComponent(".\(destinationURL.lastPathComponent).\(UUID().uuidString).tmp")
     do {
         try fileManager.copyItem(at: sourceURL, to: temporary)
-        if fileManager.fileExists(atPath: destinationURL.path) {
-            try fileManager.removeItem(at: destinationURL)
+    } catch {
+        return false
+    }
+
+    var isDirectory: ObjCBool = false
+    let destinationExists = fileManager.fileExists(atPath: destinationURL.path, isDirectory: &isDirectory)
+    guard !(destinationExists && isDirectory.boolValue) else {
+        try? fileManager.removeItem(at: temporary)
+        return false
+    }
+
+    guard destinationExists else {
+        do {
+            try fileManager.moveItem(at: temporary, to: destinationURL)
+            return true
+        } catch {
+            try? fileManager.removeItem(at: temporary)
+            return false
         }
-        try fileManager.moveItem(at: temporary, to: destinationURL)
-        return true
+    }
+
+    // Move the old file aside first and restore it if installing the new copy
+    // fails, instead of deleting the destination before the replacement works.
+    let backup = directory
+        .appendingPathComponent(".\(destinationURL.lastPathComponent).\(UUID().uuidString).bak")
+    do {
+        try fileManager.moveItem(at: destinationURL, to: backup)
+        do {
+            try fileManager.moveItem(at: temporary, to: destinationURL)
+            try? fileManager.removeItem(at: backup)
+            return true
+        } catch {
+            try? fileManager.moveItem(at: backup, to: destinationURL)
+            try? fileManager.removeItem(at: temporary)
+            return false
+        }
     } catch {
         try? fileManager.removeItem(at: temporary)
         return false
@@ -146,6 +178,9 @@ struct HistoryRootView: View {
     var onQuickLook: ((ClipboardItem) -> Void)? = nil
 
     @State private var hoveredItemID: UUID?
+    /// The live current-clipboard entry whose preview popover is showing (it
+    /// isn't part of the list, so it needs its own hovered identity).
+    @State private var hoveredCurrentItemID: UUID?
     @State private var selectedTab: MainTab = .history
     /// Live search query for filtering the list.
     @State private var query = ""
@@ -158,6 +193,8 @@ struct HistoryRootView: View {
     @State private var deepSnippets: [UUID: String] = [:]
     /// Pending file-paste problem shown as an alert.
     @State private var filePasteIssue: FilePasteIssue?
+    /// Shown when a text/image payload is missing and nothing could be pasted.
+    @State private var pasteFailure = false
     @State private var confirmClearHistory = false
     @State private var confirmClearFavorites = false
     /// Image whose text is currently being recognized (nil when idle).
@@ -205,17 +242,39 @@ struct HistoryRootView: View {
         .id(prefs.localizationRevision)
         .onDisappear {
             hoveredItemID = nil
+            hoveredCurrentItemID = nil
             onHoverItem?(nil)
         }
         .onChange(of: router.route) { _, route in
             if route != .main {
                 hoveredItemID = nil
+                hoveredCurrentItemID = nil
                 onHoverItem?(nil)
             }
         }
         .onChange(of: selectedTab) { _, _ in
             hoveredItemID = nil
+            hoveredCurrentItemID = nil
             onHoverItem?(nil)
+        }
+        .onChange(of: router.presentationCount) { _, _ in
+            // Fresh session: reset transient UI even if the panel was last
+            // closed from Settings/Snippets and mainContent wasn't mounted.
+            if !query.isEmpty { query = "" }
+            typeFilter = nil
+            deepSnippets = [:]
+            keyboardSelectionID = nil
+            hoveredItemID = nil
+            hoveredCurrentItemID = nil
+            onHoverItem?(nil)
+            filePasteIssue = nil
+            pasteFailure = false
+            confirmClearHistory = false
+            confirmClearFavorites = false
+            recognitionNoticeTask?.cancel()
+            recognitionNoticeTask = nil
+            recognitionNotice = nil
+            router.keyboardNavigationEnabled = true
         }
         .alert(
             L10n.t("file.missing_title"),
@@ -228,8 +287,11 @@ struct HistoryRootView: View {
             if issue.missing.count < issue.item.filePaths.count {
                 Button(L10n.t("action.cancel"), role: .cancel) {}
                 Button(L10n.t("file.paste_remaining")) {
-                    store.paste(issue.item)
-                    onClose()
+                    if store.paste(issue.item) {
+                        onClose()
+                    } else {
+                        pasteFailure = true
+                    }
                 }
             } else {
                 Button(L10n.t("action.ok"), role: .cancel) {}
@@ -241,9 +303,17 @@ struct HistoryRootView: View {
                 Text(L10n.t("file.missing_all"))
             }
         }
-        .onChange(of: filePasteIssue != nil) { _, presented in
+        .onChange(of: filePasteIssue != nil || pasteFailure) { _, presented in
             // Let the alert own Return/arrow keys while it's visible.
             router.keyboardNavigationEnabled = !presented
+        }
+        .alert(
+            L10n.t("paste.missing_title"),
+            isPresented: $pasteFailure
+        ) {
+            Button(L10n.t("action.ok"), role: .cancel) {}
+        } message: {
+            Text(L10n.t("paste.missing_message"))
         }
         .alert(
             L10n.t("settings.clear_history_confirm_title"),
@@ -278,8 +348,11 @@ struct HistoryRootView: View {
                 return
             }
         }
-        store.paste(item)
-        onClose()
+        if store.paste(item) {
+            onClose()
+        } else {
+            pasteFailure = true
+        }
     }
 
     private var mainContent: some View {
@@ -301,23 +374,15 @@ struct HistoryRootView: View {
         .padding(.top, 6)
         .onChange(of: query) { _, _ in
             hoveredItemID = nil
+            hoveredCurrentItemID = nil
             keyboardSelectionID = nil
             onHoverItem?(nil)
         }
         .onChange(of: typeFilter) { _, _ in
             hoveredItemID = nil
+            hoveredCurrentItemID = nil
             keyboardSelectionID = nil
             onHoverItem?(nil)
-        }
-        .onChange(of: router.presentationCount) { _, _ in
-            // Fresh session: don't carry a stale filter or selection.
-            if !query.isEmpty { query = "" }
-            typeFilter = nil
-            keyboardSelectionID = nil
-            filePasteIssue = nil
-            confirmClearHistory = false
-            confirmClearFavorites = false
-            router.keyboardNavigationEnabled = true
         }
         .onChange(of: selectedTab) { _, _ in
             keyboardSelectionID = nil
@@ -326,7 +391,26 @@ struct HistoryRootView: View {
             guard let command else { return }
             handleKeyboardCommand(command.kind)
         }
-        .task(id: query) {
+        .onChange(of: store.currentClipboard?.id) { _, newID in
+            guard let hovered = hoveredCurrentItemID else { return }
+            if hovered != newID {
+                hoveredCurrentItemID = nil
+                onHoverItem?(nil)
+            }
+        }
+        .onChange(of: invalidScanKey) { _, _ in
+            // Drop stale hover/keyboard selection if its entry was trimmed
+            // or deleted (the row disappears without a pointer-leave event).
+            let ids = Set(store.items.map(\.id)).union(store.favorites.map(\.id))
+            if let hoveredItemID, !ids.contains(hoveredItemID) {
+                self.hoveredItemID = nil
+                onHoverItem?(nil)
+            }
+            if let keyboardSelectionID, !ids.contains(keyboardSelectionID) {
+                self.keyboardSelectionID = nil
+            }
+        }
+        .task(id: deepSearchKey) {
             await updateDeepMatches()
         }
         .task(id: invalidScanKey) {
@@ -342,6 +426,7 @@ struct HistoryRootView: View {
             if !enabled {
                 selectedTab = .history
                 hoveredItemID = nil
+                hoveredCurrentItemID = nil
                 keyboardSelectionID = nil
                 onHoverItem?(nil)
             }
@@ -353,6 +438,7 @@ struct HistoryRootView: View {
                 typeFilter = nil
                 if !deepSnippets.isEmpty { deepSnippets = [:] }
                 hoveredItemID = nil
+                hoveredCurrentItemID = nil
                 keyboardSelectionID = nil
                 onHoverItem?(nil)
             }
@@ -398,25 +484,36 @@ struct HistoryRootView: View {
         let item = items[nextIndex]
         keyboardSelectionID = item.id
         hoveredItemID = nil
+        hoveredCurrentItemID = nil
         onHoverItem?(item)
     }
 
     private func commitSelection() {
         let items = visibleItems
         guard !items.isEmpty else { return }
-        let item = items.first { $0.id == keyboardSelectionID } ?? items[0]
+        let item = items.first {
+            $0.id == keyboardSelectionID || $0.id == hoveredItemID
+        } ?? items[0]
         requestPaste(item)
     }
 
     /// Opens the system Quick Look preview for the highlighted entry. With no
-    /// row highlighted, uses the first visible entry, then the live clipboard.
+    /// row highlighted, uses the hovered current-clipboard entry, then the
+    /// first visible entry, then the live clipboard.
     private func previewSelection() {
         let items = visibleItems
         let currentID = keyboardSelectionID ?? hoveredItemID
-        let item = items.first { $0.id == currentID }
-            ?? items.first
-            ?? store.currentClipboard
-        guard let item else { return }
+        if let item = items.first(where: { $0.id == currentID }) {
+            onQuickLook?(item)
+            return
+        }
+        if let hoveredCurrentItemID,
+           let current = store.currentClipboard,
+           current.id == hoveredCurrentItemID {
+            onQuickLook?(current)
+            return
+        }
+        guard let item = items.first ?? store.currentClipboard else { return }
         onQuickLook?(item)
     }
 
@@ -428,9 +525,36 @@ struct HistoryRootView: View {
 
     // MARK: - Invalid entries
 
-    /// Re-scan the invalid-entry count when the lists or the panel change.
-    private var invalidScanKey: String {
-        "\(store.items.count)-\(store.favorites.count)-\(router.presentationCount)"
+    /// Changes whenever the identities of the lists change (not just counts)
+    /// or the panel is reopened, so a replace-with-same-count isn't missed.
+    private struct InvalidScanKey: Equatable {
+        let historyIDs: [UUID]
+        let favoriteIDs: [UUID]
+        let presentation: UInt
+    }
+
+    private var invalidScanKey: InvalidScanKey {
+        InvalidScanKey(
+            historyIDs: store.items.map(\.id),
+            favoriteIDs: store.favorites.map(\.id),
+            presentation: router.presentationCount
+        )
+    }
+
+    /// Deep body search reruns when the query or stored entries change, so a
+    /// clip captured while a query is active is searchable too.
+    private struct DeepSearchKey: Equatable {
+        let query: String
+        let historyIDs: [UUID]
+        let favoriteIDs: [UUID]
+    }
+
+    private var deepSearchKey: DeepSearchKey {
+        DeepSearchKey(
+            query: query,
+            historyIDs: store.items.map(\.id),
+            favoriteIDs: store.favorites.map(\.id)
+        )
     }
 
     private func purgeInvalid() {
@@ -438,7 +562,7 @@ struct HistoryRootView: View {
         keyboardSelectionID = nil
         onHoverItem?(nil)
         store.purgeInvalidItems()
-        invalidCount = store.invalidItemCount()
+        invalidCount = 0
     }
 
     private func requestClearHistory() {
@@ -709,7 +833,8 @@ struct HistoryRootView: View {
                     showsDelete: false,
                     showsFavorite: prefs.favoritesEnabled,
                     style: prefs.rowStyle,
-                    showsSourceApp: prefs.recordSourceApp
+                    showsSourceApp: prefs.recordSourceApp,
+                    fileCheckRevision: router.presentationCount
                 ) {
                     requestPaste(item)
                 } onDelete: {
@@ -720,6 +845,7 @@ struct HistoryRootView: View {
                     // highlight so only the hovered entry is marked.
                     keyboardSelectionID = nil
                     hoveredItemID = nil
+                    hoveredCurrentItemID = item.id
                     onHoverItem?(item)
                 } onTransform: { transform in
                     performTransform(item, transform)
@@ -1028,7 +1154,8 @@ struct HistoryRootView: View {
                             searchSnippet: deepSnippets[item.id],
                             shortcutIndex: index < 9 ? index + 1 : nil,
                             showsSourceApp: prefs.recordSourceApp,
-                            isCurrentClipboard: store.currentClipboard?.id == item.id
+                            isCurrentClipboard: store.currentClipboard?.id == item.id,
+                            fileCheckRevision: router.presentationCount
                         ) {
                             requestPaste(item)
                         } onDelete: {
@@ -1042,6 +1169,7 @@ struct HistoryRootView: View {
                         } onHover: {
                             // Mouse hover takes over as the single highlight.
                             keyboardSelectionID = nil
+                            hoveredCurrentItemID = nil
                             hoveredItemID = item.id
                             onHoverItem?(item)
                         } onTransform: { transform in
@@ -1154,6 +1282,8 @@ struct HistoryRow: View {
     /// Marks the entry that matches the live "current clipboard" strip, so the
     /// duplicate shown in the list reads as the same item rather than a new one.
     var isCurrentClipboard: Bool = false
+    /// Re-checks referenced file paths when the panel is reopened.
+    var fileCheckRevision: UInt = 0
     var onPaste: () -> Void
     var onDelete: () -> Void
     var onFavorite: () -> Void
@@ -1292,21 +1422,23 @@ struct HistoryRow: View {
                     guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
                     onQuickAction(.searchWeb(query))
                 }
-                Menu(L10n.t("action.transform")) {
-                    ForEach(TextTransform.allCases) { transform in
-                        if transform.startsGroup { Divider() }
-                        Button(L10n.t(transform.titleKey)) {
-                            onTransform(transform)
+                if store.payloadExists(for: item) {
+                    Menu(L10n.t("action.transform")) {
+                        ForEach(TextTransform.allCases) { transform in
+                            if transform.startsGroup { Divider() }
+                            Button(L10n.t(transform.titleKey)) {
+                                onTransform(transform)
+                            }
                         }
                     }
-                }
-                Button(L10n.t("action.export_text")) {
-                    presentSavePanel(
-                        name: suggestedTextFileName(for: item),
-                        allowedType: .plainText
-                    ) { url in
-                        let text = store.loadFullText(for: item) ?? item.preview
-                        try? text.write(to: url, atomically: true, encoding: .utf8)
+                    Button(L10n.t("action.export_text")) {
+                        presentSavePanel(
+                            name: suggestedTextFileName(for: item),
+                            allowedType: .plainText
+                        ) { url in
+                            guard let text = store.loadFullText(for: item) else { return }
+                            try? text.write(to: url, atomically: true, encoding: .utf8)
+                        }
                     }
                 }
             }
@@ -1329,7 +1461,7 @@ struct HistoryRow: View {
                 Button(L10n.t("action.delete"), role: .destructive, action: onDelete)
             }
         }
-        .task(id: "\(item.id.uuidString)-\(style.rawValue)") {
+        .task(id: "\(item.id.uuidString)-\(style.rawValue)-\(fileCheckRevision)") {
             swatch = (item.type == .text)
                 ? ColorMatcher.color(from: item.preview)
                 : nil
@@ -1468,7 +1600,7 @@ struct HistoryRow: View {
     private var canQuickLook: Bool {
         switch item.type {
         case .text:
-            return item.payloadRelativePath != nil
+            return store.payloadExists(for: item)
         case .image:
             return imageExportURL(for: item) != nil
         case .file:
@@ -1500,8 +1632,9 @@ struct HistoryRow: View {
     private func dragProvider() -> NSItemProvider {
         switch item.type {
         case .text:
-            let text = store.loadFullText(for: item) ?? item.preview
-            guard !text.isEmpty else { return NSItemProvider() }
+            guard let text = store.loadFullText(for: item), !text.isEmpty else {
+                return NSItemProvider()
+            }
             return NSItemProvider(object: text as NSString)
         case .image:
             if let rel = item.payloadRelativePath {
@@ -1844,7 +1977,7 @@ struct ItemDetailPane: View {
     /// Whether the current item has actions that don't fit in the header.
     private var hasOverflowActions: Bool {
         switch item.type {
-        case .text: return true
+        case .text: return linkURL != nil || store.payloadExists(for: item)
         case .file: return !item.filePaths.isEmpty
         case .image: return imageExportURL(for: item) != nil
         }
@@ -1879,8 +2012,10 @@ struct ItemDetailPane: View {
                     NSWorkspace.shared.open(linkURL)
                 }
             }
-            Button(L10n.t("action.export_text")) {
-                exportText()
+            if store.payloadExists(for: item) {
+                Button(L10n.t("action.export_text")) {
+                    exportText()
+                }
             }
         case .file:
             Button(L10n.t("action.copy_path")) {
@@ -2019,11 +2154,12 @@ struct ItemDetailPane: View {
     }
 
     private func exportText() {
+        guard store.payloadExists(for: item) else { return }
         presentSavePanel(name: suggestedTextFileName(for: item), allowedType: .plainText) { url in
             // `textBody` is only a bounded preview, so always reload the full
             // body. Load it after the user picks a destination so cancelling
             // the panel doesn't read a large clip.
-            let text = store.loadFullText(for: item) ?? textBody ?? item.preview
+            guard let text = store.loadFullText(for: item) else { return }
             try? text.write(to: url, atomically: true, encoding: .utf8)
         }
     }
