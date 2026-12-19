@@ -9,7 +9,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     private let router = PanelRouter()
 
     private static var appVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.3"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.4"
     }
     private var panel: NSPanel?
     /// Window controller for the list panel; also owns the system Quick Look
