@@ -75,7 +75,7 @@ enum ColorMatcher {
 
     private static func hsl(_ parts: [String]) -> NSColor? {
         guard parts.count == 3 || parts.count == 4 else { return nil }
-        guard let hue = Double(parts[0]),
+        guard let hue = finiteDouble(parts[0]),
               let sat = percent(parts[1]),
               let light = percent(parts[2]) else { return nil }
         guard let a = parts.count == 4 ? alpha(parts[3]) : 1 else { return nil }
@@ -83,18 +83,29 @@ enum ColorMatcher {
         return NSColor(srgbRed: r, green: g, blue: b, alpha: a)
     }
 
+    /// Parses a finite number; `Double("nan")` and `Double("inf")` succeed in
+    /// Swift but must never reach color construction.
+    private static func finiteDouble<S: StringProtocol>(_ part: S) -> Double? {
+        guard let value = Double(part), value.isFinite else { return nil }
+        return value
+    }
+
     private static func channel(_ part: String) -> CGFloat? {
-        if part.hasSuffix("%") { return (Double(part.dropLast()).map { CGFloat($0) / 100 }) }
-        return Double(part).map { CGFloat($0) / 255 }
+        if part.hasSuffix("%") {
+            return finiteDouble(part.dropLast()).map { clamp(CGFloat($0) / 100) }
+        }
+        return finiteDouble(part).map { clamp(CGFloat($0) / 255) }
     }
 
     private static func alpha(_ part: String) -> CGFloat? {
-        if part.hasSuffix("%") { return Double(part.dropLast()).map { clamp(CGFloat($0) / 100) } }
-        return Double(part).map { clamp(CGFloat($0)) }
+        if part.hasSuffix("%") {
+            return finiteDouble(part.dropLast()).map { clamp(CGFloat($0) / 100) }
+        }
+        return finiteDouble(part).map { clamp(CGFloat($0)) }
     }
 
     private static func percent(_ part: String) -> CGFloat? {
-        guard part.hasSuffix("%"), let value = Double(part.dropLast()) else { return nil }
+        guard part.hasSuffix("%"), let value = finiteDouble(part.dropLast()) else { return nil }
         return clamp(CGFloat(value) / 100)
     }
 
