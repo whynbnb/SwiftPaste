@@ -116,14 +116,16 @@ final class QuickLookController: NSWindowController,
 
     func hide() {
         let wasPresenting = isPresenting
-        // Clear state first so re-entrant focus notifications can't close twice.
+        // Clear the presenting flag first so re-entrant focus notifications
+        // can't close twice, but keep the preview items around until the panel
+        // has ordered out in case Quick Look queries its data source.
         isPresenting = false
-        previewItems = []
         if QLPreviewPanel.sharedPreviewPanelExists(),
            let panel = QLPreviewPanel.shared(),
            panel.isVisible {
             panel.orderOut(nil)
         }
+        previewItems = []
         if wasPresenting {
             onClose?()
         }
@@ -143,7 +145,10 @@ final class QuickLookController: NSWindowController,
     }
 
     func previewPanel(_ panel: QLPreviewPanel, previewItemAt index: Int) -> QLPreviewItem {
-        previewItems[index]
+        guard previewItems.indices.contains(index) else {
+            return ClipQuickLookItem(url: URL(fileURLWithPath: "/"), title: nil)
+        }
+        return previewItems[index]
     }
 
     // MARK: - Responder-chain control
