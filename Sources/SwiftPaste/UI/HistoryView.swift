@@ -1620,6 +1620,7 @@ struct ItemDetailPane: View {
     var onClose: ((UUID) -> Void)? = nil
     @ObservedObject private var prefs = AppPreferences.shared
 
+    @Environment(\.displayScale) private var displayScale
     @State private var textBody: String?
     @State private var previewImage: NSImage?
     @State private var byteSize: Int64?
@@ -2058,7 +2059,13 @@ struct ItemDetailPane: View {
             if !store.payloadExists(for: item) {
                 loadFailed = true
             } else {
-                let image = store.loadHoverPreviewImage(for: item, maxPixel: 360)
+                // Decode enough pixels for the current screen instead of a
+                // fixed 360 px cap, which looked visibly soft on Retina.
+                let scale = max(displayScale, NSScreen.main?.backingScaleFactor ?? 1)
+                let image = store.loadHoverPreviewImage(
+                    for: item,
+                    maxPixel: PanelMetrics.detailPreviewMaxPixel(displayScale: scale)
+                )
                 previewImage = image
                 if image == nil { loadFailed = true }
             }

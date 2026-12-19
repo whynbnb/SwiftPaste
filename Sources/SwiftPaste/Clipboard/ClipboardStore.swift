@@ -1096,7 +1096,9 @@ final class ClipboardStore: ObservableObject {
         thumbnailCache.removeObject(forKey: Self.thumbnailKey(relativePath: rel, maxPixel: 64))
     }
 
-    func loadHoverPreviewImage(for item: ClipboardItem, maxPixel: CGFloat = 420) -> NSImage? {
+    /// Larger preview for the hover detail card. Still downsampled rather than
+    /// full resolution; callers pass a size matched to the display scale.
+    func loadHoverPreviewImage(for item: ClipboardItem, maxPixel: CGFloat = 640) -> NSImage? {
         guard item.type == .image, let rel = item.payloadRelativePath else { return nil }
         return storage.readDownsampledImage(relativePath: rel, maxPixel: maxPixel)
     }

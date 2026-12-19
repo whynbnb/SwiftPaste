@@ -8,6 +8,13 @@ enum PanelMetrics {
     static let cornerRadius: CGFloat = 16
     static let detailWidth: CGFloat = 320
     static let detailHeight: CGFloat = 420
+
+    /// Longest edge of the hover-preview image. The card's image area is about
+    /// 276 × 307 pt, so matching it at the display's pixel scale keeps the
+    /// preview crisp on Retina without decoding full-resolution screenshots.
+    static func detailPreviewMaxPixel(displayScale: CGFloat) -> CGFloat {
+        max(360, ceil(detailWidth * max(displayScale, 1)))
+    }
 }
 
 /// Per-content-type accent colors and SF Symbols.
