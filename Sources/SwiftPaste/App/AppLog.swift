@@ -44,7 +44,17 @@ final class AppLog: @unchecked Sendable {
         enabled = value
         lock.unlock()
         guard changed else { return }
-        log(value ? "--- logging enabled ---" : "--- logging disabled ---")
+        if value {
+            log("--- logging enabled ---")
+        } else {
+            // Record the boundary while bypassing the now-disabled `log`.
+            let url = fileURL
+            let limit = maxBytes
+            queue.async { [self] in
+                let line = "[\(formatter.string(from: Date()))] --- logging disabled ---\n"
+                Self.append(line, to: url, maxBytes: limit)
+            }
+        }
     }
 
     /// Records a line when logging is enabled. Safe to call from any thread.
