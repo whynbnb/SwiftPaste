@@ -2,6 +2,25 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
+/// Shared backup operation state so navigating away from Settings (or
+/// reopening the panel) can't hide an in-flight export/import or start a
+/// second one concurrently.
+@MainActor
+final class BackupCoordinator: ObservableObject {
+    static let shared = BackupCoordinator()
+
+    enum Operation {
+        case export
+        case importBackup
+    }
+
+    @Published var operation: Operation?
+    @Published var notice: String?
+    @Published var error: String?
+
+    private init() {}
+}
+
 struct SettingsView: View {
     @ObservedObject var store: ClipboardStore
     @ObservedObject var prefs: AppPreferences
@@ -11,14 +30,7 @@ struct SettingsView: View {
 
     @State private var confirmClearHistory = false
     @State private var confirmClearFavorites = false
-    @State private var backupOperation: BackupOperation?
-    @State private var backupNotice: String?
-    @State private var backupError: String?
-
-    private enum BackupOperation {
-        case export
-        case importBackup
-    }
+    @ObservedObject private var backup = BackupCoordinator.shared
 
     var body: some View {
         VStack(spacing: 0) {
@@ -63,13 +75,13 @@ struct SettingsView: View {
         .alert(
             L10n.t("backup.failed"),
             isPresented: Binding(
-                get: { backupError != nil },
-                set: { if !$0 { backupError = nil } }
+                get: { backup.error != nil },
+                set: { if !$0 { backup.error = nil } }
             )
         ) {
             Button(L10n.t("action.ok"), role: .cancel) {}
         } message: {
-            Text(backupError ?? "")
+            Text(backup.error ?? "")
         }
     }
 
@@ -500,7 +512,7 @@ struct SettingsView: View {
         SettingsCard(title: L10n.t("settings.data")) {
             dataRow(
                 title: L10n.t("backup.export"),
-                subtitle: backupOperation == .export
+                subtitle: backup.operation == .export
                     ? L10n.t("backup.exporting")
                     : L10n.format(
                         "backup.export_subtitle",
@@ -508,7 +520,7 @@ struct SettingsView: View {
                         store.favorites.count
                     ),
                 actionTitle: L10n.t("action.export"),
-                disabled: backupOperation != nil || (store.items.isEmpty && store.favorites.isEmpty)
+                disabled: backup.operation != nil || (store.items.isEmpty && store.favorites.isEmpty)
             ) {
                 beginExportBackup()
             }
@@ -517,11 +529,11 @@ struct SettingsView: View {
 
             dataRow(
                 title: L10n.t("backup.import"),
-                subtitle: backupOperation == .importBackup
+                subtitle: backup.operation == .importBackup
                     ? L10n.t("backup.importing")
                     : L10n.t("backup.import_subtitle"),
                 actionTitle: L10n.t("action.import"),
-                disabled: backupOperation != nil
+                disabled: backup.operation != nil
             ) {
                 beginImportBackup()
             }
@@ -548,23 +560,23 @@ struct SettingsView: View {
                 }
             }
 
-            if let backupOperation {
+            if let operation = backup.operation {
                 Divider().opacity(0.4)
 
                 HStack(spacing: 6) {
                     ProgressView()
                         .controlSize(.mini)
-                    Text(backupOperation == .export
+                    Text(operation == .export
                          ? L10n.t("backup.exporting")
                          : L10n.t("backup.importing"))
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
                     Spacer()
                 }
-            } else if let backupNotice {
+            } else if let notice = backup.notice {
                 Divider().opacity(0.4)
 
-                Text(backupNotice)
+                Text(notice)
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -575,6 +587,7 @@ struct SettingsView: View {
     // MARK: - Backup
 
     private func beginExportBackup() {
+        guard backup.operation == nil else { return }
         let panel = NSSavePanel()
         panel.title = L10n.t("backup.export")
         panel.prompt = L10n.t("action.export")
@@ -586,11 +599,12 @@ struct SettingsView: View {
 
         let history = store.items
         let favorites = store.favorites
-        backupNotice = nil
-        backupOperation = .export
+        backup.notice = nil
+        backup.error = nil
+        backup.operation = .export
 
         Task { @MainActor in
-            defer { backupOperation = nil }
+            defer { backup.operation = nil }
             do {
                 let result = try await Task.detached(priority: .userInitiated) {
                     try BackupService.export(
@@ -599,18 +613,19 @@ struct SettingsView: View {
                         to: url
                     )
                 }.value
-                backupNotice = L10n.format(
+                backup.notice = L10n.format(
                     "backup.export_done",
                     result.historyCount,
                     result.favoriteCount
                 )
             } catch {
-                backupError = error.localizedDescription
+                backup.error = error.localizedDescription
             }
         }
     }
 
     private func beginImportBackup() {
+        guard backup.operation == nil else { return }
         let panel = NSOpenPanel()
         panel.title = L10n.t("backup.import")
         panel.prompt = L10n.t("action.import")
@@ -620,24 +635,25 @@ struct SettingsView: View {
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
-        backupNotice = nil
-        backupOperation = .importBackup
+        backup.notice = nil
+        backup.error = nil
+        backup.operation = .importBackup
 
         Task { @MainActor in
-            defer { backupOperation = nil }
+            defer { backup.operation = nil }
             do {
                 let imported = try await Task.detached(priority: .userInitiated) {
                     try BackupService.readBackup(from: url)
                 }.value
                 let result = store.applyImportedBackup(imported)
-                backupNotice = L10n.format(
+                backup.notice = L10n.format(
                     "backup.import_done",
                     result.historyCount,
                     result.favoriteCount,
                     result.skippedCount
                 )
             } catch {
-                backupError = error.localizedDescription
+                backup.error = error.localizedDescription
             }
         }
     }

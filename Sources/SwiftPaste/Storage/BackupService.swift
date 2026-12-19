@@ -94,9 +94,25 @@ enum BackupService {
         do {
             try runArchiveTool(["-c", "-k", "--keepParent", root.path, temporaryTarget.path])
             if fm.fileExists(atPath: target.path) {
-                try fm.removeItem(at: target)
+                var isDirectory: ObjCBool = false
+                _ = fm.fileExists(atPath: target.path, isDirectory: &isDirectory)
+                guard !isDirectory.boolValue else {
+                    throw CocoaError(.fileWriteFileExists)
+                }
+                // Keep the old backup until the new archive is safely in place.
+                let backup = target.deletingLastPathComponent()
+                    .appendingPathComponent(".\(target.lastPathComponent).\(UUID().uuidString).bak")
+                try fm.moveItem(at: target, to: backup)
+                do {
+                    try fm.moveItem(at: temporaryTarget, to: target)
+                    try? fm.removeItem(at: backup)
+                } catch {
+                    try? fm.moveItem(at: backup, to: target)
+                    throw error
+                }
+            } else {
+                try fm.moveItem(at: temporaryTarget, to: target)
             }
-            try fm.moveItem(at: temporaryTarget, to: target)
         } catch {
             try? fm.removeItem(at: temporaryTarget)
             throw error
@@ -129,7 +145,8 @@ enum BackupService {
                   isSafeRelativePath(relativePath),
                   let source = payloadURL(root: DiskStorage.shared.rootURL, relativePath: relativePath),
                   fm.fileExists(atPath: source.path),
-                  isRegularFile(source)
+                  isRegularFile(source),
+                  isContained(source, in: DiskStorage.shared.rootURL)
             else { continue }
 
             if copiedPaths.insert(relativePath).inserted {
@@ -165,7 +182,9 @@ enum BackupService {
 
         let root = try backupRoot(in: extraction)
         let manifestURL = root.appendingPathComponent("manifest.json")
-        guard let manifestData = try? Data(contentsOf: manifestURL),
+        guard isRegularFile(manifestURL),
+              isContained(manifestURL, in: root),
+              let manifestData = try? Data(contentsOf: manifestURL),
               let manifest = try? JSONDecoder().decode(Manifest.self, from: manifestData)
         else { throw BackupError.invalidArchive }
         guard manifest.formatVersion >= 1 else { throw BackupError.invalidArchive }
@@ -239,7 +258,8 @@ enum BackupService {
                   isSafeRelativePath(relativePath),
                   let source = payloadURL(root: root, relativePath: relativePath),
                   FileManager.default.fileExists(atPath: source.path),
-                  isRegularFile(source)
+                  isRegularFile(source),
+                  isContained(source, in: root)
             else { return nil }
             guard let copied = DiskStorage.shared.copyImportedPayload(
                 from: source,
@@ -316,6 +336,15 @@ enum BackupService {
             return false
         }
         return values.isDirectory == true && values.isSymbolicLink != true
+    }
+
+    /// Ensures a resolved file path stays inside the expected root, rejecting
+    /// archive entries that escape through symlinked parent directories.
+    private static func isContained(_ url: URL, in root: URL) -> Bool {
+        let rootPath = root.standardizedFileURL.resolvingSymlinksInPath().path
+        let targetPath = url.standardizedFileURL.resolvingSymlinksInPath().path
+        guard rootPath != "/" else { return targetPath.hasPrefix("/") }
+        return targetPath == rootPath || targetPath.hasPrefix(rootPath + "/")
     }
 
     private static func runArchiveTool(_ arguments: [String]) throws {
