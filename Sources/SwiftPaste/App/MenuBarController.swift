@@ -30,6 +30,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     private var menuBarIconCancellable: AnyCancellable?
     private var recordingCancellable: AnyCancellable?
     private var hoverPreviewCancellable: AnyCancellable?
+    private var localizationCancellable: AnyCancellable?
 
     /// Diagnostics routed to the optional file logger.
     private func trace(_ message: String) {
@@ -75,6 +76,13 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             .sink { [weak self] enabled in
                 guard !enabled else { return }
                 Task { @MainActor in self?.closeDetailPopover() }
+            }
+
+        localizationCancellable = AppPreferences.shared.$localizationRevision
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                Task { @MainActor in self?.applyMenuBarIcon() }
             }
     }
 
@@ -271,8 +279,15 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             if self.isQuickLookVisible { return }
             if self.panel?.isKeyWindow == true { return }
             if self.isEventOnStatusItem() { return }
-            // A save/open panel is up — keep the list behind it.
-            if NSApp.keyWindow is NSSavePanel { return }
+            // A save/open panel, sheet, or modal alert is up — keep the list
+            // behind it instead of dismissing it out from under the dialog.
+            if self.panel?.attachedSheet != nil { return }
+            if let keyWindow = NSApp.keyWindow,
+               keyWindow is NSSavePanel
+                   || keyWindow.sheetParent === self.panel
+                   || keyWindow.level == .modalPanel {
+                return
+            }
             self.trace("windowDidResignKey -> hide (isActive=\(NSApp.isActive))")
             self.hidePanel()
         }
@@ -662,7 +677,11 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         if bundleURL.pathExtension == "app" {
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.createsNewApplicationInstance = true
-            NSWorkspace.shared.openApplication(at: bundleURL, configuration: configuration) { _, _ in
+            NSWorkspace.shared.openApplication(at: bundleURL, configuration: configuration) { app, error in
+                guard app != nil, error == nil else {
+                    AppLog.shared.log("restart failed: \(error?.localizedDescription ?? "unknown error")")
+                    return
+                }
                 Task { @MainActor in NSApp.terminate(nil) }
             }
         } else {
@@ -670,8 +689,12 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             let executable = Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])
             let process = Process()
             process.executableURL = executable
-            try? process.run()
-            NSApp.terminate(nil)
+            do {
+                try process.run()
+                NSApp.terminate(nil)
+            } catch {
+                AppLog.shared.log("restart failed: \(error.localizedDescription)")
+            }
         }
     }
 
