@@ -32,8 +32,9 @@ macOS 15+.
 - **Menu bar app** (`LSUIElement`) — no Dock icon.
 - **Global hotkey** to toggle the panel; record your own, defaults to `⌘⇧C`
   (can be disabled).
-- **Keyboard navigation** — `↑`/`↓` to move, `Enter` to paste, and `⌘1`–`⌘9`
-  to paste one of the first nine entries.
+- **Keyboard navigation** — `↑`/`↓` to move, `Enter` to paste, `Space` to
+  preview the selected entry with system Quick Look, and `⌘1`–`⌘9` to paste
+  one of the first nine entries.
 - **Pause / resume recording** at any time; pause for 5/15/60 minutes and it
   resumes automatically. The menu bar icon shows a slash while paused.
 - **Click to copy** — clicking an entry writes it back to the system
@@ -145,6 +146,8 @@ compile the same code.
 - Click the menu bar icon to open the panel, or press `⌘⇧C`.
 - Click an entry to copy it and close the panel.
 - Hover an entry to preview details.
+- Press `Space` to open the selected entry in system Quick Look; press `Space`
+  or `Esc` again to close it.
 - Star an entry to add it to favorites.
 - Right-click the menu bar icon for quick actions:
   - Record clipboard (checked when on)

@@ -18,6 +18,7 @@
 		82E3017D9EDEFFC07A4D14C8 /* L10n.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82AA0CF24FFB68275EB47582 /* L10n.swift */; };
 		865C5F519E69034ECBB1E8E6 /* ClipboardMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC6E8988D9616C0839933EEB /* ClipboardMonitor.swift */; };
 		8F27879CF0A6456634381C4A /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2A5E1BFACE7E76CEF86C2F9 /* main.swift */; };
+		92C1E1D858417FB066BCA65A /* QuickLookController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E2D7F333E11CF2DD83CD3E3 /* QuickLookController.swift */; };
 		97252782D3DDF441C8A2F09A /* AppPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBA117512A3C1F77E255CD12 /* AppPreferences.swift */; };
 		A6AFB9529E219E76D353C893 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE976C584F7717DDCE5358BA /* AppDelegate.swift */; };
 		ABB529AD76FFCCC57D0043EB /* ClipboardStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53EC45CDF434BBD6F2837DE1 /* ClipboardStore.swift */; };
@@ -36,6 +37,7 @@
 /* Begin PBXFileReference section */
 		0E4183B1026A89045E7F8713 /* MenuBarController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarController.swift; sourceTree = "<group>"; };
 		157737D073DC35C750589196 /* SnippetStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnippetStore.swift; sourceTree = "<group>"; };
+		2E2D7F333E11CF2DD83CD3E3 /* QuickLookController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickLookController.swift; sourceTree = "<group>"; };
 		51736926F33812E097707CC9 /* DesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSystem.swift; sourceTree = "<group>"; };
 		531D765D6C769FB6C6400BFA /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		53EC45CDF434BBD6F2837DE1 /* ClipboardStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardStore.swift; sourceTree = "<group>"; };
@@ -147,6 +149,7 @@
 				CF99BADFD405C5FD66101E97 /* AppLog.swift */,
 				E9AA203D5E885EA7717B3641 /* LaunchAtLogin.swift */,
 				0E4183B1026A89045E7F8713 /* MenuBarController.swift */,
+				2E2D7F333E11CF2DD83CD3E3 /* QuickLookController.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -270,6 +273,7 @@
 				F3CB5F5433FC2A226436ECF3 /* LaunchAtLogin.swift in Sources */,
 				092A4768C2F573F02DDD0C6F /* MenuBarController.swift in Sources */,
 				456640CD382A92A80B346C53 /* PanelRouter.swift in Sources */,
+				92C1E1D858417FB066BCA65A /* QuickLookController.swift in Sources */,
 				664753E33C2217E414FD72D3 /* SettingsView.swift in Sources */,
 				C4C9330E3B43DBE54A6CC119 /* SnippetStore.swift in Sources */,
 				13882D0F82045C3E8DE48376 /* SnippetsView.swift in Sources */,

@@ -28,6 +28,7 @@ final class PanelRouter: ObservableObject {
             case moveUp
             case moveDown
             case commit
+            case quickLook
             case quickSelect(Int)
         }
 

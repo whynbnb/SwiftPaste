@@ -143,6 +143,7 @@ struct HistoryRootView: View {
     @ObservedObject var router: PanelRouter
     var onClose: () -> Void
     var onHoverItem: ((ClipboardItem?) -> Void)? = nil
+    var onQuickLook: ((ClipboardItem) -> Void)? = nil
 
     @State private var hoveredItemID: UUID?
     @State private var selectedTab: MainTab = .history
@@ -375,6 +376,8 @@ struct HistoryRootView: View {
             moveSelection(by: 1)
         case .commit:
             commitSelection()
+        case .quickLook:
+            previewSelection()
         case .quickSelect(let position):
             quickSelect(position)
         }
@@ -403,6 +406,18 @@ struct HistoryRootView: View {
         guard !items.isEmpty else { return }
         let item = items.first { $0.id == keyboardSelectionID } ?? items[0]
         requestPaste(item)
+    }
+
+    /// Opens the system Quick Look preview for the highlighted entry. With no
+    /// row highlighted, uses the first visible entry, then the live clipboard.
+    private func previewSelection() {
+        let items = visibleItems
+        let currentID = keyboardSelectionID ?? hoveredItemID
+        let item = items.first { $0.id == currentID }
+            ?? items.first
+            ?? store.currentClipboard
+        guard let item else { return }
+        onQuickLook?(item)
     }
 
     private func quickSelect(_ position: Int) {
@@ -710,6 +725,8 @@ struct HistoryRootView: View {
                     performTransform(item, transform)
                 } onQuickAction: { action in
                     handleQuickAction(action)
+                } onQuickLook: {
+                    onQuickLook?(item)
                 }
                 .appGlass(cornerRadius: 12, tint: Color.accentColor.opacity(0.10))
                 .onGeometryChange(for: CGFloat.self) { proxy in
@@ -1031,6 +1048,8 @@ struct HistoryRootView: View {
                             performTransform(item, transform)
                         } onQuickAction: { action in
                             handleQuickAction(action)
+                        } onQuickLook: {
+                            onQuickLook?(item)
                         }
                         .id(item.id)
                     }
@@ -1141,6 +1160,7 @@ struct HistoryRow: View {
     var onHover: () -> Void
     var onTransform: (TextTransform) -> Void = { _ in }
     var onQuickAction: (RowQuickAction) -> Void = { _ in }
+    var onQuickLook: () -> Void = {}
 
     @State private var thumb: NSImage?
     @State private var swatch: NSColor?
@@ -1240,6 +1260,9 @@ struct HistoryRow: View {
         }
         .onDrag { dragProvider() }
         .contextMenu {
+            if canQuickLook {
+                Button(L10n.t("action.quick_look"), action: onQuickLook)
+            }
             if let url = linkURL {
                 Button(L10n.t("action.open_link")) { onQuickAction(.openURL(url)) }
             }
@@ -1439,6 +1462,18 @@ struct HistoryRow: View {
     private var existingFilePaths: [String] {
         guard item.type == .file else { return [] }
         return item.filePaths.filter { FileManager.default.fileExists(atPath: $0) }
+    }
+
+    /// Whether the clip has a local file Quick Look can display.
+    private var canQuickLook: Bool {
+        switch item.type {
+        case .text:
+            return item.payloadRelativePath != nil
+        case .image:
+            return imageExportURL(for: item) != nil
+        case .file:
+            return !existingFilePaths.isEmpty
+        }
     }
 
     /// Keycap hint (`⌘1`…`⌘9`) marking the quick-paste shortcuts.

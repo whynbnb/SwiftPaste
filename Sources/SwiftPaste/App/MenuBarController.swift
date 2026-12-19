@@ -12,6 +12,9 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.3"
     }
     private var panel: NSPanel?
+    /// Window controller for the list panel; also owns the system Quick Look
+    /// preview session.
+    private var panelWindowController: QuickLookController?
     private var detailPopover: NSPopover?
     /// App that was frontmost before the panel activated SwiftPaste, so focus
     /// can be returned on close and the user can paste straight away.
@@ -226,11 +229,13 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         // Ensure an in-progress shortcut recording can't leave key handling off.
         router.keyboardNavigationEnabled = true
         guard panel?.isVisible == true else {
+            panelWindowController?.hide()
             removeDismissMonitors()
             return
         }
         trace("hide restoreFocus=\(restoreFocus)")
         panel?.orderOut(nil)
+        panelWindowController?.hide()
         removeDismissMonitors()
         if restoreFocus, let app = previousApp,
            app.bundleIdentifier != Bundle.main.bundleIdentifier,
@@ -241,6 +246,12 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     }
 
     func handleAppResignActive() {
+        // Clicking the system Quick Look panel can briefly deactivate this
+        // accessory app even though the click belongs to our own preview UI.
+        if isQuickLookVisible,
+           panelWindowController?.isPointInsidePreview(NSEvent.mouseLocation) == true {
+            return
+        }
         trace("appResignActive -> hide")
         hidePanel()
     }
@@ -251,10 +262,13 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         if isEventOnStatusItem() { return }
         // Popover becomes key briefly / steals focus — keep list open.
         if isDetailPopoverVisible { return }
+        // Quick Look becomes key while previewing a clip — keep list open.
+        if isQuickLookVisible { return }
         // Defer: if popover appears in the same event cycle, keep panel.
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             if self.isDetailPopoverVisible { return }
+            if self.isQuickLookVisible { return }
             if self.panel?.isKeyWindow == true { return }
             if self.isEventOnStatusItem() { return }
             // A save/open panel is up — keep the list behind it.
@@ -262,6 +276,30 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             self.trace("windowDidResignKey -> hide (isActive=\(NSApp.isActive))")
             self.hidePanel()
         }
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        guard notification.object as? NSWindow === panel else { return }
+        // Clicking back into the list dismisses any lingering Quick Look panel.
+        if isQuickLookVisible {
+            panelWindowController?.hide()
+        }
+    }
+
+    private var isQuickLookVisible: Bool {
+        panelWindowController?.isPreviewVisible == true
+    }
+
+    /// Presents the selected clip in the system Quick Look panel.
+    private func showQuickLook(for item: ClipboardItem) {
+        let items = QuickLookContent.items(for: item)
+        guard !items.isEmpty else { return }
+        closeDetailPopover()
+        // Keep the list on screen if showing Quick Look briefly deactivates
+        // the accessory app; it is hidden explicitly when the user clicks
+        // outside both panels.
+        panel?.hidesOnDeactivate = false
+        panelWindowController?.show(items)
     }
 
     // MARK: - Detail popover (system positions / flips)
@@ -360,6 +398,9 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             },
             onHoverItem: { [weak self] item in
                 self?.handleHoverItem(item)
+            },
+            onQuickLook: { [weak self] item in
+                self?.showQuickLook(for: item)
             }
         )
         let hosting = NSHostingView(rootView: root)
@@ -394,6 +435,15 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             cornerRadius: windowCornerRadius(for: panel)
         )
         hideTitlebarButtons(panel)
+        let windowController = QuickLookController(window: panel)
+        windowController.onClose = { [weak self] in
+            guard let self else { return }
+            self.panel?.hidesOnDeactivate = true
+            guard let panel = self.panel, panel.isVisible else { return }
+            // Return keyboard focus to the list after Quick Look closes.
+            panel.makeKeyAndOrderFront(nil)
+        }
+        panelWindowController = windowController
         self.panel = panel
         return panel
     }
@@ -643,12 +693,39 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             // panel from the hover preview.
             guard let panel = self.panel else { return event }
             let popoverWindow = self.detailPopover?.contentViewController?.view.window
+            let isQuickLookWindow = self.panelWindowController?.isPreviewPanelWindow(event.window) == true
             if event.keyCode == 53 { // Esc
                 if event.window === panel || event.window === popoverWindow {
                     self.hidePanel(restoreFocus: true)
                     return nil
                 }
+                if isQuickLookWindow {
+                    self.panelWindowController?.hide()
+                    return nil
+                }
                 return event
+            }
+            if isQuickLookWindow {
+                // Space toggles the system preview closed, matching Finder.
+                let modifiers = event.modifierFlags.intersection([.command, .control, .option, .function])
+                if event.keyCode == 49, modifiers.isEmpty {
+                    if !event.isARepeat {
+                        self.panelWindowController?.hide()
+                    }
+                    return nil
+                }
+                return event
+            }
+            if event.window === popoverWindow {
+                // The hover preview can briefly hold key focus; Space should
+                // still open Quick Look for the entry it describes.
+                guard self.router.route == .main, event.keyCode == 49 else { return event }
+                let modifiers = event.modifierFlags.intersection([.command, .control, .option, .function])
+                guard modifiers.isEmpty,
+                      !(event.window?.firstResponder is NSTextView) else { return event }
+                guard !event.isARepeat else { return nil }
+                self.router.command = .init(kind: .quickLook)
+                return nil
             }
             guard event.window === panel else { return event }
             // List navigation only makes sense on the main screen; let text
@@ -657,13 +734,29 @@ final class MenuBarController: NSObject, NSWindowDelegate {
 
             switch event.keyCode {
             case 126: // Up arrow
+                self.endSearchEditingIfNeeded(in: panel)
                 self.router.command = .init(kind: .moveUp)
                 return nil
             case 125: // Down arrow
+                self.endSearchEditingIfNeeded(in: panel)
                 self.router.command = .init(kind: .moveDown)
                 return nil
             case 36, 76: // Return / keypad Enter
+                self.endSearchEditingIfNeeded(in: panel)
                 self.router.command = .init(kind: .commit)
+                return nil
+            case 49: // Space
+                let modifiers = event.modifierFlags.intersection([.command, .control, .option, .function])
+                guard modifiers.isEmpty else { return event }
+                if let editor = event.window?.firstResponder as? NSTextView {
+                    // A non-empty query keeps Space for multi-word searches.
+                    // With an empty field (or after navigating the list),
+                    // Space opens Quick Look and leaves search editing.
+                    guard editor.string.isEmpty, !editor.hasMarkedText() else { return event }
+                    panel.makeFirstResponder(nil)
+                }
+                guard !event.isARepeat else { return nil }
+                self.router.command = .init(kind: .quickLook)
                 return nil
             default:
                 break
@@ -685,9 +778,19 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             return event
         }
 
-        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            // Global events carry screen coordinates in `locationInWindow`.
+            let location = event.locationInWindow
+            let mouseLocation = NSEvent.mouseLocation
             Task { @MainActor in
-                self?.hidePanel()
+                guard let self else { return }
+                // A click on the Quick Look panel can arrive as a global event
+                // when its content is hosted out of process; keep both open.
+                if self.panelWindowController?.isPointInsidePreview(location) == true
+                    || self.panelWindowController?.isPointInsidePreview(mouseLocation) == true {
+                    return
+                }
+                self.hidePanel()
             }
         }
     }
@@ -716,6 +819,10 @@ final class MenuBarController: NSObject, NSWindowDelegate {
            event.window === popoverWindow {
             return
         }
+        // Interacting with the Quick Look panel should not dismiss the list.
+        if isEventOnQuickLookPanel(event) {
+            return
+        }
         // Save/open panels and modal alerts belong to the action they present,
         // not to the list behind them.
         if let window = event.window {
@@ -733,6 +840,28 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             return
         }
         hidePanel()
+    }
+
+    /// Leaves the search field when keyboard navigation moves to the list, so
+    /// Space and other list keys no longer go to the text editor.
+    private func endSearchEditingIfNeeded(in window: NSWindow?) {
+        guard window?.firstResponder is NSTextView else { return }
+        window?.makeFirstResponder(nil)
+    }
+
+    private func isEventOnQuickLookPanel(_ event: NSEvent) -> Bool {
+        guard let controller = panelWindowController, controller.isPreviewVisible else {
+            return false
+        }
+        if controller.isPreviewPanelWindow(event.window) { return true }
+        let screenPoint: NSPoint
+        if let window = event.window {
+            screenPoint = window.convertPoint(toScreen: event.locationInWindow)
+        } else {
+            screenPoint = event.locationInWindow
+        }
+        return controller.isPointInsidePreview(screenPoint)
+            || controller.isPointInsidePreview(NSEvent.mouseLocation)
     }
 
     private func isEventOnStatusItem() -> Bool {
