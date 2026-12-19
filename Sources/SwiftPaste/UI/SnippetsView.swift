@@ -31,7 +31,6 @@ struct SnippetsView: View {
                     },
                     onDelete: {
                         guard let snippet = target.snippet else { return }
-                        editing = nil
                         pendingDelete = snippet
                     }
                 )
@@ -51,6 +50,9 @@ struct SnippetsView: View {
             Button(L10n.t("action.cancel"), role: .cancel) {}
             Button(L10n.t("action.delete"), role: .destructive) {
                 snippets.delete(snippet)
+                if editing?.snippet?.id == snippet.id {
+                    editing = nil
+                }
                 pendingDelete = nil
             }
         } message: { _ in
