@@ -26,7 +26,7 @@ struct ClipboardItem: Identifiable, Codable, Equatable, Sendable {
     /// so history written before this field still decodes.
     let lineCount: Int?
     /// Bundle identifier of the app the clip was copied from, when recorded.
-    let sourceBundleID: String?
+    var sourceBundleID: String?
     /// Pixel size hint for images (no bitmap in RAM).
     let imagePixelWidth: Int?
     let imagePixelHeight: Int?

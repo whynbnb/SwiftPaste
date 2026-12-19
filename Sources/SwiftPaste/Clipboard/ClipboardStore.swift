@@ -30,8 +30,11 @@ final class ClipboardStore: ObservableObject {
     }
 
     private let storage = DiskStorage.shared
-    /// Suppress capture when we write to pasteboard ourselves.
-    private(set) var isWritingPasteboard = false
+    /// Change count of the last pasteboard write made by SwiftPaste itself, so
+    /// the monitor doesn't record our own click-to-paste as a new copy.
+    private var selfWrittenChangeCount: Int?
+    /// Distinguishes delayed paste syncs when several items are pasted quickly.
+    private var pasteSequence: UInt = 0
     private var knownHashes: Set<String> = []
     private var favoriteHashes: Set<String> = []
     /// Ephemeral payload used only for the live "current" strip when not in history.
@@ -50,8 +53,6 @@ final class ClipboardStore: ObservableObject {
     /// Pending auto-resume and clipboard-clear timers.
     private var pauseResumeTask: Task<Void, Never>?
     private var clipboardClearTask: Task<Void, Never>?
-    /// Change count when the clear was scheduled, so a newer copy isn't wiped.
-    private var clipboardClearChangeCount: Int?
     /// Monotonic token used to discard captures that finish after a newer
     /// change or a forced refresh.
     private var captureGeneration: UInt = 0
@@ -67,6 +68,8 @@ final class ClipboardStore: ObservableObject {
         hotkeyEnabled = AppSettings.hotkeyEnabled
         restoreRecordingPause()
         refreshFromPasteboard(NSPasteboard.general, force: true)
+        // A clipboard that survived a relaunch should still respect auto-clear.
+        updateClipboardClearSchedule()
     }
 
     func isFavorite(_ item: ClipboardItem) -> Bool {
@@ -128,6 +131,7 @@ final class ClipboardStore: ObservableObject {
         storage.deletePayloads(for: removed)
         storage.saveFavorites(favorites)
         if let current = currentClipboard, removedIDs.contains(current.id) {
+            discardCurrentClipboard()
             refreshCurrentClipboardWithoutRecording()
         }
     }
@@ -144,6 +148,7 @@ final class ClipboardStore: ObservableObject {
         favoriteHashes.removeAll()
         storage.saveFavorites(favorites)
         if let current = currentClipboard, removedIDs.contains(current.id) {
+            discardCurrentClipboard()
             refreshCurrentClipboardWithoutRecording()
         }
     }
@@ -181,7 +186,9 @@ final class ClipboardStore: ObservableObject {
 
         if !newHistory.isEmpty {
             let importedIDs = Set(newHistory.map(\.id))
-            items = newHistory + items
+            // Keep the list chronological so old archive entries don't jump
+            // ahead of newer current entries, then trim the oldest if needed.
+            items = (newHistory + items).sorted { $0.createdAt > $1.createdAt }
             for item in newHistory { knownHashes.insert(item.contentHash) }
             enforceItemLimit()
             let retained = items.reduce(0) { count, item in
@@ -192,7 +199,7 @@ final class ClipboardStore: ObservableObject {
         }
 
         if !newFavorites.isEmpty {
-            favorites = newFavorites + favorites
+            favorites = (newFavorites + favorites).sorted { $0.createdAt > $1.createdAt }
             for item in newFavorites { favoriteHashes.insert(item.contentHash) }
             importedFavoriteCount = newFavorites.count
         }
@@ -201,7 +208,15 @@ final class ClipboardStore: ObservableObject {
         if !newFavorites.isEmpty { storage.saveFavorites(favorites) }
 
         if let current = currentClipboard {
-            currentExistsInHistory = knownHashes.contains(current.contentHash)
+            if let existing = items.first(where: { $0.contentHash == current.contentHash }) {
+                if existing.id != current.id {
+                    clearEphemeralCurrent()
+                    currentClipboard = existing
+                }
+                currentExistsInHistory = true
+            } else {
+                currentExistsInHistory = false
+            }
         }
 
         return BackupService.ApplyResult(
@@ -299,9 +314,19 @@ final class ClipboardStore: ObservableObject {
     }
 
     func captureFromPasteboard(_ pasteboard: NSPasteboard) {
+        if let own = selfWrittenChangeCount, pasteboard.changeCount == own {
+            return
+        }
+        beginCapture(pasteboard, force: false, record: true)
+    }
+
+    /// Shared capture pipeline for monitor events and internal refreshes.
+    /// Heavy parsing runs off the main actor, with guards so a stale result can
+    /// never overwrite a newer pasteboard state.
+    private func beginCapture(_ pasteboard: NSPasteboard, force: Bool, record: Bool) {
         captureGeneration &+= 1
         let generation = captureGeneration
-        guard let context = prepareCapture(pasteboard, force: false) else { return }
+        guard let context = prepareCapture(pasteboard, force: force) else { return }
 
         let changeCount = pasteboard.changeCount
         let snapshot = Self.makeSnapshot(from: pasteboard)
@@ -324,7 +349,8 @@ final class ClipboardStore: ObservableObject {
             }
             self.applyDraft(
                 draft,
-                force: false,
+                force: force,
+                record: record,
                 sourceBundleID: context.sourceBundleID
             )
         }
@@ -333,8 +359,6 @@ final class ClipboardStore: ObservableObject {
     /// Runs the pasteboard privacy checks and schedules auto-clear. Returns nil
     /// when this change should be ignored.
     private func prepareCapture(_ pasteboard: NSPasteboard, force: Bool) -> CaptureContext? {
-        if isWritingPasteboard && !force { return nil }
-
         // Schedule before any privacy/format filtering: the auto-clear setting
         // applies to every clipboard change, including content we don't record.
         if !force { scheduleClipboardClear() }
@@ -343,6 +367,7 @@ final class ClipboardStore: ObservableObject {
         // (password managers, secure fields) and content from excluded apps.
         if AppSettings.ignoreConcealed, Self.containsPrivateTypes(pasteboard) {
             AppLog.shared.log("skipped transient/concealed pasteboard content")
+            discardCurrentClipboard()
             return nil
         }
         // The app that made this copy, when this is a real capture event.
@@ -356,6 +381,7 @@ final class ClipboardStore: ObservableObject {
 
         if let frontmostBundleID, AppSettings.blacklistedApps.contains(frontmostBundleID) {
             AppLog.shared.log("skipped blacklisted app \(frontmostBundleID)")
+            discardCurrentClipboard()
             return nil
         }
 
@@ -365,31 +391,23 @@ final class ClipboardStore: ObservableObject {
     }
 
     private func refreshFromPasteboard(_ pasteboard: NSPasteboard, force: Bool, record: Bool = true) {
-        // Invalidate any capture still running on a background queue.
-        captureGeneration &+= 1
-        guard let context = prepareCapture(pasteboard, force: force) else { return }
-
-        let snapshot = Self.makeSnapshot(from: pasteboard)
-        guard let draft = Self.process(snapshot) else {
-            handleNoDraft(pasteboardIsEmpty: snapshot.pasteboardIsEmpty)
-            return
-        }
-        applyDraft(
-            draft,
-            force: force,
-            record: record,
-            sourceBundleID: context.sourceBundleID
-        )
+        beginCapture(pasteboard, force: force, record: record)
     }
 
     private func handleNoDraft(pasteboardIsEmpty: Bool) {
-        currentClipboard = nil
-        currentExistsInHistory = false
+        discardCurrentClipboard()
         // Keep a pending clear for unreadable content; cancel only when the
         // pasteboard is genuinely empty.
         if pasteboardIsEmpty {
             cancelScheduledClipboardClear()
         }
+    }
+
+    /// Clears the live strip and removes any temporary paused-mode payload.
+    private func discardCurrentClipboard() {
+        clearEphemeralCurrent()
+        currentClipboard = nil
+        currentExistsInHistory = false
     }
 
     private func applyDraft(
@@ -404,6 +422,8 @@ final class ClipboardStore: ObservableObject {
             if !force, let index = items.firstIndex(where: { $0.id == existing.id }) {
                 var bumped = items[index]
                 bumped.createdAt = Date()
+                // A fresh copy refreshes where the content came from.
+                if let sourceBundleID { bumped.sourceBundleID = sourceBundleID }
                 if index != 0 {
                     items.remove(at: index)
                     items.insert(bumped, at: 0)
@@ -426,12 +446,26 @@ final class ClipboardStore: ObservableObject {
         clearEphemeralCurrent()
 
         if recordingEnabled && record {
-            let item = persistDraft(draft, sourceBundleID: sourceBundleID)
-            insertNew(item)
+            guard let item = persistDraft(draft, sourceBundleID: sourceBundleID) else {
+                AppLog.shared.log("failed to store clipboard payload")
+                discardCurrentClipboard()
+                return
+            }
+            guard insertNew(item) else {
+                // Another state already owns this hash; don't leave an orphan
+                // payload or point the live strip at an unlisted item.
+                storage.deletePayload(relativePath: item.payloadRelativePath)
+                discardCurrentClipboard()
+                return
+            }
             currentClipboard = item
         } else {
             // Show live content without adding to history (ephemeral disk payload).
             currentClipboard = persistDraft(draft, ephemeral: true, sourceBundleID: sourceBundleID)
+            if currentClipboard == nil {
+                AppLog.shared.log("failed to store clipboard payload")
+                currentExistsInHistory = false
+            }
         }
     }
 
@@ -448,13 +482,15 @@ final class ClipboardStore: ObservableObject {
         }
     }
 
-    private func insertNew(_ item: ClipboardItem) {
-        guard !item.isEmpty else { return }
-        guard !knownHashes.contains(item.contentHash) else { return }
+    @discardableResult
+    private func insertNew(_ item: ClipboardItem) -> Bool {
+        guard !item.isEmpty else { return false }
+        guard !knownHashes.contains(item.contentHash) else { return false }
         items.insert(item, at: 0)
         knownHashes.insert(item.contentHash)
         trimIfNeeded()
         storage.saveIndex(items)
+        return true
     }
 
     private func trimIfNeeded() {
@@ -485,6 +521,7 @@ final class ClipboardStore: ObservableObject {
                !items.contains(where: { $0.id == current.id }) {
                 // The current entry was just trimmed; rebuild the live strip
                 // from the pasteboard instead of leaving a dead payload.
+                discardCurrentClipboard()
                 refreshCurrentClipboardWithoutRecording()
             } else if let current = currentClipboard {
                 currentExistsInHistory = knownHashes.contains(current.contentHash)
@@ -613,7 +650,7 @@ final class ClipboardStore: ObservableObject {
 
         // Transcode straight to PNG with ImageIO: no NSImage/TIFF round-trip, so
         // large screenshots don't briefly hold several full-size copies.
-        let encoded = Self.encodeImage(raw, inputType: inputType)
+        guard let encoded = Self.encodeImage(raw, inputType: inputType) else { return nil }
         // Hash stored bytes so re-paste from history matches.
         let hash = DiskStorage.hashData(encoded.data)
 
@@ -667,21 +704,25 @@ final class ClipboardStore: ObservableObject {
         _ draft: Draft,
         ephemeral: Bool = false,
         sourceBundleID: String? = nil
-    ) -> ClipboardItem {
+    ) -> ClipboardItem? {
         let id = UUID()
         var path: String?
 
         switch draft.type {
         case .text:
-            if let text = draft.pendingText {
-                path = storage.writeText(text, id: id)
-            }
+            guard let text = draft.pendingText,
+                  let written = storage.writeText(text, id: id) else { return nil }
+            path = written
         case .image:
-            if let data = draft.pendingImageData {
-                path = storage.writeImageData(data, id: id, utType: draft.pendingImageType ?? .png)
-            }
+            guard let data = draft.pendingImageData,
+                  let written = storage.writeImageData(
+                      data,
+                      id: id,
+                      utType: draft.pendingImageType ?? .png
+                  ) else { return nil }
+            path = written
         case .file:
-            break
+            guard !draft.filePaths.isEmpty else { return nil }
         }
 
         if ephemeral {
@@ -711,12 +752,15 @@ final class ClipboardStore: ObservableObject {
     private nonisolated static func encodeImage(
         _ data: Data,
         inputType: UTType
-    ) -> (data: Data, utType: UTType, width: Int?, height: Int?) {
+    ) -> (data: Data, utType: UTType, width: Int?, height: Int?)? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
-            return (data, inputType, nil, nil)
+            // Unreadable image data shouldn't become a broken history entry.
+            return nil
         }
         let size = pixelSize(of: source)
-        if inputType == .png || (CGImageSourceGetType(source) as String?) == UTType.png.identifier {
+        let sourceType = CGImageSourceGetType(source) as String?
+        if sourceType == UTType.png.identifier
+            || (sourceType == nil && inputType == .png) {
             return (data, .png, size.width, size.height)
         }
         let output = NSMutableData()
@@ -765,52 +809,69 @@ final class ClipboardStore: ObservableObject {
     /// files are gone are skipped; returns whether anything was written.
     @discardableResult
     func paste(_ item: ClipboardItem) -> Bool {
-        isWritingPasteboard = true
+        // Resolve the payload before touching the pasteboard so a missing or
+        // unreadable payload can never wipe the user's current clipboard.
+        enum Payload {
+            case text(String)
+            case image(Data, NSPasteboard.PasteboardType)
+            case files([NSURL])
+        }
 
-        let pb = NSPasteboard.general
-        pb.clearContents()
-
-        var wrote = false
+        let payload: Payload
         switch item.type {
         case .text:
-            if let rel = item.payloadRelativePath,
-               let text = storage.readText(relativePath: rel) {
-                wrote = pb.setString(text, forType: .string)
-            }
+            guard let rel = item.payloadRelativePath,
+                  let text = storage.readText(relativePath: rel) else { return false }
+            payload = .text(text)
         case .image:
-            if let rel = item.payloadRelativePath,
-               let data = storage.readData(relativePath: rel) {
-                if rel.hasSuffix(".png") {
-                    wrote = pb.setData(data, forType: .png)
-                } else {
-                    wrote = pb.setData(data, forType: .tiff)
-                }
-            }
+            guard let rel = item.payloadRelativePath,
+                  let data = storage.readData(relativePath: rel),
+                  !data.isEmpty else { return false }
+            payload = .image(data, rel.hasSuffix(".png") ? .png : .tiff)
         case .file:
             let urls = item.filePaths
                 .filter { storage.fileExists(atAbsolutePath: $0) }
                 .map { URL(fileURLWithPath: $0) as NSURL }
-            if !urls.isEmpty {
-                wrote = pb.writeObjects(urls)
-            }
+            guard !urls.isEmpty else { return false }
+            payload = .files(urls)
+        }
+
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        let wrote: Bool
+        switch payload {
+        case .text(let text):
+            wrote = pb.setString(text, forType: .string)
+        case .image(let data, let type):
+            wrote = pb.setData(data, forType: type)
+        case .files(let urls):
+            wrote = pb.writeObjects(urls)
+        }
+
+        guard wrote else {
+            selfWrittenChangeCount = pb.changeCount
+            discardCurrentClipboard()
+            cancelScheduledClipboardClear()
+            return false
         }
 
         currentClipboard = item
         currentExistsInHistory = knownHashes.contains(item.contentHash)
-
-        if wrote {
-            scheduleClipboardClear()
-        } else {
-            cancelScheduledClipboardClear()
-        }
-
+        scheduleClipboardClear()
+        // Remember our own write so the monitor doesn't record it as a new copy
+        // (including when the user copies something else right afterwards).
+        selfWrittenChangeCount = pb.changeCount
+        pasteSequence &+= 1
+        let sequence = pasteSequence
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-            guard let self else { return }
-            self.isWritingPasteboard = false
+            guard let self, self.pasteSequence == sequence else { return }
+            let pasteboard = NSPasteboard.general
+            guard let own = self.selfWrittenChangeCount,
+                  pasteboard.changeCount == own else { return }
             // Sync current strip without re-recording (hash already known).
-            self.refreshFromPasteboard(NSPasteboard.general, force: true)
+            self.refreshFromPasteboard(pasteboard, force: true)
         }
-        return wrote
+        return true
     }
 
     func delete(_ item: ClipboardItem) {
@@ -823,6 +884,7 @@ final class ClipboardStore: ObservableObject {
         storage.saveIndex(items)
 
         if wasCurrent {
+            discardCurrentClipboard()
             refreshCurrentClipboardWithoutRecording()
         } else if let current = currentClipboard {
             currentExistsInHistory = knownHashes.contains(current.contentHash)
@@ -834,7 +896,7 @@ final class ClipboardStore: ObservableObject {
         items.removeAll()
         knownHashes.removeAll()
         thumbnailCache.removeAllObjects()
-        clearEphemeralCurrent()
+        discardCurrentClipboard()
         storage.saveIndex(items)
         // Favorites untouched. Re-sync the live strip without re-recording the
         // clipboard; otherwise clearing history immediately adds the current
@@ -903,6 +965,7 @@ final class ClipboardStore: ObservableObject {
             historyIDs.contains(current.id) || favoriteIDs.contains(current.id)
         } ?? false
         if currentAffected {
+            discardCurrentClipboard()
             refreshCurrentClipboardWithoutRecording()
         } else if let current = currentClipboard {
             currentExistsInHistory = knownHashes.contains(current.contentHash)
@@ -959,13 +1022,17 @@ final class ClipboardStore: ObservableObject {
         let hash = DiskStorage.hashString(text)
 
         if let existing = items.first(where: { $0.contentHash == hash }) {
-            if items.first?.id != existing.id {
+            var bumped = existing
+            bumped.createdAt = Date()
+            if items.first?.id == existing.id {
+                items[0] = bumped
+            } else {
                 items.removeAll { $0.id == existing.id }
-                items.insert(existing, at: 0)
-                storage.saveIndex(items)
+                items.insert(bumped, at: 0)
             }
-            paste(existing)
-            return existing
+            storage.saveIndex(items)
+            paste(bumped)
+            return bumped
         }
 
         let draft = Draft(
@@ -980,8 +1047,11 @@ final class ClipboardStore: ObservableObject {
             pendingImageData: nil,
             pendingImageType: nil
         )
-        let item = persistDraft(draft)
-        insertNew(item)
+        guard let item = persistDraft(draft) else { return nil }
+        guard insertNew(item) else {
+            storage.deletePayload(relativePath: item.payloadRelativePath)
+            return nil
+        }
         paste(item)
         return item
     }
@@ -991,9 +1061,7 @@ final class ClipboardStore: ObservableObject {
     func clearCurrentClipboard() {
         cancelScheduledClipboardClear()
         NSPasteboard.general.clearContents()
-        clearEphemeralCurrent()
-        currentClipboard = nil
-        currentExistsInHistory = false
+        discardCurrentClipboard()
         AppLog.shared.log("cleared current clipboard")
     }
 
@@ -1002,7 +1070,6 @@ final class ClipboardStore: ObservableObject {
     func cancelScheduledClipboardClear() {
         clipboardClearTask?.cancel()
         clipboardClearTask = nil
-        clipboardClearChangeCount = nil
     }
 
     /// Re-evaluates the clear timer after the preference changes (0 cancels;
@@ -1023,7 +1090,6 @@ final class ClipboardStore: ObservableObject {
         guard minutes > 0 else { return }
 
         let count = NSPasteboard.general.changeCount
-        clipboardClearChangeCount = count
         clipboardClearTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(TimeInterval(minutes * 60)))
             guard !Task.isCancelled, let self else { return }
@@ -1122,8 +1188,13 @@ final class ClipboardStore: ObservableObject {
         let cap = limit * 8 + 256
         let sample = String(text[start...].prefix(cap))
         let single = sample
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
             .replacingOccurrences(of: "\n", with: " ")
             .replacingOccurrences(of: "\t", with: " ")
+            .replacingOccurrences(of: "\u{0085}", with: " ")
+            .replacingOccurrences(of: "\u{2028}", with: " ")
+            .replacingOccurrences(of: "\u{2029}", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if single.count <= limit { return single }
         let idx = single.index(single.startIndex, offsetBy: limit)
@@ -1354,39 +1425,61 @@ enum TextTransform: String, CaseIterable, Identifiable {
         return result.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Decodes named and numeric HTML entities in a single pass, so an encoded
+    /// entity such as `&amp;lt;` becomes literal `&lt;` instead of being
+    /// decoded a second time.
     private static func decodeEntities(_ text: String) -> String {
         let named = [
             "&nbsp;": " ", "&amp;": "&", "&lt;": "<", "&gt;": ">",
             "&quot;": "\"", "&#39;": "'", "&apos;": "'", "&mdash;": "—", "&ndash;": "–"
         ]
-        var result = text
-        for (entity, replacement) in named {
-            result = result.replacingOccurrences(of: entity, with: replacement)
+        var result = ""
+        var index = text.startIndex
+        while index < text.endIndex {
+            guard text[index] == "&" else {
+                result.append(text[index])
+                index = text.index(after: index)
+                continue
+            }
+            // Entity names and numeric references are short; bound the lookahead.
+            let tail = text[index...].prefix(16)
+            guard let semicolon = tail.firstIndex(of: ";") else {
+                result.append(text[index])
+                index = text.index(after: index)
+                continue
+            }
+            let entity = String(text[index...semicolon])
+            if let replacement = named[entity] {
+                result += replacement
+                index = text.index(after: semicolon)
+                continue
+            }
+            if entity.hasPrefix("&#"),
+               let scalar = numericEntityScalar(String(entity.dropFirst(2).dropLast())) {
+                result.append(Character(scalar))
+                index = text.index(after: semicolon)
+                continue
+            }
+            // Unknown entity: keep the ampersand and continue scanning after it.
+            result.append(text[index])
+            index = text.index(after: index)
         }
-        return decodeNumericEntities(result)
+        return result
     }
 
-    private static func decodeNumericEntities(_ text: String) -> String {
-        let pattern = "&#(x?[0-9A-Fa-f]+);"
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
-        let ns = text as NSString
-        var result = ""
-        var last = 0
-        regex.enumerateMatches(in: text, range: NSRange(location: 0, length: ns.length)) { match, _, _ in
-            guard let match else { return }
-            result += ns.substring(with: NSRange(location: last, length: match.range.location - last))
-            let value = ns.substring(with: match.range(at: 1))
-            let scalarValue: UInt32? = value.lowercased().hasPrefix("x")
-                ? UInt32(value.dropFirst(), radix: 16)
-                : UInt32(value)
-            if let scalarValue, let scalar = UnicodeScalar(scalarValue) {
-                result.append(Character(scalar))
-            } else {
-                result += ns.substring(with: match.range)
-            }
-            last = match.range.location + match.range.length
+    private static func numericEntityScalar(_ body: String) -> UnicodeScalar? {
+        let value: UInt32?
+        if body.hasPrefix("x") || body.hasPrefix("X") {
+            let digits = body.dropFirst()
+            guard !digits.isEmpty,
+                  digits.allSatisfy({ $0.isHexDigit }) else { return nil }
+            value = UInt32(digits, radix: 16)
+        } else {
+            guard !body.isEmpty,
+                  body.allSatisfy({ $0.isNumber && $0.isASCII }) else { return nil }
+            value = UInt32(body)
         }
-        result += ns.substring(from: last)
-        return result
+        guard let value else { return nil }
+        return UnicodeScalar(value)
     }
 }
