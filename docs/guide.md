@@ -104,8 +104,9 @@ and build details. For a quick overview, see the [README](../README.md).
 
 - **Snippets** — save common replies, addresses, and templates on their own
   page, reached from the header bookmark and the status menu. Create, edit,
-  delete, search, and click to copy. Copying a snippet uses the normal clipboard
-  path, so it is recorded and follows auto-clear.
+  reorder, delete, search, and click to copy. Bodies may use `{date}`, `{time}`,
+  `{datetime}`, and `{clipboard}`, expanded at copy time. Copying a snippet uses
+  the normal clipboard path, so it is recorded and follows auto-clear.
 - **Backup and restore** — export history, favorites, and snippets as a zip from
   Settings (history/favorites optionally limited to a rolling last 30/90 days,
   rolling last year, or a custom date range), then merge that backup on another

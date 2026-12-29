@@ -115,6 +115,22 @@ final class CoreTests: XCTestCase {
         )
     }
 
+    func testSnippetTemplateExpansion() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let now = calendar.date(from: DateComponents(
+            year: 2026, month: 6, day: 15, hour: 9, minute: 5
+        ))!
+        let expanded = SnippetTemplate.expand(
+            "{date} {time} {datetime} [{clipboard}]",
+            now: now,
+            clipboard: "copied"
+        )
+        XCTAssertEqual(expanded, "2026-06-15 09:05 2026-06-15 09:05 [copied]")
+        XCTAssertEqual(SnippetTemplate.expand("plain", now: now), "plain")
+        XCTAssertEqual(SnippetTemplate.expand("{clipboard}", now: now, clipboard: nil), "")
+    }
+
     func testTextTransforms() {
         XCTAssertEqual(TextTransform.trim.apply(to: "  hello \n"), "hello")
         XCTAssertEqual(TextTransform.jsonCompact.apply(to: "{ \"a\" : 1 }"), "{\"a\":1}")

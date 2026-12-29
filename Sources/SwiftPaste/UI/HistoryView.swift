@@ -267,7 +267,8 @@ struct HistoryRootView: View {
                     snippets: .shared,
                     onBack: { router.route = .main },
                     onUse: { snippet in
-                        store.copyText(snippet.content)
+                        let clipboard = NSPasteboard.general.string(forType: .string)
+                        store.copyText(SnippetTemplate.expand(snippet.content, clipboard: clipboard))
                         onClose()
                     }
                 )

@@ -46,6 +46,37 @@ struct Snippet: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+/// Expands lightweight placeholders in snippet bodies at copy time. Kept
+/// separate from the store so it can be unit-tested and only runs on copy.
+enum SnippetTemplate {
+    static func expand(_ text: String, now: Date = Date(), clipboard: String? = nil) -> String {
+        guard text.contains("{") else { return text }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        var result = text
+        if result.contains("{date}") {
+            formatter.dateFormat = "yyyy-MM-dd"
+            result = result.replacingOccurrences(of: "{date}", with: formatter.string(from: now))
+        }
+        if result.contains("{time}") {
+            formatter.dateFormat = "HH:mm"
+            result = result.replacingOccurrences(of: "{time}", with: formatter.string(from: now))
+        }
+        if result.contains("{datetime}") {
+            formatter.dateFormat = "yyyy-MM-dd HH:mm"
+            result = result.replacingOccurrences(
+                of: "{datetime}",
+                with: formatter.string(from: now)
+            )
+        }
+        if result.contains("{clipboard}") {
+            result = result.replacingOccurrences(of: "{clipboard}", with: clipboard ?? "")
+        }
+        return result
+    }
+}
+
 /// Owns the small, in-memory snippet list and writes changes to disk. Snippets
 /// are user-authored text, so keeping the full bodies resident is cheap.
 @MainActor
@@ -105,6 +136,15 @@ final class SnippetStore: ObservableObject {
 
     func delete(_ snippet: Snippet) {
         delete(snippet.id)
+    }
+
+    /// Moves a snippet one position up or down in the displayed order.
+    func move(_ id: UUID, by offset: Int) {
+        guard let index = snippets.firstIndex(where: { $0.id == id }) else { return }
+        let target = index + offset
+        guard snippets.indices.contains(target) else { return }
+        snippets.swapAt(index, target)
+        persist()
     }
 
     struct MergeResult: Sendable {

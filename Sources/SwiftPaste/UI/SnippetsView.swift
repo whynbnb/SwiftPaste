@@ -80,8 +80,12 @@ struct SnippetsView: View {
                         ForEach(filteredSnippets) { snippet in
                             SnippetRow(
                                 snippet: snippet,
+                                canMoveUp: snippets.snippets.first?.id != snippet.id,
+                                canMoveDown: snippets.snippets.last?.id != snippet.id,
                                 onUse: { onUse(snippet) },
                                 onEdit: { editing = EditorTarget(snippet: snippet) },
+                                onMoveUp: { snippets.move(snippet.id, by: -1) },
+                                onMoveDown: { snippets.move(snippet.id, by: 1) },
                                 onDelete: { pendingDelete = snippet }
                             )
                         }
@@ -224,8 +228,12 @@ struct SnippetsView: View {
 
 private struct SnippetRow: View {
     let snippet: Snippet
+    var canMoveUp: Bool
+    var canMoveDown: Bool
     var onUse: () -> Void
     var onEdit: () -> Void
+    var onMoveUp: () -> Void
+    var onMoveDown: () -> Void
     var onDelete: () -> Void
 
     @State private var isHovered = false
@@ -251,10 +259,7 @@ private struct SnippetRow: View {
             .onTapGesture(perform: onUse)
 
             Menu {
-                Button(L10n.t("snippets.edit"), action: onEdit)
-                Button(L10n.t("snippets.copy"), action: onUse)
-                Divider()
-                Button(L10n.t("action.delete"), role: .destructive, action: onDelete)
+                snippetMenuItems
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 12, weight: .semibold))
@@ -282,12 +287,22 @@ private struct SnippetRow: View {
         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .onHover { isHovered = $0 }
         .contextMenu {
-            Button(L10n.t("snippets.copy"), action: onUse)
-            Button(L10n.t("snippets.edit"), action: onEdit)
-            Divider()
-            Button(L10n.t("action.delete"), role: .destructive, action: onDelete)
+            snippetMenuItems
         }
         .help(L10n.t("snippets.use_help"))
+    }
+
+    @ViewBuilder
+    private var snippetMenuItems: some View {
+        Button(L10n.t("snippets.copy"), action: onUse)
+        Button(L10n.t("snippets.edit"), action: onEdit)
+        Divider()
+        Button(L10n.t("snippets.move_up"), action: onMoveUp)
+            .disabled(!canMoveUp)
+        Button(L10n.t("snippets.move_down"), action: onMoveDown)
+            .disabled(!canMoveDown)
+        Divider()
+        Button(L10n.t("action.delete"), role: .destructive, action: onDelete)
     }
 }
 
@@ -378,6 +393,11 @@ private struct SnippetEditorView: View {
                         .font(.system(size: 10))
                         .foregroundStyle(.tertiary)
                 }
+
+                Text(L10n.t("snippets.placeholders_help"))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(14)
         }
