@@ -67,6 +67,8 @@ final class ClipboardStore: ObservableObject {
     private var clipboardClearTask: Task<Void, Never>?
     /// Periodic age-based cleanup check; kept alive for the app lifetime.
     private var maintenanceTask: Task<Void, Never>?
+    /// Workspace notifications for optional sleep/lock clipboard clearing.
+    private var systemObservers: [NSObjectProtocol] = []
     /// Monotonic token used to discard captures that finish after a newer
     /// change or a forced refresh.
     private var captureGeneration: UInt = 0
@@ -88,6 +90,33 @@ final class ClipboardStore: ObservableObject {
         updateClipboardClearSchedule()
         runAutomaticCleanup()
         startMaintenanceTimer()
+        observeSystemEvents()
+    }
+
+    private func observeSystemEvents() {
+        guard systemObservers.isEmpty else { return }
+        let center = NSWorkspace.shared.notificationCenter
+        let names: [Notification.Name] = [
+            NSWorkspace.willSleepNotification,
+            NSWorkspace.screensDidSleepNotification,
+            NSWorkspace.sessionDidResignActiveNotification
+        ]
+        for name in names {
+            let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.clearClipboardForSystemEventIfNeeded()
+                }
+            }
+            systemObservers.append(token)
+        }
+    }
+
+    private func clearClipboardForSystemEventIfNeeded() {
+        guard AppSettings.clearClipboardOnSleep else { return }
+        cancelScheduledClipboardClear()
+        NSPasteboard.general.clearContents()
+        discardCurrentClipboard()
+        AppLog.shared.log("cleared clipboard on sleep/lock")
     }
 
     private func startMaintenanceTimer() {
@@ -1203,6 +1232,10 @@ final class ClipboardStore: ObservableObject {
     /// Flushes queued metadata writes and drops the paused-mode payload before
     /// the process exits. Without the flush the last capture can be lost.
     func prepareForTermination() {
+        if AppSettings.clearClipboardOnQuit {
+            cancelScheduledClipboardClear()
+            NSPasteboard.general.clearContents()
+        }
         clearEphemeralCurrent()
         storage.flushWrites()
     }

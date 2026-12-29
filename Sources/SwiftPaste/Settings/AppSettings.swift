@@ -93,6 +93,8 @@ enum AppSettings {
         static let searchEngineTemplate = "searchEngineTemplate"
         static let loggingEnabled = "loggingEnabled"
         static let ignoreConcealed = "ignoreConcealed"
+        static let clearClipboardOnSleep = "clearClipboardOnSleep"
+        static let clearClipboardOnQuit = "clearClipboardOnQuit"
         static let blacklistedApps = "blacklistedApps"
         static let recordSourceApp = "recordSourceApp"
         static let searchEnabled = "searchEnabled"
@@ -334,6 +336,18 @@ enum AppSettings {
             return defaults.bool(forKey: Key.ignoreConcealed)
         }
         set { defaults.set(newValue, forKey: Key.ignoreConcealed) }
+    }
+
+    /// Clear the system clipboard when the Mac sleeps or the screen locks.
+    static var clearClipboardOnSleep: Bool {
+        get { defaults.bool(forKey: Key.clearClipboardOnSleep) }
+        set { defaults.set(newValue, forKey: Key.clearClipboardOnSleep) }
+    }
+
+    /// Clear the system clipboard when SwiftPaste quits.
+    static var clearClipboardOnQuit: Bool {
+        get { defaults.bool(forKey: Key.clearClipboardOnQuit) }
+        set { defaults.set(newValue, forKey: Key.clearClipboardOnQuit) }
     }
 
     /// Bundle identifiers whose copies are never recorded.

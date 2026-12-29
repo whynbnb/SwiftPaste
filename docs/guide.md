@@ -120,9 +120,11 @@ and build details. For a quick overview, see the [README](../README.md).
 - **Privacy filters** (optional) — ignore pasteboard content marked
   transient/concealed (off by default), never record copies from excluded apps
   (empty by default; SwiftPaste itself is always excluded), and optionally clear
-  the system clipboard a few minutes after a copy. Auto-clear applies to every
-  clipboard change and copied history items, never deletes history or favorites,
-  and its timers live in memory and stop on quit.
+  the system clipboard a few minutes after a copy. Optional switches also clear
+  the system clipboard when the Mac sleeps/screen locks or when SwiftPaste
+  quits. Auto-clear applies to every clipboard change and copied history items,
+  never deletes history or favorites, and its timers live in memory and stop on
+  quit.
 - **Drag out** — drag an entry into another app; images and files export the
   stored file, text exports as a string, and multi-file clips export as one
   folder (hard-linked where possible).

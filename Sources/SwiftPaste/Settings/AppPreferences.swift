@@ -163,6 +163,14 @@ final class AppPreferences: ObservableObject {
         didSet { AppSettings.ignoreConcealed = ignoreConcealed }
     }
 
+    @Published var clearClipboardOnSleep: Bool {
+        didSet { AppSettings.clearClipboardOnSleep = clearClipboardOnSleep }
+    }
+
+    @Published var clearClipboardOnQuit: Bool {
+        didSet { AppSettings.clearClipboardOnQuit = clearClipboardOnQuit }
+    }
+
     /// Minutes after a copy before the system clipboard is cleared (0 = off).
     @Published var clipboardClearMinutes: Int {
         didSet {
@@ -245,6 +253,8 @@ final class AppPreferences: ObservableObject {
         launchAtLogin = LaunchAtLogin.status
         loggingEnabled = AppSettings.loggingEnabled
         ignoreConcealed = AppSettings.ignoreConcealed
+        clearClipboardOnSleep = AppSettings.clearClipboardOnSleep
+        clearClipboardOnQuit = AppSettings.clearClipboardOnQuit
         clipboardClearMinutes = AppSettings.clipboardClearMinutes
         blacklistedApps = AppSettings.blacklistedApps
         recordSourceApp = AppSettings.recordSourceApp
@@ -276,6 +286,8 @@ final class AppPreferences: ObservableObject {
         launchAtLogin = LaunchAtLogin.status
         loggingEnabled = AppSettings.loggingEnabled
         ignoreConcealed = AppSettings.ignoreConcealed
+        clearClipboardOnSleep = AppSettings.clearClipboardOnSleep
+        clearClipboardOnQuit = AppSettings.clearClipboardOnQuit
         clipboardClearMinutes = AppSettings.clipboardClearMinutes
         blacklistedApps = AppSettings.blacklistedApps
         recordSourceApp = AppSettings.recordSourceApp

@@ -616,6 +616,22 @@ struct SettingsView: View {
 
             Divider().opacity(0.4)
 
+            toggleRow(
+                L10n.t("settings.clear_clipboard_sleep"),
+                help: L10n.t("settings.clear_clipboard_sleep_help"),
+                isOn: $prefs.clearClipboardOnSleep
+            )
+
+            Divider().opacity(0.4)
+
+            toggleRow(
+                L10n.t("settings.clear_clipboard_quit"),
+                help: L10n.t("settings.clear_clipboard_quit_help"),
+                isOn: $prefs.clearClipboardOnQuit
+            )
+
+            Divider().opacity(0.4)
+
             appBlacklistRow
         }
     }
