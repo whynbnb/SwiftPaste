@@ -40,6 +40,17 @@
          </BuildableReference>
       </MacroExpansion>
       <Testables>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "62561BBFDF2FC333E293318F"
+               BuildableName = "SwiftPasteTests.xctest"
+               BlueprintName = "SwiftPasteTests"
+               ReferencedContainer = "container:SwiftPaste.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
       <CommandLineArguments>
       </CommandLineArguments>

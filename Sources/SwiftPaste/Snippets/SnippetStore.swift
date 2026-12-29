@@ -54,9 +54,11 @@ final class SnippetStore: ObservableObject {
 
     @Published private(set) var snippets: [Snippet] = []
 
-    private let storage = DiskStorage.shared
+    private let storage: DiskStorage
 
-    private init() {}
+    init(storage: DiskStorage = .shared) {
+        self.storage = storage
+    }
 
     func bootstrap() {
         snippets = storage.loadSnippets()

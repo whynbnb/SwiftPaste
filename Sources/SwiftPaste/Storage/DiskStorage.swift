@@ -58,9 +58,15 @@ final class DiskStorage: @unchecked Sendable {
     private var database: OpaquePointer?
     private var databaseFailed = false
 
-    private init() {
-        let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        rootURL = base.appendingPathComponent("SwiftPaste", isDirectory: true)
+    private convenience init() {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        self.init(rootURL: base.appendingPathComponent("SwiftPaste", isDirectory: true))
+    }
+
+    /// Designated initializer; tests pass an isolated root so they never touch
+    /// the real Application Support directory.
+    init(rootURL: URL) {
+        self.rootURL = rootURL
         databaseURL = rootURL.appendingPathComponent("data.sqlite3")
         legacyIndexURL = rootURL.appendingPathComponent("index.json")
         legacyFavoritesURL = rootURL.appendingPathComponent("favorites.json")

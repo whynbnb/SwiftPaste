@@ -1,0 +1,312 @@
+import XCTest
+@testable import SwiftPaste
+
+final class CoreTests: XCTestCase {
+    private func makeTempDirectory() -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SwiftPasteTests-\(UUID().uuidString)", isDirectory: true)
+        try! FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    private func makeTextItem(
+        id: UUID = UUID(),
+        date: Date = Date(),
+        body: String,
+        payloadPath: String? = nil
+    ) -> ClipboardItem {
+        ClipboardItem(
+            id: id,
+            type: .text,
+            createdAt: date,
+            preview: String(body.prefix(80)),
+            payloadRelativePath: payloadPath,
+            filePaths: [],
+            contentHash: DiskStorage.hashString(id.uuidString + body),
+            textLength: body.count,
+            lineCount: 1,
+            sourceBundleID: nil,
+            imagePixelWidth: nil,
+            imagePixelHeight: nil
+        )
+    }
+
+    private func makeImageItem(
+        id: UUID = UUID(),
+        date: Date = Date(),
+        payloadPath: String
+    ) -> ClipboardItem {
+        ClipboardItem(
+            id: id,
+            type: .image,
+            createdAt: date,
+            preview: "image",
+            payloadRelativePath: payloadPath,
+            filePaths: [],
+            contentHash: DiskStorage.hashString(id.uuidString + payloadPath),
+            textLength: 0,
+            lineCount: nil,
+            sourceBundleID: nil,
+            imagePixelWidth: 20,
+            imagePixelHeight: 10
+        )
+    }
+
+    private func setModificationDate(_ date: Date, for url: URL) {
+        try? FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+    }
+
+    // MARK: - Pure logic
+
+    func testCleanupCutoffRollsAcrossYearBoundary() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let newYear = calendar.date(from: DateComponents(
+            year: 2027, month: 1, day: 1, hour: 0, minute: 5
+        ))!
+        let cutoff = CleanupRetention.cutoff(now: newYear, amount: 1, unit: .years, calendar: calendar)
+        let expected = calendar.date(from: DateComponents(
+            year: 2026, month: 1, day: 1, hour: 0, minute: 5
+        ))!
+        XCTAssertEqual(cutoff.timeIntervalSince(expected), 0, accuracy: 1)
+        let mid2026 = calendar.date(from: DateComponents(year: 2026, month: 6, day: 1))!
+        let end2025 = calendar.date(from: DateComponents(year: 2025, month: 12, day: 31))!
+        XCTAssertTrue(mid2026 >= cutoff)
+        XCTAssertTrue(end2025 < cutoff)
+    }
+
+    func testBackupTimeFilterCustomRangeIsInclusiveByDay() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let day = calendar.date(from: DateComponents(year: 2026, month: 6, day: 15))!
+        let filter = BackupTimeFilter.make(
+            preset: .custom,
+            customStart: day,
+            customEnd: day,
+            calendar: calendar
+        )
+        let dayEnd = calendar.date(from: DateComponents(
+            year: 2026, month: 6, day: 15, hour: 23, minute: 59, second: 59
+        ))!
+        let nextDay = calendar.date(from: DateComponents(year: 2026, month: 6, day: 16))!
+        let previousDay = calendar.date(from: DateComponents(year: 2026, month: 6, day: 14))!
+        XCTAssertFalse(filter.contains(previousDay))
+        XCTAssertTrue(filter.contains(day))
+        XCTAssertTrue(filter.contains(dayEnd))
+        XCTAssertFalse(filter.contains(nextDay))
+    }
+
+    func testTextTransforms() {
+        XCTAssertEqual(TextTransform.trim.apply(to: "  hello \n"), "hello")
+        XCTAssertEqual(TextTransform.jsonCompact.apply(to: "{ \"a\" : 1 }"), "{\"a\":1}")
+        XCTAssertEqual(TextTransform.base64Decode.apply(to: TextTransform.base64Encode.apply(to: "hi")), "hi")
+        XCTAssertEqual(TextTransform.uppercase.apply(to: "abc"), "ABC")
+        XCTAssertEqual(TextTransform.sortLines.apply(to: "b\na\nc"), "a\nb\nc")
+        XCTAssertEqual(TextTransform.dedupeLines.apply(to: "a\na\nb"), "a\nb")
+        XCTAssertEqual(TextTransform.singleLine.apply(to: "a\nb"), "a b")
+    }
+
+    // MARK: - Disk storage
+
+    func testDiskStorageRoundTripSearchAndCompaction() {
+        let root = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storage = DiskStorage(rootURL: root)
+        let now = Date()
+        let ids = (0..<100).map { _ in UUID() }
+        let filler = String(repeating: "x", count: 8_000)
+        for (index, id) in ids.enumerated() {
+            let body = "needle\(index) " + filler
+            storage.insertItem(
+                makeTextItem(id: id, date: now.addingTimeInterval(Double(index)), body: body),
+                textBody: body,
+                in: .history
+            )
+        }
+        storage.flushWrites()
+        XCTAssertEqual(storage.loadIndex().count, 100)
+
+        storage.deleteItems(ids: Array(ids.dropFirst(10)), from: .history)
+        storage.flushWrites()
+        let before = storage.databaseMaintenanceStats()
+        XCTAssertGreaterThan(before.reclaimableBytes, 0)
+        XCTAssertNotNil(storage.compactDatabase())
+        let after = storage.databaseMaintenanceStats()
+        XCTAssertLessThan(after.databaseBytes, before.databaseBytes)
+        XCTAssertEqual(after.reclaimableBytes, 0)
+        XCTAssertEqual(storage.loadTextBody(itemID: ids[0])?.hasPrefix("needle0 "), true)
+        XCTAssertNil(storage.loadTextBody(itemID: ids[50]))
+        XCTAssertTrue(storage.searchText(query: "needle0").keys.contains(ids[0]))
+        XCTAssertFalse(storage.searchText(query: "needle50").keys.contains(ids[50]))
+    }
+
+    func testOrphanCleanupKeepsReferencedAndCurrentFiles() throws {
+        let root = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storage = DiskStorage(rootURL: root)
+        let payloadDir = root.appendingPathComponent("payloads", isDirectory: true)
+        let keepID = UUID(), orphanID = UUID(), currentID = UUID(), recentID = UUID()
+        let keepPath = "payloads/\(keepID.uuidString).txt"
+        let currentPath = "payloads/\(currentID.uuidString).txt"
+        let keepURL = payloadDir.appendingPathComponent("\(keepID.uuidString).txt")
+        let orphanURL = payloadDir.appendingPathComponent("\(orphanID.uuidString).txt")
+        let currentURL = payloadDir.appendingPathComponent("\(currentID.uuidString).txt")
+        let recentURL = payloadDir.appendingPathComponent("\(recentID.uuidString).txt")
+
+        try Data("keep".utf8).write(to: keepURL)
+        try Data("orphan-data".utf8).write(to: orphanURL)
+        try Data("current".utf8).write(to: currentURL)
+        try Data("recent".utf8).write(to: recentURL)
+        let oldDate = Date().addingTimeInterval(-3600)
+        for url in [keepURL, orphanURL, currentURL] {
+            setModificationDate(oldDate, for: url)
+        }
+
+        let keepItem = makeTextItem(body: "keep", payloadPath: keepPath)
+        let breakdown = storage.storageBreakdown(
+            items: [keepItem],
+            favorites: [],
+            currentPayloadPath: currentPath
+        )
+        XCTAssertEqual(breakdown.orphanCount, 1)
+        XCTAssertEqual(breakdown.orphanBytes, Int64("orphan-data".utf8.count))
+        XCTAssertEqual(breakdown.textPayloadBytes, Int64("keep".utf8.count))
+
+        let cleaned = storage.cleanOrphanPayloads(
+            items: [keepItem],
+            favorites: [],
+            currentPayloadPath: currentPath
+        )
+        XCTAssertEqual(cleaned.count, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: orphanURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: keepURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: currentURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: recentURL.path))
+        XCTAssertEqual(
+            storage.storageBreakdown(
+                items: [keepItem],
+                favorites: [],
+                currentPayloadPath: currentPath
+            ).orphanCount,
+            0
+        )
+    }
+
+    // MARK: - Backup and snippets
+
+    func testBackupRoundTripWithSnippetsAndPayloads() throws {
+        let root = makeTempDirectory()
+        let output = makeTempDirectory()
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: output)
+        }
+        let storage = DiskStorage(rootURL: root)
+        let now = Date()
+        let textID = UUID()
+        let body = "backup text needle"
+        let textItem = makeTextItem(id: textID, date: now, body: body)
+        let imageID = UUID()
+        let imagePath = "payloads/\(imageID.uuidString).png"
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(
+            to: root.appendingPathComponent(imagePath)
+        )
+        let imageItem = makeImageItem(id: imageID, date: now, payloadPath: imagePath)
+        let favoriteID = UUID()
+        let favoritePath = try XCTUnwrap(
+            storage.copyPayloadToFavorites(from: imagePath, id: favoriteID)
+        )
+        let favoriteItem = makeImageItem(id: favoriteID, date: now, payloadPath: favoritePath)
+        let snippet = Snippet(
+            id: UUID(),
+            title: "Address",
+            content: "1 Infinite Loop",
+            createdAt: now,
+            updatedAt: now
+        )
+
+        storage.insertItem(textItem, textBody: body, in: .history)
+        storage.insertItem(imageItem, textBody: nil, in: .history)
+        storage.insertItem(favoriteItem, textBody: nil, in: .favorites)
+        storage.flushWrites()
+
+        let archive = output.appendingPathComponent("backup.zip")
+        let result = try BackupService.export(
+            history: [textItem, imageItem],
+            favorites: [favoriteItem],
+            snippets: [snippet],
+            storage: storage,
+            to: archive
+        )
+        XCTAssertEqual(result.historyCount, 2)
+        XCTAssertEqual(result.favoriteCount, 1)
+        XCTAssertEqual(result.snippetCount, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: archive.path))
+
+        let imported = try BackupService.readBackup(from: archive, storage: storage)
+        XCTAssertEqual(imported.history.count, 2)
+        XCTAssertEqual(imported.favorites.count, 1)
+        XCTAssertEqual(imported.snippets, [snippet])
+        XCTAssertEqual(imported.invalidCount, 0)
+        let importedText = imported.history.first { $0.type == .text }
+        XCTAssertEqual(storage.readText(relativePath: importedText?.payloadRelativePath ?? ""), body)
+        for item in imported.history + imported.favorites {
+            XCTAssertNotNil(storage.existingPayloadURL(relativePath: item.payloadRelativePath))
+        }
+
+        BackupService.discardImportedPayloads(imported, storage: storage)
+        for item in imported.history + imported.favorites {
+            XCTAssertNil(storage.existingPayloadURL(relativePath: item.payloadRelativePath))
+        }
+        XCTAssertNotNil(storage.existingPayloadURL(relativePath: imagePath))
+    }
+
+    @MainActor
+    func testSnippetMergeKeepsNewerAndSkipsDuplicates() {
+        let root = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storage = DiskStorage(rootURL: root)
+        let store = SnippetStore(storage: storage)
+        store.bootstrap()
+        let first = store.add(title: "A", content: "one")!
+        let second = store.add(title: "B", content: "two")!
+        let now = Date()
+        let updatedSecond = Snippet(
+            id: second.id,
+            title: "B2",
+            content: "two updated",
+            createdAt: second.createdAt,
+            updatedAt: now.addingTimeInterval(10)
+        )
+        let newSnippet = Snippet(
+            id: UUID(),
+            title: "C",
+            content: "three",
+            createdAt: now,
+            updatedAt: now
+        )
+        let duplicate = Snippet(
+            id: UUID(),
+            title: "A",
+            content: "one",
+            createdAt: now,
+            updatedAt: now
+        )
+        let incoming = [updatedSecond, newSnippet, duplicate]
+        let preview = store.previewMerge(imported: incoming)
+        XCTAssertEqual(preview.added, 1)
+        XCTAssertEqual(preview.updated, 1)
+        XCTAssertEqual(preview.skipped, 1)
+
+        let merged = store.merge(imported: incoming)
+        XCTAssertEqual(merged.added, 1)
+        XCTAssertEqual(merged.updated, 1)
+        XCTAssertEqual(merged.skipped, 1)
+        XCTAssertEqual(store.snippets.count, 3)
+        XCTAssertEqual(store.snippets.first?.id, newSnippet.id)
+        XCTAssertEqual(store.snippets.first { $0.id == second.id }?.title, "B2")
+        XCTAssertTrue(store.snippets.contains { $0.id == first.id })
+        storage.flushWrites()
+        XCTAssertEqual(storage.loadSnippets().count, 3)
+    }
+}

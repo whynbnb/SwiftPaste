@@ -58,5 +58,18 @@ targets:
           - "@executable_path/../Frameworks"
         SWIFT_EMIT_LOC_STRINGS: NO
     scheme:
-      testTargets: []
+      testTargets:
+        - SwiftPasteTests
       gatherCoverageData: false
+  SwiftPasteTests:
+    type: bundle.unit-test
+    platform: macOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: Tests/SwiftPasteTests
+    dependencies:
+      - target: SwiftPaste
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: me.whynbnb.SwiftPasteTests
+        GENERATE_INFOPLIST_FILE: YES

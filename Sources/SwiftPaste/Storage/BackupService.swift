@@ -97,12 +97,15 @@ enum BackupService {
 
     /// Removes payload files copied while reading an import that the user
     /// cancelled before merging.
-    static func discardImportedPayloads(_ imported: ImportedBackup) {
+    static func discardImportedPayloads(
+        _ imported: ImportedBackup,
+        storage: DiskStorage = .shared
+    ) {
         for item in imported.history {
-            DiskStorage.shared.deletePayload(relativePath: item.payloadRelativePath)
+            storage.deletePayload(relativePath: item.payloadRelativePath)
         }
         for item in imported.favorites {
-            DiskStorage.shared.deletePayload(relativePath: item.payloadRelativePath)
+            storage.deletePayload(relativePath: item.payloadRelativePath)
         }
     }
 
@@ -120,6 +123,7 @@ enum BackupService {
         history: [ClipboardItem],
         favorites: [ClipboardItem],
         snippets: [Snippet] = [],
+        storage: DiskStorage = .shared,
         to destination: URL
     ) throws -> ExportResult {
         let fm = FileManager.default
@@ -134,12 +138,14 @@ enum BackupService {
         let exportedHistory = try copyPayloads(
             for: history,
             into: root,
-            copiedPaths: &copiedPaths
+            copiedPaths: &copiedPaths,
+            storage: storage
         )
         let exportedFavorites = try copyPayloads(
             for: favorites,
             into: root,
-            copiedPaths: &copiedPaths
+            copiedPaths: &copiedPaths,
+            storage: storage
         )
 
         let encoder = JSONEncoder()
@@ -218,7 +224,8 @@ enum BackupService {
     private static func copyPayloads(
         for items: [ClipboardItem],
         into root: URL,
-        copiedPaths: inout Set<String>
+        copiedPaths: inout Set<String>,
+        storage: DiskStorage
     ) throws -> [ClipboardItem] {
         let fm = FileManager.default
         var exported: [ClipboardItem] = []
@@ -233,7 +240,7 @@ enum BackupService {
             // archive so backups stay compatible with older builds and keep
             // the existing zip layout.
             if item.type == .text, item.payloadRelativePath == nil {
-                guard let body = DiskStorage.shared.loadTextBody(itemID: item.id) else {
+                guard let body = storage.loadTextBody(itemID: item.id) else {
                     continue
                 }
                 let relativePath = "payloads/\(item.id.uuidString).txt"
@@ -261,10 +268,10 @@ enum BackupService {
             }
             guard let relativePath = item.payloadRelativePath,
                   isSafeRelativePath(relativePath),
-                  let source = payloadURL(root: DiskStorage.shared.rootURL, relativePath: relativePath),
+                  let source = payloadURL(root: storage.rootURL, relativePath: relativePath),
                   fm.fileExists(atPath: source.path),
                   isRegularFile(source),
-                  isContained(source, in: DiskStorage.shared.rootURL)
+                  isContained(source, in: storage.rootURL)
             else { continue }
 
             if copiedPaths.insert(relativePath).inserted {
@@ -288,7 +295,10 @@ enum BackupService {
 
     // MARK: - Import
 
-    static func readBackup(from archive: URL) throws -> ImportedBackup {
+    static func readBackup(
+        from archive: URL,
+        storage: DiskStorage = .shared
+    ) throws -> ImportedBackup {
         let fm = FileManager.default
         let work = fm.temporaryDirectory
             .appendingPathComponent("SwiftPasteImport-\(UUID().uuidString)", isDirectory: true)
@@ -332,7 +342,8 @@ enum BackupService {
                     item,
                     from: root,
                     intoFavorites: false,
-                    createdPaths: &createdPaths
+                    createdPaths: &createdPaths,
+                    storage: storage
                 ) {
                     importedHistory.append(imported)
                 } else {
@@ -344,7 +355,8 @@ enum BackupService {
                     item,
                     from: root,
                     intoFavorites: true,
-                    createdPaths: &createdPaths
+                    createdPaths: &createdPaths,
+                    storage: storage
                 ) {
                     importedFavorites.append(imported)
                 } else {
@@ -353,7 +365,7 @@ enum BackupService {
             }
         } catch {
             for path in createdPaths {
-                DiskStorage.shared.deletePayload(relativePath: path)
+                storage.deletePayload(relativePath: path)
             }
             throw error
         }
@@ -373,7 +385,8 @@ enum BackupService {
         _ item: ClipboardItem,
         from root: URL,
         intoFavorites: Bool,
-        createdPaths: inout [String]
+        createdPaths: inout [String],
+        storage: DiskStorage
     ) throws -> ClipboardItem? {
         let newID = UUID()
         let newPayloadPath: String?
@@ -390,7 +403,7 @@ enum BackupService {
                   isRegularFile(source),
                   isContained(source, in: root)
             else { return nil }
-            guard let copied = DiskStorage.shared.copyImportedPayload(
+            guard let copied = storage.copyImportedPayload(
                 from: source,
                 intoFavorites: intoFavorites,
                 id: newID

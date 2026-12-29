@@ -21,6 +21,14 @@ let package = Package(
                 .linkedFramework("UniformTypeIdentifiers"),
                 .linkedLibrary("sqlite3")
             ]
+        ),
+        .testTarget(
+            name: "SwiftPasteTests",
+            dependencies: ["SwiftPaste"],
+            path: "Tests/SwiftPasteTests",
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
         )
     ]
 )

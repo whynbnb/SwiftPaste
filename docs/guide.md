@@ -232,6 +232,16 @@ from `project.yml`. Regenerate it after adding or moving source files:
 xcodegen generate
 ```
 
+### Tests
+
+```bash
+swift test
+# or: xcodebuild test -project SwiftPaste.xcodeproj -scheme SwiftPaste -destination 'platform=macOS'
+```
+
+Tests use isolated temporary storage directories and cover cleanup cutoffs,
+backup round-trips, storage maintenance, snippets, and text transforms.
+
 ### Swift Package Manager
 
 ```bash

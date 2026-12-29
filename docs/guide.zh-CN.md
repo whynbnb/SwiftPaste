@@ -138,6 +138,15 @@ xattr -dr com.apple.quarantine /Applications/SwiftPaste.app
 xcodegen generate
 ```
 
+### 测试
+
+```bash
+swift test
+# 或：xcodebuild test -project SwiftPaste.xcodeproj -scheme SwiftPaste -destination 'platform=macOS'
+```
+
+测试使用隔离的临时目录，覆盖清理截止时间、备份往返、存储维护、固定片段和文本转换。
+
 ### Swift Package Manager
 
 ```bash
