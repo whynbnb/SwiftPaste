@@ -20,7 +20,7 @@ and build details. For a quick overview, see the [README](../README.md).
 - **Favorites** — star entries and browse them in a separate tab.
 - **Source app** — each entry shows a small icon of the app it was copied from
   (can be turned off).
-- **History limit** — 20 / 50 / 100 / 150 / 200 entries (default 50). Older items
+- **History limit** — 20 / 50 / 100 / 150 / 200 / 500 / 1000 entries (default 50). Older items
   beyond the limit are removed and their payloads deleted.
 - **Clear current clipboard** without touching history.
 - **Clean up invalid entries** — one click removes clips whose stored payload or

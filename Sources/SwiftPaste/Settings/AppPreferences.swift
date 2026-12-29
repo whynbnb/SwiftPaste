@@ -112,7 +112,7 @@ final class AppPreferences: ObservableObject {
     @Published private(set) var launchAtLogin: LaunchAtLogin.Status = .unavailable
 
     /// Preset history limits selectable in settings.
-    static let maxItemOptions: [Int] = [20, 50, 100, 150, 200]
+    static let maxItemOptions: [Int] = [20, 50, 100, 150, 200, 500, 1000]
 
     /// Incremented when language changes so SwiftUI re-reads L10n strings.
     @Published private(set) var localizationRevision: UInt = 0
