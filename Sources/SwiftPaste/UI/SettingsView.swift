@@ -63,6 +63,11 @@ private struct PendingOrphanCleanup: Identifiable {
     let bytes: Int64
 }
 
+private struct PendingStorageCleanup: Identifiable {
+    let id = UUID()
+    let plan: StorageLimitPlanResult
+}
+
 private struct StorageStatsKey: Equatable {
     let historyCount: Int
     let favoriteCount: Int
@@ -89,6 +94,10 @@ struct SettingsView: View {
     @State private var storageRevision = 0
     @State private var pendingCleanup: PendingCleanup?
     @State private var pendingOrphanCleanup: PendingOrphanCleanup?
+    @State private var pendingStorageCleanup: PendingStorageCleanup?
+    @State private var showCustomStorageLimitEditor = false
+    @State private var customStorageLimitText = ""
+    @State private var storageLimitBusy = false
     @State private var isCheckingIntegrity = false
     @State private var integrityNotice: String?
     @State private var integrityFailed = false
@@ -266,6 +275,53 @@ struct SettingsView: View {
                 pending.count,
                 Self.formatBytes(pending.bytes)
             ))
+        }
+        .alert(
+            L10n.t("maintenance.storage_limit_confirm_title"),
+            isPresented: Binding(
+                get: { pendingStorageCleanup != nil },
+                set: { if !$0 { pendingStorageCleanup = nil } }
+            ),
+            presenting: pendingStorageCleanup
+        ) { pending in
+            Button(L10n.t("action.cancel"), role: .cancel) { pendingStorageCleanup = nil }
+            Button(L10n.t("action.confirm"), role: .destructive) {
+                pendingStorageCleanup = nil
+                let result = store.applyStorageLimitPlan(pending.plan)
+                if result.removedCount > 0 {
+                    maintenance.notice = L10n.format(
+                        "maintenance.storage_limit_done",
+                        result.removedCount,
+                        Self.formatBytes(result.estimatedBytes)
+                    )
+                    storageRevision &+= 1
+                }
+            }
+        } message: { pending in
+            Text(L10n.format(
+                "maintenance.storage_limit_confirm_message",
+                pending.plan.itemIDs.count,
+                Self.formatBytes(pending.plan.estimatedBytes)
+            ))
+        }
+        .alert(
+            L10n.t("settings.storage_limit_custom_title"),
+            isPresented: $showCustomStorageLimitEditor
+        ) {
+            TextField(L10n.t("settings.storage_limit_custom_placeholder"), text: $customStorageLimitText)
+            Button(L10n.t("action.cancel"), role: .cancel) {}
+            Button(L10n.t("action.confirm")) {
+                let digits = customStorageLimitText.filter(\.isNumber)
+                guard let value = Int(digits), value > 0 else { return }
+                let clamped = AppPreferences.normalizedStorageLimitMB(value)
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(120))
+                    prefs.storageLimitMB = clamped
+                    applyStorageLimitAfterChangeIfNeeded()
+                }
+            }
+        } message: {
+            Text(L10n.t("settings.storage_limit_custom_message"))
         }
         .alert(
             L10n.t("settings.max_items_custom_title"),
@@ -895,6 +951,56 @@ struct SettingsView: View {
 
             Divider().opacity(0.4)
 
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Text(L10n.t("settings.storage_limit"))
+                        .font(.system(size: 12))
+                    Spacer(minLength: 6)
+                    Picker("", selection: Binding(
+                        get: { prefs.storageLimitMB },
+                        set: { handleStorageLimitSelection($0) }
+                    )) {
+                        Text(L10n.t("settings.storage_limit_off"))
+                            .tag(0)
+                        ForEach(AppPreferences.storageLimitOptionsMB, id: \.self) { mb in
+                            Text(Self.formatBytes(Int64(mb) * 1024 * 1024)).tag(mb)
+                        }
+                        if prefs.storageLimitMB > 0,
+                           !AppPreferences.storageLimitOptionsMB.contains(prefs.storageLimitMB) {
+                            Text(Self.formatBytes(Int64(prefs.storageLimitMB) * 1024 * 1024))
+                                .tag(prefs.storageLimitMB)
+                        }
+                        Divider()
+                        Text(L10n.t("settings.storage_limit_custom"))
+                            .tag(AppPreferences.customStorageLimitTag)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(maxWidth: 140, alignment: .trailing)
+                    .disabled(storageLimitBusy)
+                }
+                Text(storageLimitRuleSummary)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Divider().opacity(0.4)
+
+            dataRow(
+                title: L10n.t("maintenance.storage_limit_cleanup"),
+                subtitle: storageLimitCleanupSubtitle,
+                actionTitle: L10n.t("action.clean_now"),
+                disabled: backup.operation != nil
+                    || maintenance.isCompacting
+                    || storageLimitBusy
+                    || !storageLimitExceeded
+            ) {
+                requestStorageLimitCleanup()
+            }
+
+            Divider().opacity(0.4)
+
             toggleRow(
                 L10n.t("settings.auto_compact"),
                 help: L10n.t("settings.auto_compact_help"),
@@ -990,6 +1096,98 @@ struct SettingsView: View {
         return count > 0
             ? L10n.format("maintenance.cleanup_ready", count, dateText)
             : L10n.format("maintenance.cleanup_none", dateText)
+    }
+
+    private var storageLimitBytes: Int64 {
+        Int64(prefs.storageLimitMB) * 1024 * 1024
+    }
+
+    private var storageLimitExceeded: Bool {
+        guard prefs.storageLimitMB > 0, let bytes = storageBytes else { return false }
+        return bytes > storageLimitBytes
+    }
+
+    private var storageLimitRuleSummary: String {
+        guard prefs.storageLimitMB > 0 else {
+            return L10n.t("maintenance.storage_limit_off")
+        }
+        let limitText = Self.formatBytes(storageLimitBytes)
+        guard let bytes = storageBytes else {
+            return L10n.t("maintenance.storage_loading")
+        }
+        if bytes > storageLimitBytes {
+            return L10n.format(
+                "maintenance.storage_limit_summary_over",
+                limitText,
+                Self.formatBytes(bytes),
+                Self.formatBytes(bytes - storageLimitBytes)
+            )
+        }
+        return L10n.format(
+            "maintenance.storage_limit_summary",
+            limitText,
+            Self.formatBytes(bytes)
+        )
+    }
+
+    private var storageLimitCleanupSubtitle: String {
+        guard prefs.storageLimitMB > 0 else {
+            return L10n.t("maintenance.storage_limit_off")
+        }
+        guard let bytes = storageBytes else {
+            return L10n.t("maintenance.storage_loading")
+        }
+        if bytes > storageLimitBytes {
+            return L10n.format(
+                "maintenance.storage_limit_over_short",
+                Self.formatBytes(bytes - storageLimitBytes)
+            )
+        }
+        return L10n.t("maintenance.storage_limit_within")
+    }
+
+    private func handleStorageLimitSelection(_ newValue: Int) {
+        if newValue == AppPreferences.customStorageLimitTag {
+            customStorageLimitText = prefs.storageLimitMB > 0
+                ? String(prefs.storageLimitMB)
+                : ""
+            showCustomStorageLimitEditor = true
+            return
+        }
+        prefs.storageLimitMB = newValue
+        applyStorageLimitAfterChangeIfNeeded()
+    }
+
+    private func applyStorageLimitAfterChangeIfNeeded() {
+        guard prefs.storageLimitMB > 0, !storageLimitBusy else { return }
+        storageLimitBusy = true
+        Task { @MainActor in
+            defer { storageLimitBusy = false }
+            guard let result = await store.enforceStorageLimitIfNeeded() else { return }
+            if result.removedCount > 0 {
+                maintenance.notice = L10n.format(
+                    "maintenance.storage_limit_done",
+                    result.removedCount,
+                    Self.formatBytes(result.estimatedBytes)
+                )
+                storageRevision &+= 1
+            }
+        }
+    }
+
+    private func requestStorageLimitCleanup() {
+        guard prefs.storageLimitMB > 0, !storageLimitBusy else { return }
+        maintenance.notice = nil
+        maintenance.error = nil
+        storageLimitBusy = true
+        Task { @MainActor in
+            defer { storageLimitBusy = false }
+            if let plan = await store.planStorageLimitCleanup() {
+                pendingStorageCleanup = PendingStorageCleanup(plan: plan)
+            } else {
+                maintenance.notice = L10n.t("maintenance.storage_limit_none")
+            }
+        }
     }
 
     private var databaseSubtitle: String {

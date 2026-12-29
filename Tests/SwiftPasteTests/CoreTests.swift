@@ -177,6 +177,61 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(integrity.ok, integrity.message)
     }
 
+    func testStorageLimitPlanPicksOldestHistoryAndProtectsFavorites() throws {
+        let root = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storage = DiskStorage(rootURL: root)
+        let payloadDir = root.appendingPathComponent("payloads", isDirectory: true)
+        let favoritesDir = root.appendingPathComponent("favorites", isDirectory: true)
+        let newestID = UUID(), middleID = UUID(), oldestID = UUID(), favoriteID = UUID()
+        let newestPath = "payloads/\(newestID.uuidString).txt"
+        let middlePath = "payloads/\(middleID.uuidString).txt"
+        let oldestPath = "payloads/\(oldestID.uuidString).txt"
+        let favoritePath = "favorites/\(favoriteID.uuidString).txt"
+        try Data(repeating: 1, count: 4096).write(
+            to: payloadDir.appendingPathComponent("\(newestID.uuidString).txt")
+        )
+        try Data(repeating: 2, count: 4096).write(
+            to: payloadDir.appendingPathComponent("\(middleID.uuidString).txt")
+        )
+        try Data(repeating: 3, count: 4096).write(
+            to: payloadDir.appendingPathComponent("\(oldestID.uuidString).txt")
+        )
+        try Data(repeating: 4, count: 4096).write(
+            to: favoritesDir.appendingPathComponent("\(favoriteID.uuidString).txt")
+        )
+        let now = Date()
+        let newest = makeTextItem(
+            id: newestID, date: now, body: "newest", payloadPath: newestPath
+        )
+        let middle = makeTextItem(
+            id: middleID, date: now.addingTimeInterval(-60), body: "middle", payloadPath: middlePath
+        )
+        let oldest = makeTextItem(
+            id: oldestID, date: now.addingTimeInterval(-120), body: "oldest", payloadPath: oldestPath
+        )
+        let favorite = makeTextItem(
+            id: favoriteID, date: now.addingTimeInterval(-180), body: "favorite", payloadPath: favoritePath
+        )
+        let total = storage.storageSizeOnDisk()
+        let limit = total - 4096 - 1
+        let plan = storage.planStorageLimitCleanup(items: [newest, middle, oldest], limitBytes: limit)
+        XCTAssertEqual(plan.itemIDs, [oldest.id, middle.id])
+        XCTAssertEqual(plan.estimatedBytes, 8192)
+        XCTAssertTrue(storage.planStorageLimitCleanup(
+            items: [newest, middle, oldest],
+            limitBytes: total
+        ).itemIDs.isEmpty)
+        XCTAssertTrue(storage.planStorageLimitCleanup(
+            items: [newest, middle, oldest],
+            limitBytes: 0
+        ).itemIDs.isEmpty)
+        // Favorites are not part of the history plan and remain present.
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: favoritesDir.appendingPathComponent("\(favoriteID.uuidString).txt").path
+        ))
+    }
+
     func testOrphanCleanupKeepsReferencedAndCurrentFiles() throws {
         let root = makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

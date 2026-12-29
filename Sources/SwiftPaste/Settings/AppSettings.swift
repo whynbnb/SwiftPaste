@@ -82,6 +82,7 @@ enum AppSettings {
         static let autoBackupLastBackup = "autoBackupLastBackup"
         static let cleanupAmount = "cleanupAmount"
         static let cleanupUnit = "cleanupUnit"
+        static let storageLimitMB = "storageLimitMB"
         static let historyListLayout = "historyListLayout"
         static let language = "appLanguage"
         static let theme = "appTheme"
@@ -181,6 +182,12 @@ enum AppSettings {
         set { defaults.set(newValue, forKey: Key.maxItems) }
     }
 
+    /// Marks the one-time default migration as done so an explicitly imported
+    /// value of 50 is preserved.
+    static func markMaxItemsMigrationComplete() {
+        defaults.set(true, forKey: Key.maxItemsMigration)
+    }
+
     /// Whether history older than the configured age is removed automatically.
     static var autoCleanupEnabled: Bool {
         get { defaults.bool(forKey: Key.autoCleanupEnabled) }
@@ -240,6 +247,18 @@ enum AppSettings {
             return value
         }
         set { defaults.set(newValue.rawValue, forKey: Key.cleanupUnit) }
+    }
+
+    /// Maximum total storage in MB; 0 means no limit.
+    static let storageLimitOptionsMB = [100, 250, 500, 1024, 2048, 5120]
+    static let storageLimitMaxMB = 102_400
+    static var storageLimitMB: Int {
+        get {
+            let value = defaults.integer(forKey: Key.storageLimitMB)
+            guard value > 0 else { return 0 }
+            return min(value, storageLimitMaxMB)
+        }
+        set { defaults.set(newValue, forKey: Key.storageLimitMB) }
     }
 
     static var historyListLayout: HistoryListLayout {

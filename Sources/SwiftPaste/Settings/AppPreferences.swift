@@ -112,6 +112,18 @@ final class AppPreferences: ObservableObject {
         }
     }
 
+    /// Maximum total storage in MB; 0 means no limit.
+    @Published var storageLimitMB: Int {
+        didSet {
+            let value = Self.normalizedStorageLimitMB(storageLimitMB)
+            if value != storageLimitMB {
+                storageLimitMB = value
+                return
+            }
+            AppSettings.storageLimitMB = storageLimitMB
+        }
+    }
+
     @Published var historyListLayout: HistoryListLayout {
         didSet { AppSettings.historyListLayout = historyListLayout }
     }
@@ -244,6 +256,7 @@ final class AppPreferences: ObservableObject {
             AppSettings.cleanupAmount,
             unit: loadedUnit
         )
+        storageLimitMB = Self.normalizedStorageLimitMB(AppSettings.storageLimitMB)
         historyListLayout = AppSettings.historyListLayout
         favoritesEnabled = AppSettings.favoritesEnabled
         hoverPreviewEnabled = AppSettings.hoverPreviewEnabled
@@ -272,12 +285,17 @@ final class AppPreferences: ObservableObject {
         theme = AppSettings.theme
         maxItems = Self.normalizedLimit(AppSettings.maxItems)
         autoCleanupEnabled = AppSettings.autoCleanupEnabled
+        autoCompactAfterCleanup = AppSettings.autoCompactAfterCleanup
+        autoBackupEnabled = AppSettings.autoBackupEnabled
+        autoBackupDirectoryPath = AppSettings.autoBackupDirectoryPath ?? ""
+        autoBackupKeepCount = Self.normalizedKeepCount(AppSettings.autoBackupKeepCount)
         let loadedUnit = AppSettings.cleanupUnit
         cleanupUnit = loadedUnit
         cleanupAmount = Self.normalizedCleanupAmount(
             AppSettings.cleanupAmount,
             unit: loadedUnit
         )
+        storageLimitMB = Self.normalizedStorageLimitMB(AppSettings.storageLimitMB)
         historyListLayout = AppSettings.historyListLayout
         favoritesEnabled = AppSettings.favoritesEnabled
         hoverPreviewEnabled = AppSettings.hoverPreviewEnabled
@@ -328,6 +346,13 @@ final class AppPreferences: ObservableObject {
 
     static func normalizedCleanupAmount(_ value: Int, unit: CleanupUnit) -> Int {
         min(max(value, 1), unit.maxAmount)
+    }
+
+    static let storageLimitOptionsMB = AppSettings.storageLimitOptionsMB
+    static let customStorageLimitTag = -2
+    static func normalizedStorageLimitMB(_ value: Int) -> Int {
+        guard value > 0 else { return 0 }
+        return min(value, AppSettings.storageLimitMaxMB)
     }
 
     static func limitLabel(_ value: Int) -> String {

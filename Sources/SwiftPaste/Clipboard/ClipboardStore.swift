@@ -91,6 +91,9 @@ final class ClipboardStore: ObservableObject {
         runAutomaticCleanup()
         startMaintenanceTimer()
         observeSystemEvents()
+        Task { @MainActor [weak self] in
+            await self?.enforceStorageLimitIfNeeded()
+        }
     }
 
     private func observeSystemEvents() {
@@ -126,6 +129,7 @@ final class ClipboardStore: ObservableObject {
                 try? await Task.sleep(for: .seconds(3600))
                 guard !Task.isCancelled else { return }
                 self?.runAutomaticCleanup()
+                await self?.enforceStorageLimitIfNeeded()
             }
         }
     }
@@ -807,6 +811,55 @@ final class ClipboardStore: ObservableObject {
             }
         }
         return removed
+    }
+
+    struct StorageLimitCleanupResult: Sendable {
+        let removedCount: Int
+        let estimatedBytes: Int64
+    }
+
+    /// Reads storage usage and computes which oldest history entries would be
+    /// removed to satisfy the configured size limit. Favorites are untouched.
+    func planStorageLimitCleanup() async -> StorageLimitPlanResult? {
+        let limitMB = AppSettings.storageLimitMB
+        guard limitMB > 0 else { return nil }
+        let limitBytes = Int64(limitMB) * 1024 * 1024
+        let itemsSnapshot = items
+        let storage = self.storage
+        let plan = await Task.detached(priority: .utility) {
+            storage.planStorageLimitCleanup(items: itemsSnapshot, limitBytes: limitBytes)
+        }.value
+        return plan.itemIDs.isEmpty ? nil : plan
+    }
+
+    /// Removes the items from `plan` still present in history and compacts the
+    /// database in the background so inline text space is actually reclaimed.
+    @discardableResult
+    func applyStorageLimitPlan(_ plan: StorageLimitPlanResult) -> StorageLimitCleanupResult {
+        let idSet = Set(plan.itemIDs)
+        let targets = items.filter { idSet.contains($0.id) }
+        guard !targets.isEmpty else {
+            return StorageLimitCleanupResult(removedCount: 0, estimatedBytes: 0)
+        }
+        let removed = removeHistoryItems(targets)
+        let storage = self.storage
+        if removed > 0 {
+            AppLog.shared.log("storage limit cleanup removed \(removed) history items")
+            Task.detached(priority: .utility) {
+                _ = storage.compactDatabase()
+            }
+        }
+        return StorageLimitCleanupResult(
+            removedCount: removed,
+            estimatedBytes: plan.estimatedBytes
+        )
+    }
+
+    /// Automatic storage-limit enforcement used at launch and hourly.
+    @discardableResult
+    func enforceStorageLimitIfNeeded() async -> StorageLimitCleanupResult? {
+        guard let plan = await planStorageLimitCleanup() else { return nil }
+        return applyStorageLimitPlan(plan)
     }
 
     /// Applies the current history limit immediately, e.g. after the setting is

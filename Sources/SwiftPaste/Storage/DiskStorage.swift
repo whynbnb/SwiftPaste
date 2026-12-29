@@ -13,6 +13,14 @@ struct DatabaseMaintenanceStats: Sendable {
     let reclaimableBytes: Int64
 }
 
+/// Plan for trimming the oldest history to get back under a storage limit.
+struct StorageLimitPlanResult: Sendable {
+    let itemIDs: [UUID]
+    let estimatedBytes: Int64
+    let totalBytes: Int64
+    let limitBytes: Int64
+}
+
 /// Result of a lightweight database integrity check.
 struct DatabaseIntegrityResult: Sendable {
     let ok: Bool
@@ -385,6 +393,72 @@ final class DiskStorage: @unchecked Sendable {
                 return DatabaseIntegrityResult(ok: true, message: "ok")
             }
             return DatabaseIntegrityResult(ok: false, message: problems.joined(separator: "; "))
+        }
+    }
+
+    /// Plans which oldest history items to remove so the total storage folder
+    /// fits under `limitBytes`. Favorites are never included. Runs off-main;
+    /// inline text sizes come from one SQL scan instead of per-item queries.
+    func planStorageLimitCleanup(
+        items: [ClipboardItem],
+        limitBytes: Int64
+    ) -> StorageLimitPlanResult {
+        let total = storageSizeOnDisk()
+        guard limitBytes > 0, total > limitBytes else {
+            return StorageLimitPlanResult(
+                itemIDs: [],
+                estimatedBytes: 0,
+                totalBytes: total,
+                limitBytes: limitBytes
+            )
+        }
+        let needed = total - limitBytes
+        var freed: Int64 = 0
+        var ids: [UUID] = []
+        var inlineSizes: [UUID: Int64]?
+        for item in items.reversed() {
+            let bytes: Int64
+            if let path = item.payloadRelativePath {
+                bytes = payloadByteSize(relativePath: path) ?? 0
+            } else if item.type == .text {
+                if inlineSizes == nil {
+                    inlineSizes = inlineTextByteSizes()
+                }
+                bytes = inlineSizes?[item.id] ?? 0
+            } else {
+                bytes = 0
+            }
+            ids.append(item.id)
+            freed += bytes
+            if freed >= needed { break }
+        }
+        return StorageLimitPlanResult(
+            itemIDs: ids,
+            estimatedBytes: freed,
+            totalBytes: total,
+            limitBytes: limitBytes
+        )
+    }
+
+    private func inlineTextByteSizes() -> [UUID: Int64] {
+        ioQueue.sync {
+            guard let db = openDatabaseIfNeeded() else { return [:] }
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(
+                db,
+                "SELECT item_id, length(CAST(body AS BLOB)) FROM texts;",
+                -1,
+                &statement,
+                nil
+            ) == SQLITE_OK else { return [:] }
+            defer { sqlite3_finalize(statement) }
+            var sizes: [UUID: Int64] = [:]
+            while sqlite3_step(statement) == SQLITE_ROW {
+                guard let idText = columnText(statement, 0),
+                      let id = UUID(uuidString: idText) else { continue }
+                sizes[id] = sqlite3_column_int64(statement, 1)
+            }
+            return sizes
         }
     }
 
