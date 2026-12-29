@@ -96,6 +96,25 @@ final class CoreTests: XCTestCase {
         XCTAssertFalse(filter.contains(nextDay))
     }
 
+    func testHistoryDateFilterCutoffs() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = calendar.date(from: DateComponents(year: 2026, month: 6, day: 15, hour: 12))!
+        XCTAssertNil(HistoryDateFilter.any.cutoff(now: now, calendar: calendar))
+        XCTAssertEqual(
+            HistoryDateFilter.today.cutoff(now: now, calendar: calendar),
+            calendar.date(from: DateComponents(year: 2026, month: 6, day: 15))!
+        )
+        XCTAssertEqual(
+            HistoryDateFilter.last7Days.cutoff(now: now, calendar: calendar),
+            calendar.date(from: DateComponents(year: 2026, month: 6, day: 8, hour: 12))!
+        )
+        XCTAssertEqual(
+            HistoryDateFilter.last30Days.cutoff(now: now, calendar: calendar),
+            calendar.date(from: DateComponents(year: 2026, month: 5, day: 16, hour: 12))!
+        )
+    }
+
     func testTextTransforms() {
         XCTAssertEqual(TextTransform.trim.apply(to: "  hello \n"), "hello")
         XCTAssertEqual(TextTransform.jsonCompact.apply(to: "{ \"a\" : 1 }"), "{\"a\":1}")

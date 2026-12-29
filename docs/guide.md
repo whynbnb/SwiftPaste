@@ -92,9 +92,10 @@ and build details. For a quick overview, see the [README](../README.md).
   the result becomes a new text entry and is copied automatically. OCR runs on
   demand (images are scaled to at most 4096 px) without prewarming or caching.
 - **Search history** — filter the list as you type; previews match instantly and
-  longer text bodies are searched in the background. A funnel menu beside the
-  field toggles text, image, and file filters. Search can be turned off in
-  Settings.
+  longer text bodies are searched in the background, with matched snippets
+  highlighted. The funnel menu beside the field filters by content type
+  (text/image/file), rolling date range (today / last 7 days / last 30 days),
+  and source app, with a one-click clear. Search can be turned off in Settings.
 - **Search in browser** — search a text entry from its preview or entry menu;
   the engine is configurable (Google, Bing, DuckDuckGo, Baidu, Yandex, or a
   custom URL template with `%@`).
@@ -103,8 +104,8 @@ and build details. For a quick overview, see the [README](../README.md).
 
 - **Snippets** — save common replies, addresses, and templates on their own
   page, reached from the header bookmark and the status menu. Create, edit,
-  delete, and click to copy. Copying a snippet uses the normal clipboard path,
-  so it is recorded and follows auto-clear.
+  delete, search, and click to copy. Copying a snippet uses the normal clipboard
+  path, so it is recorded and follows auto-clear.
 - **Backup and restore** — export history, favorites, and snippets as a zip from
   Settings (history/favorites optionally limited to a rolling last 30/90 days,
   rolling last year, or a custom date range), then merge that backup on another

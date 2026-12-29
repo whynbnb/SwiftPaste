@@ -2,6 +2,38 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
+/// Time range applied to the history/favorites list from the filter menu.
+enum HistoryDateFilter: String, CaseIterable, Identifiable {
+    case any
+    case today
+    case last7Days
+    case last30Days
+
+    var id: String { rawValue }
+    var titleKey: String { "filter.date.\(rawValue)" }
+
+    func cutoff(now: Date = Date(), calendar: Calendar = .current) -> Date? {
+        switch self {
+        case .any:
+            return nil
+        case .today:
+            return calendar.startOfDay(for: now)
+        case .last7Days:
+            return calendar.date(byAdding: .day, value: -7, to: now)
+                ?? now.addingTimeInterval(-7 * 86_400)
+        case .last30Days:
+            return calendar.date(byAdding: .day, value: -30, to: now)
+                ?? now.addingTimeInterval(-30 * 86_400)
+        }
+    }
+}
+
+private struct SourceAppsKey: Equatable {
+    let historyRevision: UInt64
+    let favoritesRevision: UInt64
+    let enabled: Bool
+}
+
 enum MainTab: String, CaseIterable, Identifiable {
     case history
     case favorites
@@ -185,6 +217,12 @@ struct HistoryRootView: View {
     @State private var query = ""
     /// Restricts the list to one content type; nil shows everything.
     @State private var typeFilter: ClipboardContentType?
+    /// Restricts the list to a rolling date window.
+    @State private var dateFilter: HistoryDateFilter = .any
+    /// Restricts the list to one source app; nil shows every app.
+    @State private var sourceAppFilter: String?
+    /// Cached distinct source app bundle IDs present in the store.
+    @State private var sourceAppBundleIDs: [String] = []
     /// Keyboard-highlighted row (arrow keys / quick select).
     @State private var keyboardSelectionID: UUID?
     /// Text items whose *body* matches `query`, mapped to a snippet around the
@@ -378,10 +416,13 @@ struct HistoryRootView: View {
             onHoverItem?(nil)
         }
         .onChange(of: typeFilter) { _, _ in
-            hoveredItemID = nil
-            hoveredCurrentItemID = nil
-            keyboardSelectionID = nil
-            onHoverItem?(nil)
+            resetHoverSelection()
+        }
+        .onChange(of: dateFilter) { _, _ in
+            resetHoverSelection()
+        }
+        .onChange(of: sourceAppFilter) { _, _ in
+            resetHoverSelection()
         }
         .onChange(of: selectedTab) { _, _ in
             keyboardSelectionID = nil
@@ -416,6 +457,9 @@ struct HistoryRootView: View {
         .task(id: deepSearchKey) {
             await updateDeepMatches()
         }
+        .task(id: sourceAppsKey) {
+            await updateSourceApps()
+        }
         .task(id: invalidScanKey) {
             // Existence checks hit the disk; keep them off the main actor.
             let store = self.store
@@ -439,6 +483,8 @@ struct HistoryRootView: View {
                 // Drop any active filter so the full list shows again.
                 if !query.isEmpty { query = "" }
                 typeFilter = nil
+                dateFilter = .any
+                sourceAppFilter = nil
                 if !deepSnippets.isEmpty { deepSnippets = [:] }
                 hoveredItemID = nil
                 hoveredCurrentItemID = nil
@@ -935,7 +981,51 @@ struct HistoryRootView: View {
         .padding(.bottom, 6)
     }
 
-    /// Compact type filter that lives at the right edge of the search field.
+    private var sourceAppsKey: SourceAppsKey {
+        SourceAppsKey(
+            historyRevision: store.historyRevision,
+            favoritesRevision: store.favoritesRevision,
+            enabled: prefs.recordSourceApp && prefs.searchEnabled
+        )
+    }
+
+    private var hasActiveFilter: Bool {
+        typeFilter != nil || dateFilter != .any || sourceAppFilter != nil
+    }
+
+    private func resetHoverSelection() {
+        hoveredItemID = nil
+        hoveredCurrentItemID = nil
+        keyboardSelectionID = nil
+        onHoverItem?(nil)
+    }
+
+    private func updateSourceApps() async {
+        guard prefs.recordSourceApp, prefs.searchEnabled else {
+            sourceAppBundleIDs = []
+            if sourceAppFilter != nil { sourceAppFilter = nil }
+            return
+        }
+        var seen = Set<String>()
+        var apps: [String] = []
+        for item in store.items {
+            if let id = item.sourceBundleID, seen.insert(id).inserted { apps.append(id) }
+        }
+        for item in store.favorites {
+            if let id = item.sourceBundleID, seen.insert(id).inserted { apps.append(id) }
+        }
+        apps.sort {
+            AppInfo.name(forBundleID: $0).localizedCaseInsensitiveCompare(
+                AppInfo.name(forBundleID: $1)
+            ) == .orderedAscending
+        }
+        sourceAppBundleIDs = apps
+        if let selected = sourceAppFilter, !seen.contains(selected) {
+            sourceAppFilter = nil
+        }
+    }
+
+    /// Compact filter menu that lives at the right edge of the search field.
     private var typeFilterMenu: some View {
         Menu {
             // Toggles render as native checkmarked menu items; a Picker here
@@ -944,12 +1034,31 @@ struct HistoryRootView: View {
             filterToggle(L10n.t("type.text"), type: ClipboardContentType.text)
             filterToggle(L10n.t("type.image"), type: ClipboardContentType.image)
             filterToggle(L10n.t("type.file"), type: ClipboardContentType.file)
+            Divider()
+            ForEach(HistoryDateFilter.allCases) { option in
+                dateFilterToggle(option)
+            }
+            if !sourceAppBundleIDs.isEmpty {
+                Divider()
+                sourceAppToggle(L10n.t("filter.any_source"), bundleID: nil)
+                ForEach(sourceAppBundleIDs, id: \.self) { bundleID in
+                    sourceAppToggle(AppInfo.name(forBundleID: bundleID), bundleID: bundleID)
+                }
+            }
+            if hasActiveFilter {
+                Divider()
+                Button(L10n.t("filter.clear")) {
+                    typeFilter = nil
+                    dateFilter = .any
+                    sourceAppFilter = nil
+                }
+            }
         } label: {
-            Image(systemName: typeFilter == nil
-                  ? "line.3.horizontal.decrease"
-                  : "line.3.horizontal.decrease.circle.fill")
+            Image(systemName: hasActiveFilter
+                  ? "line.3.horizontal.decrease.circle.fill"
+                  : "line.3.horizontal.decrease")
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(typeFilter == nil ? Color.secondary : Color.accentColor)
+                .foregroundStyle(hasActiveFilter ? Color.accentColor : Color.secondary)
                 .frame(width: 20, height: 20)
                 .contentShape(Rectangle())
         }
@@ -970,14 +1079,39 @@ struct HistoryRootView: View {
         ))
     }
 
+    private func dateFilterToggle(_ option: HistoryDateFilter) -> some View {
+        Toggle(L10n.t(option.titleKey), isOn: Binding(
+            get: { dateFilter == option },
+            set: { isOn in
+                if isOn { dateFilter = option }
+            }
+        ))
+    }
+
+    private func sourceAppToggle(_ title: String, bundleID: String?) -> some View {
+        Toggle(title, isOn: Binding(
+            get: { sourceAppFilter == bundleID },
+            set: { isOn in
+                if isOn { sourceAppFilter = bundleID }
+            }
+        ))
+    }
+
     private func filteredItems(_ source: [ClipboardItem]) -> [ClipboardItem] {
         guard prefs.searchEnabled else { return source }
-        let typed = typeFilter.map { type in
-            source.filter { $0.type == type }
-        } ?? source
+        var result = source
+        if let typeFilter {
+            result = result.filter { $0.type == typeFilter }
+        }
+        if let cutoff = dateFilter.cutoff() {
+            result = result.filter { $0.createdAt >= cutoff }
+        }
+        if let sourceAppFilter {
+            result = result.filter { $0.sourceBundleID == sourceAppFilter }
+        }
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return typed }
-        return typed.filter { item in
+        guard !q.isEmpty else { return result }
+        return result.filter { item in
             item.preview.localizedCaseInsensitiveContains(q) || deepSnippets[item.id] != nil
         }
     }

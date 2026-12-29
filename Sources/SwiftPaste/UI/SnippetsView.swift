@@ -10,6 +10,7 @@ struct SnippetsView: View {
 
     @State private var editing: EditorTarget?
     @State private var pendingDelete: Snippet?
+    @State private var query = ""
 
     private struct EditorTarget {
         let snippet: Snippet?
@@ -66,12 +67,17 @@ struct SnippetsView: View {
         VStack(spacing: 0) {
             header
             Divider().opacity(0.5)
+            if !snippets.snippets.isEmpty {
+                searchBar
+            }
             if snippets.snippets.isEmpty {
                 emptyState
+            } else if filteredSnippets.isEmpty {
+                searchEmptyState
             } else {
                 ThinScrollView {
                     LazyVStack(spacing: 6) {
-                        ForEach(snippets.snippets) { snippet in
+                        ForEach(filteredSnippets) { snippet in
                             SnippetRow(
                                 snippet: snippet,
                                 onUse: { onUse(snippet) },
@@ -84,6 +90,58 @@ struct SnippetsView: View {
                 }
             }
         }
+    }
+
+    private var filteredSnippets: [Snippet] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return snippets.snippets }
+        return snippets.snippets.filter {
+            $0.title.localizedCaseInsensitiveContains(q)
+                || $0.content.localizedCaseInsensitiveContains(q)
+        }
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+            TextField(L10n.t("snippets.search_placeholder"), text: $query)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(L10n.t("snippets.search_clear"))
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .insetSurface(cornerRadius: 10, opacity: 0.06)
+        .padding(.horizontal, 12)
+        .padding(.top, 10)
+    }
+
+    private var searchEmptyState: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 30, weight: .light))
+                .foregroundStyle(.tertiary)
+            Text(L10n.t("snippets.no_results"))
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.secondary)
+            Text(L10n.t("snippets.no_results.hint"))
+                .font(.system(size: 11))
+                .foregroundStyle(.tertiary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var header: some View {
