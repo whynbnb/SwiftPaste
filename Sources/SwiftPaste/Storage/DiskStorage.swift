@@ -445,10 +445,11 @@ final class DiskStorage: @unchecked Sendable {
             databaseFailed = true
             return nil
         }
-        migrateLegacyJSONIfNeeded(in: handle)
-        if priorVersion < 2 {
-            migrateTextPayloadsToDatabase(in: handle)
-            exec(handle, "PRAGMA user_version = 2;")
+        if priorVersion < 1 || hasLegacyJSONFiles() {
+            migrateLegacyJSONIfNeeded(in: handle)
+        }
+        if priorVersion < 1 {
+            exec(handle, "PRAGMA user_version = 1;")
         }
         database = handle
         return handle
@@ -534,11 +535,18 @@ final class DiskStorage: @unchecked Sendable {
         return exec(db, schema)
     }
 
-    // MARK: - Legacy JSON and payload migration
+    // MARK: - Legacy JSON migration
 
-    /// One-time import of the pre-SQLite JSON metadata files. Each file is
-    /// imported in its own transaction and marked in `meta` so an interrupted
-    /// launch can never duplicate rows; the old file is moved to `Legacy/`.
+    private func hasLegacyJSONFiles() -> Bool {
+        fileManager.fileExists(atPath: legacyIndexURL.path)
+            || fileManager.fileExists(atPath: legacyFavoritesURL.path)
+            || fileManager.fileExists(atPath: legacySnippetsURL.path)
+    }
+
+    /// Single migration from the pre-SQLite JSON files directly into the final
+    /// schema, including moving small/medium text payloads into `texts` (and
+    /// thus FTS5) in the same transaction. Each file is marked in `meta` so an
+    /// interrupted launch can never duplicate rows; old files move to `Legacy/`.
     private func migrateLegacyJSONIfNeeded(in db: OpaquePointer) {
         migrateLegacyItems(
             in: db,
@@ -608,21 +616,77 @@ final class DiskStorage: @unchecked Sendable {
             AppLog.shared.log("failed to decode legacy \(url.lastPathComponent); keeping file")
             return
         }
+
+        var converted: [ClipboardItem] = []
+        converted.reserveCapacity(items.count)
+        var textBodies: [(UUID, String)] = []
+        var inlinedFiles: [URL] = []
+        for item in items {
+            if item.type == .text,
+               let relativePath = item.payloadRelativePath,
+               let body = readableInlineText(relativePath: relativePath) {
+                let inline = ClipboardItem(
+                    id: item.id,
+                    type: .text,
+                    createdAt: item.createdAt,
+                    preview: item.preview,
+                    payloadRelativePath: nil,
+                    filePaths: item.filePaths,
+                    contentHash: item.contentHash,
+                    textLength: item.textLength,
+                    lineCount: item.lineCount,
+                    sourceBundleID: item.sourceBundleID,
+                    imagePixelWidth: item.imagePixelWidth,
+                    imagePixelHeight: item.imagePixelHeight
+                )
+                converted.append(inline)
+                textBodies.append((item.id, body))
+                inlinedFiles.append(absoluteURL(for: relativePath))
+            } else {
+                converted.append(item)
+            }
+        }
+
         do {
             guard exec(db, "BEGIN IMMEDIATE;") else { return }
             do {
-                try insertSnapshotItems(db, items: items, table: table)
+                try insertSnapshotItems(db, items: converted, table: table)
+                for (id, body) in textBodies {
+                    try upsertText(db, itemID: id, body: body)
+                }
                 try setMarker(db, key: marker)
                 guard exec(db, "COMMIT;") else { throw StorageError.sqlite }
             } catch {
                 exec(db, "ROLLBACK;")
                 throw error
             }
-            AppLog.shared.log("migrated legacy \(url.lastPathComponent) (\(items.count) items)")
+            for fileURL in inlinedFiles {
+                try? fileManager.removeItem(at: fileURL)
+            }
+            let inlineCount = textBodies.count
+            AppLog.shared.log(
+                "migrated legacy \(url.lastPathComponent) (\(items.count) items, \(inlineCount) inline text)"
+            )
             archiveLegacyFile(url)
         } catch {
             AppLog.shared.log("failed to migrate legacy \(url.lastPathComponent)")
         }
+    }
+
+    /// Reads a legacy text payload file for inline storage when it fits within
+    /// the inline threshold; returns nil so oversized/unreadable files stay on
+    /// disk and keep using the file fallback.
+    private func readableInlineText(relativePath: String) -> String? {
+        let url = absoluteURL(for: relativePath)
+        var isDirectory: ObjCBool = false
+        guard fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory),
+              !isDirectory.boolValue,
+              let attrs = try? fileManager.attributesOfItem(atPath: url.path),
+              let size = (attrs[.size] as? NSNumber)?.int64Value,
+              size <= Int64(Self.maxInlineTextBytes),
+              let data = try? Data(contentsOf: url),
+              let body = String(data: data, encoding: .utf8) else { return nil }
+        return body
     }
 
     private func migrateLegacySnippets(in db: OpaquePointer) {
@@ -675,106 +739,6 @@ final class DiskStorage: @unchecked Sendable {
             try fm.moveItem(at: url, to: destination)
         } catch {
             AppLog.shared.log("failed to archive legacy \(url.lastPathComponent)")
-        }
-    }
-
-    /// Moves small/medium UTF-8 text payload files from the v1 layout into the
-    /// `texts` table so they are FTS-indexed. Oversized or unreadable files
-    /// remain on disk and keep working through the file fallback.
-    private func migrateTextPayloadsToDatabase(in db: OpaquePointer) {
-        guard exec(db, "BEGIN IMMEDIATE;") else { return }
-        var filesToDelete: [URL] = []
-        do {
-            try ingestTextPayloads(
-                in: db,
-                table: MetadataCollection.history.tableName,
-                filesToDelete: &filesToDelete
-            )
-            try ingestTextPayloads(
-                in: db,
-                table: MetadataCollection.favorites.tableName,
-                filesToDelete: &filesToDelete
-            )
-            guard exec(db, "COMMIT;") else { throw StorageError.sqlite }
-        } catch {
-            exec(db, "ROLLBACK;")
-            AppLog.shared.log("failed to migrate text payloads into SQLite")
-            return
-        }
-        for url in filesToDelete {
-            try? fileManager.removeItem(at: url)
-        }
-        if !filesToDelete.isEmpty {
-            AppLog.shared.log("migrated \(filesToDelete.count) text payloads into SQLite")
-        }
-    }
-
-    private func ingestTextPayloads(
-        in db: OpaquePointer,
-        table: String,
-        filesToDelete: inout [URL]
-    ) throws {
-        var rows: [(UUID, String)] = []
-        var select: OpaquePointer?
-        guard sqlite3_prepare_v2(
-            db,
-            "SELECT id, payload_relative_path FROM \(table) WHERE type = 'text' AND payload_relative_path IS NOT NULL;",
-            -1,
-            &select,
-            nil
-        ) == SQLITE_OK else { throw StorageError.sqlite }
-        defer { sqlite3_finalize(select) }
-        while sqlite3_step(select) == SQLITE_ROW {
-            guard let idText = columnText(select, 0),
-                  let id = UUID(uuidString: idText),
-                  let path = columnText(select, 1) else { continue }
-            rows.append((id, path))
-        }
-        guard !rows.isEmpty else { return }
-
-        var upsert: OpaquePointer?
-        var clearPath: OpaquePointer?
-        defer {
-            sqlite3_finalize(upsert)
-            sqlite3_finalize(clearPath)
-        }
-        guard sqlite3_prepare_v2(
-            db,
-            "INSERT INTO texts (item_id, body) VALUES (?, ?) ON CONFLICT(item_id) DO UPDATE SET body = excluded.body;",
-            -1,
-            &upsert,
-            nil
-        ) == SQLITE_OK,
-        sqlite3_prepare_v2(
-            db,
-            "UPDATE \(table) SET payload_relative_path = NULL WHERE id = ?;",
-            -1,
-            &clearPath,
-            nil
-        ) == SQLITE_OK else { throw StorageError.sqlite }
-
-        for (id, relativePath) in rows {
-            let url = absoluteURL(for: relativePath)
-            var isDirectory: ObjCBool = false
-            guard fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory),
-                  !isDirectory.boolValue,
-                  let attrs = try? fileManager.attributesOfItem(atPath: url.path),
-                  let size = (attrs[.size] as? NSNumber)?.int64Value,
-                  size <= Int64(Self.maxInlineTextBytes),
-                  let data = try? Data(contentsOf: url),
-                  let body = String(data: data, encoding: .utf8) else { continue }
-
-            sqlite3_reset(upsert)
-            sqlite3_clear_bindings(upsert)
-            bindText(upsert, 1, id.uuidString)
-            bindText(upsert, 2, body)
-            guard sqlite3_step(upsert) == SQLITE_DONE else { throw StorageError.sqlite }
-
-            sqlite3_reset(clearPath)
-            sqlite3_clear_bindings(clearPath)
-            bindText(clearPath, 1, id.uuidString)
-            guard sqlite3_step(clearPath) == SQLITE_DONE else { throw StorageError.sqlite }
-            filesToDelete.append(url)
         }
     }
 
