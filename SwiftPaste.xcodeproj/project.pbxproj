@@ -16,6 +16,7 @@
 		51F56144CC9621BD9FAA4161 /* HotkeyManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82165A5D4FB2B3E1FA885317 /* HotkeyManager.swift */; };
 		664753E33C2217E414FD72D3 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 531D765D6C769FB6C6400BFA /* SettingsView.swift */; };
 		69D99D5BDCCF4E203CDE6840 /* BackupScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F54B59B2AB705962AD3AD40 /* BackupScheduler.swift */; };
+		76C72E975B35812EE7411469 /* SettingsTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEE4B7582E000BBFE7AB2931 /* SettingsTransfer.swift */; };
 		7D25EB1E2E1FF883DF124C18 /* ColorPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54D91AE375D5F7841FDF46A7 /* ColorPreview.swift */; };
 		82E3017D9EDEFFC07A4D14C8 /* L10n.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82AA0CF24FFB68275EB47582 /* L10n.swift */; };
 		865C5F519E69034ECBB1E8E6 /* ClipboardMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC6E8988D9616C0839933EEB /* ClipboardMonitor.swift */; };
@@ -71,6 +72,7 @@
 		D84A8DF745EF84485CEC65A3 /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettings.swift; sourceTree = "<group>"; };
 		D96E1730FD9F45218110F3DE /* DiskStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiskStorage.swift; sourceTree = "<group>"; };
 		DC6E8988D9616C0839933EEB /* ClipboardMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardMonitor.swift; sourceTree = "<group>"; };
+		DEE4B7582E000BBFE7AB2931 /* SettingsTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsTransfer.swift; sourceTree = "<group>"; };
 		E2A096FC682A7EF5F5578134 /* SnippetsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnippetsView.swift; sourceTree = "<group>"; };
 		E4F2CF2B6945E62C6EE21A1A /* PanelRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelRouter.swift; sourceTree = "<group>"; };
 		E9AA203D5E885EA7717B3641 /* LaunchAtLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchAtLogin.swift; sourceTree = "<group>"; };
@@ -143,6 +145,7 @@
 				BBA117512A3C1F77E255CD12 /* AppPreferences.swift */,
 				D84A8DF745EF84485CEC65A3 /* AppSettings.swift */,
 				82AA0CF24FFB68275EB47582 /* L10n.swift */,
+				DEE4B7582E000BBFE7AB2931 /* SettingsTransfer.swift */,
 			);
 			path = Settings;
 			sourceTree = "<group>";
@@ -336,6 +339,7 @@
 				092A4768C2F573F02DDD0C6F /* MenuBarController.swift in Sources */,
 				456640CD382A92A80B346C53 /* PanelRouter.swift in Sources */,
 				92C1E1D858417FB066BCA65A /* QuickLookController.swift in Sources */,
+				76C72E975B35812EE7411469 /* SettingsTransfer.swift in Sources */,
 				664753E33C2217E414FD72D3 /* SettingsView.swift in Sources */,
 				C4C9330E3B43DBE54A6CC119 /* SnippetStore.swift in Sources */,
 				13882D0F82045C3E8DE48376 /* SnippetsView.swift in Sources */,

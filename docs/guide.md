@@ -120,6 +120,11 @@ and build details. For a quick overview, see the [README](../README.md).
   payloads; settings are not included. Optional **automatic backup** writes a
   full backup at launch and then once a day to a chosen folder, keeping the
   newest 3, 5, or 10 copies.
+- **Settings export/import** — export portable preferences (appearance, row and
+  panel layout, shortcut, search, privacy, cleanup, storage limit, and app
+  blacklist) to a versioned JSON file, then import them after confirmation.
+  Machine-specific state such as login item, automatic-backup settings, and
+  recording pauses is not included.
 - **Pause / resume recording** at any time; pause for 5 / 15 / 60 minutes and it
   resumes automatically. Timed pauses persist across relaunch. The menu bar icon
   shows a slash while paused.

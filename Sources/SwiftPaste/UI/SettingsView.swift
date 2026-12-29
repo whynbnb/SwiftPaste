@@ -98,6 +98,9 @@ struct SettingsView: View {
     @State private var showCustomStorageLimitEditor = false
     @State private var customStorageLimitText = ""
     @State private var storageLimitBusy = false
+    @State private var pendingSettingsImport: SettingsBackup?
+    @State private var settingsNotice: String?
+    @State private var settingsError: String?
     @State private var isCheckingIntegrity = false
     @State private var integrityNotice: String?
     @State private var integrityFailed = false
@@ -275,6 +278,46 @@ struct SettingsView: View {
                 pending.count,
                 Self.formatBytes(pending.bytes)
             ))
+        }
+        .alert(
+            L10n.t("settings.import_confirm_title"),
+            isPresented: Binding(
+                get: { pendingSettingsImport != nil },
+                set: { if !$0 { pendingSettingsImport = nil } }
+            ),
+            presenting: pendingSettingsImport
+        ) { settings in
+            Button(L10n.t("action.cancel"), role: .cancel) { pendingSettingsImport = nil }
+            Button(L10n.t("action.confirm")) {
+                pendingSettingsImport = nil
+                SettingsTransfer.apply(settings, to: prefs)
+                settingsNotice = L10n.t("settings.import_done")
+                storageRevision &+= 1
+                Task { @MainActor in
+                    if let result = await store.enforceStorageLimitIfNeeded(),
+                       result.removedCount > 0 {
+                        maintenance.notice = L10n.format(
+                            "maintenance.storage_limit_done",
+                            result.removedCount,
+                            Self.formatBytes(result.estimatedBytes)
+                        )
+                        storageRevision &+= 1
+                    }
+                }
+            }
+        } message: { _ in
+            Text(L10n.t("settings.import_confirm_message"))
+        }
+        .alert(
+            L10n.t("settings.transfer_failed"),
+            isPresented: Binding(
+                get: { settingsError != nil },
+                set: { if !$0 { settingsError = nil } }
+            )
+        ) {
+            Button(L10n.t("action.ok"), role: .cancel) {}
+        } message: {
+            Text(settingsError ?? "")
         }
         .alert(
             L10n.t("maintenance.storage_limit_confirm_title"),
@@ -1393,6 +1436,37 @@ struct SettingsView: View {
             Divider().opacity(0.4)
 
             dataRow(
+                title: L10n.t("settings.export_settings"),
+                subtitle: L10n.t("settings.export_settings_subtitle"),
+                actionTitle: L10n.t("action.export"),
+                disabled: maintenance.isCompacting || backup.operation != nil
+            ) {
+                beginExportSettings()
+            }
+
+            Divider().opacity(0.4)
+
+            dataRow(
+                title: L10n.t("settings.import_settings"),
+                subtitle: L10n.t("settings.import_settings_subtitle"),
+                actionTitle: L10n.t("action.import"),
+                disabled: maintenance.isCompacting || backup.operation != nil
+            ) {
+                beginImportSettings()
+            }
+
+            if let notice = settingsNotice {
+                Divider().opacity(0.4)
+
+                Text(notice)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Divider().opacity(0.4)
+
+            dataRow(
                 title: L10n.t("settings.clear_history"),
                 subtitle: L10n.format("settings.max_items_value", store.items.count),
                 disabled: store.items.isEmpty || maintenance.isCompacting
@@ -1432,6 +1506,50 @@ struct SettingsView: View {
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    // MARK: - Settings transfer
+
+    private func beginExportSettings() {
+        let panel = NSSavePanel()
+        panel.title = L10n.t("settings.export_settings")
+        panel.prompt = L10n.t("action.export")
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = SettingsTransfer.suggestedFileName()
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        settingsNotice = nil
+        settingsError = nil
+        do {
+            try SettingsTransfer.export(to: url)
+            settingsNotice = L10n.t("settings.export_done")
+        } catch {
+            settingsError = error.localizedDescription
+        }
+    }
+
+    private func beginImportSettings() {
+        let panel = NSOpenPanel()
+        panel.title = L10n.t("settings.import_settings")
+        panel.prompt = L10n.t("action.import")
+        panel.allowedContentTypes = [.json]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        settingsNotice = nil
+        settingsError = nil
+        Task { @MainActor in
+            do {
+                let imported = try await Task.detached(priority: .userInitiated) {
+                    try SettingsTransfer.read(from: url)
+                }.value
+                pendingSettingsImport = imported
+            } catch {
+                settingsError = error.localizedDescription
             }
         }
     }

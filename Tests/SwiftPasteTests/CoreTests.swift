@@ -115,6 +115,53 @@ final class CoreTests: XCTestCase {
         )
     }
 
+    func testSettingsBackupRoundTripAndValidation() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let original = SettingsBackup(
+            exportedAt: now,
+            language: "zhHans",
+            theme: "dark",
+            panelDensity: "large",
+            rowStyle: "compact",
+            imageThumbnailStrategy: "fill",
+            menuBarIcon: "tray",
+            historyListLayout: "byDay",
+            favoritesEnabled: true,
+            hoverPreviewEnabled: false,
+            promoteOnCopy: true,
+            recordSourceApp: false,
+            searchEnabled: true,
+            hotkeyEnabled: true,
+            hotkeyKeyCode: 8,
+            hotkeyModifiers: 131072,
+            maxItems: 500,
+            autoCleanupEnabled: true,
+            autoCompactAfterCleanup: true,
+            cleanupAmount: 3,
+            cleanupUnit: "months",
+            storageLimitMB: 250,
+            ignoreConcealed: true,
+            clipboardClearMinutes: 15,
+            clearClipboardOnSleep: true,
+            clearClipboardOnQuit: true,
+            lockPanel: true,
+            loggingEnabled: false,
+            searchEngine: "duckduckgo",
+            searchEngineTemplate: "https://example.com/?q=%@",
+            blacklistedApps: ["com.example.App"]
+        )
+        let data = try SettingsTransfer.encode(original)
+        let decoded = try SettingsTransfer.decode(data)
+        XCTAssertEqual(decoded, original)
+
+        let wrongFormat = Data("{\"format\":\"Other\",\"version\":1}".utf8)
+        XCTAssertThrowsError(try SettingsTransfer.decode(wrongFormat))
+        let future = Data("{\"format\":\"SwiftPasteSettings\",\"version\":99}".utf8)
+        XCTAssertThrowsError(try SettingsTransfer.decode(future))
+        let minimal = SettingsBackup(maxItems: 1000)
+        XCTAssertEqual(try SettingsTransfer.decode(SettingsTransfer.encode(minimal)).maxItems, 1000)
+    }
+
     func testSnippetTemplateExpansion() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current
@@ -187,7 +234,6 @@ final class CoreTests: XCTestCase {
         let newestPath = "payloads/\(newestID.uuidString).txt"
         let middlePath = "payloads/\(middleID.uuidString).txt"
         let oldestPath = "payloads/\(oldestID.uuidString).txt"
-        let favoritePath = "favorites/\(favoriteID.uuidString).txt"
         try Data(repeating: 1, count: 4096).write(
             to: payloadDir.appendingPathComponent("\(newestID.uuidString).txt")
         )
@@ -209,9 +255,6 @@ final class CoreTests: XCTestCase {
         )
         let oldest = makeTextItem(
             id: oldestID, date: now.addingTimeInterval(-120), body: "oldest", payloadPath: oldestPath
-        )
-        let favorite = makeTextItem(
-            id: favoriteID, date: now.addingTimeInterval(-180), body: "favorite", payloadPath: favoritePath
         )
         let total = storage.storageSizeOnDisk()
         let limit = total - 4096 - 1

@@ -43,7 +43,7 @@ macOS 15+.
   optimize + VACUUM + WAL truncate).
 - **Backup and restore** history, favorites, and snippets as a zip, with an
   export time range, optional daily automatic backup, and merge import on
-  another Mac.
+  another Mac. Preferences can be exported/imported as JSON.
 
 ## Quick start
 
