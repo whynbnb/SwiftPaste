@@ -248,6 +248,7 @@ struct HistoryRootView: View {
     /// Last measured height of the current-clipboard row, so the empty state
     /// keeps the section the same size after clearing.
     @State private var currentCardHeight: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Group {
@@ -732,6 +733,7 @@ struct HistoryRootView: View {
             }
             .buttonStyle(.plain)
             .help(L10n.t("about.title"))
+            .accessibilityLabel(L10n.t("about.title"))
 
             HStack(spacing: 6) {
                 recordingStatus
@@ -746,6 +748,10 @@ struct HistoryRootView: View {
                 .toggleStyle(.switch)
                 .controlSize(.mini)
                 .help(L10n.t("recording.help"))
+                .accessibilityLabel(L10n.t("settings.recording"))
+                .accessibilityValue(
+                    store.recordingEnabled ? L10n.t("recording.on") : L10n.t("recording.off")
+                )
 
                 timedPauseMenu
             }
@@ -777,6 +783,7 @@ struct HistoryRootView: View {
             }
             .buttonStyle(.plain)
             .help(L10n.t("settings.hover_preview"))
+            .accessibilityLabel(L10n.t("settings.hover_preview"))
 
             Button {
                 router.route = .settings
@@ -789,6 +796,7 @@ struct HistoryRootView: View {
             }
             .buttonStyle(.plain)
             .help(L10n.t("action.settings"))
+            .accessibilityLabel(L10n.t("action.settings"))
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 8)
@@ -872,6 +880,7 @@ struct HistoryRootView: View {
                 .disabled(store.currentClipboard == nil)
                 .opacity(store.currentClipboard == nil ? 0.3 : 1)
                 .help(L10n.t("action.clear_current"))
+                .accessibilityLabel(L10n.t("action.clear_current"))
             }
             .padding(.horizontal, 4)
 
@@ -962,6 +971,7 @@ struct HistoryRootView: View {
             TextField(L10n.t("search.placeholder"), text: $query)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12))
+                .accessibilityLabel(L10n.t("search.placeholder"))
             if !query.isEmpty {
                 Button {
                     query = ""
@@ -973,6 +983,7 @@ struct HistoryRootView: View {
                 }
                 .buttonStyle(.plain)
                 .help(L10n.t("search.clear"))
+                .accessibilityLabel(L10n.t("search.clear"))
             }
             typeFilterMenu
         }
@@ -1174,8 +1185,12 @@ struct HistoryRootView: View {
         let selected = selectedTab == tab
         let count = tab == .history ? store.items.count : store.favorites.count
         return Button {
-            withAnimation(.easeInOut(duration: 0.18)) {
+            if reduceMotion {
                 selectedTab = tab
+            } else {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    selectedTab = tab
+                }
             }
         } label: {
             HStack(spacing: 5) {
@@ -1338,8 +1353,12 @@ struct HistoryRootView: View {
                 .padding(.vertical, 4)
                 .onChange(of: keyboardSelectionID) { _, id in
                     guard let id else { return }
-                    withAnimation(.easeInOut(duration: 0.15)) {
+                    if reduceMotion {
                         proxy.scrollTo(id, anchor: .center)
+                    } else {
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            proxy.scrollTo(id, anchor: .center)
+                        }
                     }
                 }
             }

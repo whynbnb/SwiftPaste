@@ -113,6 +113,7 @@ struct SnippetsView: View {
             TextField(L10n.t("snippets.search_placeholder"), text: $query)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12))
+                .accessibilityLabel(L10n.t("snippets.search_placeholder"))
             if !query.isEmpty {
                 Button {
                     query = ""
@@ -124,6 +125,7 @@ struct SnippetsView: View {
                 }
                 .buttonStyle(.plain)
                 .help(L10n.t("snippets.search_clear"))
+                .accessibilityLabel(L10n.t("snippets.search_clear"))
             }
         }
         .padding(.horizontal, 8)
