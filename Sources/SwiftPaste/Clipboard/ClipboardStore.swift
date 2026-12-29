@@ -823,8 +823,9 @@ final class ClipboardStore: ObservableObject {
 
     /// Writes an item back to the system pasteboard. File clips whose original
     /// files are gone are skipped; returns whether anything was written.
+    /// Pasting an existing history item promotes it to the top when enabled.
     @discardableResult
-    func paste(_ item: ClipboardItem) -> Bool {
+    func paste(_ item: ClipboardItem, promote: Bool = true) -> Bool {
         // Resolve the payload before touching the pasteboard so a missing or
         // unreadable payload can never wipe the user's current clipboard.
         enum Payload {
@@ -871,8 +872,16 @@ final class ClipboardStore: ObservableObject {
             return false
         }
 
-        currentClipboard = item
-        currentExistsInHistory = knownHashes.contains(item.contentHash)
+        let promoted: ClipboardItem
+        if promote, AppSettings.promoteOnCopy,
+           let existing = items.first(where: { $0.id == item.id })
+               ?? items.first(where: { $0.contentHash == item.contentHash }) {
+            promoted = touchExisting(existing)
+        } else {
+            promoted = item
+        }
+        currentClipboard = promoted
+        currentExistsInHistory = knownHashes.contains(promoted.contentHash)
         scheduleClipboardClear()
         // Remember our own write so the monitor doesn't record it as a new copy
         // (including when the user copies something else right afterwards).
@@ -1039,7 +1048,7 @@ final class ClipboardStore: ObservableObject {
 
         if let existing = items.first(where: { $0.contentHash == hash }) {
             let updated = touchExisting(existing)
-            paste(updated)
+            paste(updated, promote: false)
             return updated
         }
 
@@ -1060,7 +1069,7 @@ final class ClipboardStore: ObservableObject {
             storage.deletePayload(relativePath: item.payloadRelativePath)
             return nil
         }
-        paste(item)
+        paste(item, promote: false)
         return item
     }
 
