@@ -331,7 +331,7 @@ final class DiskStorage: @unchecked Sendable {
     /// Full-body search over inline text using FTS5 trigram; short queries
     /// (below the trigram minimum) fall back to a bounded LIKE scan. Returns
     /// item IDs with a short whitespace-normalized snippet around the match.
-    func searchText(query: String, limit: Int = 2000) -> [UUID: String] {
+    func searchText(query: String, limit: Int = 10000) -> [UUID: String] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return [:] }
         return ioQueue.sync {
@@ -1140,6 +1140,25 @@ final class DiskStorage: @unchecked Sendable {
     /// Existence check for arbitrary absolute paths referenced by file clips.
     func fileExists(atAbsolutePath path: String) -> Bool {
         fileManager.fileExists(atPath: path)
+    }
+
+    /// Total size of the SwiftPaste data directory (database, payloads and
+    /// legacy archives) used for the settings storage summary. Runs off-main.
+    func storageSizeOnDisk() -> Int64 {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
+        guard let enumerator = fileManager.enumerator(
+            at: rootURL,
+            includingPropertiesForKeys: Array(keys),
+            options: []
+        ) else { return 0 }
+        var total: Int64 = 0
+        for case let url as URL in enumerator {
+            guard let values = try? url.resourceValues(forKeys: keys),
+                  values.isRegularFile == true,
+                  let size = values.fileSize else { continue }
+            total += Int64(size)
+        }
+        return total
     }
 
     func payloadByteSize(relativePath: String?) -> Int64? {

@@ -210,6 +210,9 @@ struct HistoryRootView: View {
     /// Last measured height of the current-clipboard row, so the empty state
     /// keeps the section the same size after clearing.
     @State private var currentCardHeight: CGFloat = 0
+    /// Number of filtered rows rendered in the current batch.
+    @State private var visibleLimit = HistoryRootView.pageSize
+    private static let pageSize = 200
 
     var body: some View {
         Group {
@@ -262,6 +265,7 @@ struct HistoryRootView: View {
             if !query.isEmpty { query = "" }
             typeFilter = nil
             deepSnippets = [:]
+            visibleLimit = Self.pageSize
             keyboardSelectionID = nil
             hoveredItemID = nil
             hoveredCurrentItemID = nil
@@ -375,16 +379,22 @@ struct HistoryRootView: View {
             hoveredItemID = nil
             hoveredCurrentItemID = nil
             keyboardSelectionID = nil
+            visibleLimit = Self.pageSize
             onHoverItem?(nil)
         }
         .onChange(of: typeFilter) { _, _ in
             hoveredItemID = nil
             hoveredCurrentItemID = nil
             keyboardSelectionID = nil
+            visibleLimit = Self.pageSize
             onHoverItem?(nil)
         }
         .onChange(of: selectedTab) { _, _ in
             keyboardSelectionID = nil
+            visibleLimit = Self.pageSize
+        }
+        .onChange(of: prefs.historyListLayout) { _, _ in
+            visibleLimit = Self.pageSize
         }
         .onChange(of: router.command) { _, command in
             guard let command else { return }
@@ -436,6 +446,7 @@ struct HistoryRootView: View {
                 if !query.isEmpty { query = "" }
                 typeFilter = nil
                 if !deepSnippets.isEmpty { deepSnippets = [:] }
+                visibleLimit = Self.pageSize
                 hoveredItemID = nil
                 hoveredCurrentItemID = nil
                 keyboardSelectionID = nil
@@ -479,6 +490,9 @@ struct HistoryRootView: View {
         } else {
             // Nothing highlighted: start at the top when going down, bottom when up.
             nextIndex = delta > 0 ? 0 : items.count - 1
+        }
+        if nextIndex >= visibleLimit {
+            visibleLimit = min(items.count, max(nextIndex + 1, visibleLimit + Self.pageSize))
         }
         let item = items[nextIndex]
         keyboardSelectionID = item.id
@@ -1142,10 +1156,14 @@ struct HistoryRootView: View {
     }
 
     private func itemList(_ items: [ClipboardItem], allowsDelete: Bool) -> some View {
-        ThinScrollView {
+        let displayed = Array(items.prefix(visibleLimit))
+        return ThinScrollView {
             ScrollViewReader { proxy in
                 LazyVStack(spacing: 2) {
-                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    ForEach(Array(displayed.enumerated()), id: \.element.id) { index, item in
+                        if let header = groupHeaderTitle(for: item, at: index, in: displayed) {
+                            HistoryGroupHeader(title: header)
+                        }
                         HistoryRow(
                             item: item,
                             store: store,
@@ -1184,6 +1202,9 @@ struct HistoryRootView: View {
                         }
                         .id(item.id)
                     }
+                    if displayed.count < items.count {
+                        loadMoreFooter(shown: displayed.count, total: items.count)
+                    }
                 }
                 .padding(.horizontal, 2)
                 .padding(.vertical, 4)
@@ -1195,6 +1216,74 @@ struct HistoryRootView: View {
                 }
             }
         }
+    }
+
+    // MARK: - List grouping and batching
+
+    private func loadMoreVisible(total: Int) {
+        guard visibleLimit < total else { return }
+        visibleLimit = min(total, visibleLimit + Self.pageSize)
+    }
+
+    private func loadMoreFooter(shown: Int, total: Int) -> some View {
+        Button {
+            loadMoreVisible(total: total)
+        } label: {
+            Text(L10n.format("history.loaded_count", shown, total))
+                .font(.system(size: 10))
+                .foregroundStyle(.tertiary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onAppear {
+            loadMoreVisible(total: total)
+        }
+    }
+
+    private func groupHeaderTitle(
+        for item: ClipboardItem,
+        at index: Int,
+        in items: [ClipboardItem]
+    ) -> String? {
+        switch prefs.historyListLayout {
+        case .paged:
+            return nil
+        case .byDay:
+            if index > 0,
+               Calendar.current.isDate(items[index - 1].createdAt, inSameDayAs: item.createdAt) {
+                return nil
+            }
+            return Self.dayHeader(for: item.createdAt)
+        case .byMonth:
+            if index > 0 {
+                let calendar = Calendar.current
+                let previous = calendar.dateComponents([.year, .month], from: items[index - 1].createdAt)
+                let current = calendar.dateComponents([.year, .month], from: item.createdAt)
+                if previous.year == current.year, previous.month == current.month { return nil }
+            }
+            return Self.monthHeader(for: item.createdAt)
+        }
+    }
+
+    private static var headerLocale: Locale {
+        Locale(identifier: AppSettings.language.resolvedCode)
+    }
+
+    private static func dayHeader(for date: Date) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) { return L10n.t("history.today") }
+        if calendar.isDateInYesterday(date) { return L10n.t("history.yesterday") }
+        return date.formatted(
+            .dateTime.year().month(.abbreviated).day().locale(headerLocale)
+        )
+    }
+
+    private static func monthHeader(for date: Date) -> String {
+        date.formatted(
+            .dateTime.year().month(.wide).locale(headerLocale)
+        )
     }
 
     // MARK: - Footer
@@ -1262,6 +1351,22 @@ struct HistoryRootView: View {
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 8)
+    }
+}
+
+private struct HistoryGroupHeader: View {
+    let title: String
+
+    var body: some View {
+        HStack {
+            Text(title)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+            Spacer()
+        }
+        .padding(.horizontal, 4)
+        .padding(.top, 8)
+        .padding(.bottom, 2)
     }
 }
 

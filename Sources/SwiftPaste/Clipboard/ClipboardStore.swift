@@ -204,7 +204,8 @@ final class ClipboardStore: ObservableObject {
 
     /// Merges an imported backup into the current data without deleting
     /// anything. Duplicate content is skipped and its freshly copied payload
-    /// is removed. History stays capped by the current item limit.
+    /// is removed. History stays capped by the current item limit unless it is
+    /// unlimited (0).
     @discardableResult
     func applyImportedBackup(_ backup: BackupService.ImportedBackup) -> BackupService.ApplyResult {
         var skipped = backup.invalidCount
@@ -256,8 +257,15 @@ final class ClipboardStore: ObservableObject {
             // ahead of newer current entries, then trim the oldest if needed.
             let limit = AppSettings.maxItems
             let merged = (newHistory + items).sorted { $0.createdAt > $1.createdAt }
-            let kept = Array(merged.prefix(limit))
-            let dropped = Array(merged.dropFirst(limit))
+            let kept: [ClipboardItem]
+            let dropped: [ClipboardItem]
+            if limit > 0, merged.count > limit {
+                kept = Array(merged.prefix(limit))
+                dropped = Array(merged.dropFirst(limit))
+            } else {
+                kept = merged
+                dropped = []
+            }
             let keptIDs = Set(kept.map(\.id))
             let droppedOld = items.filter { !keptIDs.contains($0.id) }
             let droppedNew = dropped.filter { importedIDs.contains($0.id) }
@@ -608,7 +616,7 @@ final class ClipboardStore: ObservableObject {
 
     private func trimIfNeeded() {
         let max = AppSettings.maxItems
-        guard items.count > max else { return }
+        guard max > 0, items.count > max else { return }
         let removed = Array(items.suffix(from: max))
         items = Array(items.prefix(max))
         for item in removed {

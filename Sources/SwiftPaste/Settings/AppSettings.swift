@@ -72,6 +72,7 @@ enum AppSettings {
         static let hoverPreviewEnabled = "hoverPreviewEnabled"
         static let promoteOnCopy = "promoteOnCopy"
         static let maxItems = "maxItems"
+        static let historyListLayout = "historyListLayout"
         static let language = "appLanguage"
         static let theme = "appTheme"
         static let panelDensity = "panelDensity"
@@ -145,12 +146,23 @@ enum AppSettings {
         set { defaults.set(newValue, forKey: Key.promoteOnCopy) }
     }
 
+    /// Maximum history entries; 0 means unlimited.
     static var maxItems: Int {
         get {
+            guard defaults.object(forKey: Key.maxItems) != nil else { return 50 }
             let v = defaults.integer(forKey: Key.maxItems)
-            return v > 0 ? v : 50
+            return v >= 0 ? v : 50
         }
         set { defaults.set(newValue, forKey: Key.maxItems) }
+    }
+
+    static var historyListLayout: HistoryListLayout {
+        get {
+            guard let raw = defaults.string(forKey: Key.historyListLayout),
+                  let value = HistoryListLayout(rawValue: raw) else { return .paged }
+            return value
+        }
+        set { defaults.set(newValue.rawValue, forKey: Key.historyListLayout) }
     }
 
     static var language: AppLanguage {
@@ -401,6 +413,23 @@ enum PanelDensity: String, CaseIterable, Identifiable {
         case .compact: return L10n.t("panel_size.compact")
         case .regular: return L10n.t("panel_size.regular")
         case .large: return L10n.t("panel_size.large")
+        }
+    }
+}
+
+/// How the history list is presented when it contains many entries.
+enum HistoryListLayout: String, CaseIterable, Identifiable {
+    case paged
+    case byDay
+    case byMonth
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .paged: return L10n.t("history_layout.paged")
+        case .byDay: return L10n.t("history_layout.byDay")
+        case .byMonth: return L10n.t("history_layout.byMonth")
         }
     }
 }

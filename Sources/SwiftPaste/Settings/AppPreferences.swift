@@ -21,9 +21,10 @@ final class AppPreferences: ObservableObject {
         }
     }
 
+    /// Maximum history entries; 0 means unlimited.
     @Published var maxItems: Int {
         didSet {
-            let value = Self.nearestOption(maxItems)
+            let value = Self.normalizedLimit(maxItems)
             if value != maxItems {
                 maxItems = value
                 return
@@ -32,6 +33,10 @@ final class AppPreferences: ObservableObject {
             // Trim existing history right away when the limit is lowered.
             ClipboardStore.shared.enforceItemLimit()
         }
+    }
+
+    @Published var historyListLayout: HistoryListLayout {
+        didSet { AppSettings.historyListLayout = historyListLayout }
     }
 
     @Published var favoritesEnabled: Bool {
@@ -112,7 +117,15 @@ final class AppPreferences: ObservableObject {
     @Published private(set) var launchAtLogin: LaunchAtLogin.Status = .unavailable
 
     /// Preset history limits selectable in settings.
-    static let maxItemOptions: [Int] = [20, 50, 100, 150, 200, 500, 1000]
+    static let maxItemOptions: [Int] = [20, 50, 100, 150, 200, 500, 1000, 2000, 5000, 10000]
+    /// Sentinel tag for the custom-limit picker item.
+    static let customLimitTag = -1
+    /// Value stored for a truly unlimited history.
+    static let unlimitedLimit = 0
+    /// Bounds for a user-entered custom limit.
+    static let customLimitRange = 1...1_000_000
+    /// Ask for confirmation before trimming more than this many items.
+    static let trimConfirmationThreshold = 50
 
     /// Incremented when language changes so SwiftUI re-reads L10n strings.
     @Published private(set) var localizationRevision: UInt = 0
@@ -120,7 +133,8 @@ final class AppPreferences: ObservableObject {
     private init() {
         language = AppSettings.language
         theme = AppSettings.theme
-        maxItems = Self.nearestOption(AppSettings.maxItems)
+        maxItems = Self.normalizedLimit(AppSettings.maxItems)
+        historyListLayout = AppSettings.historyListLayout
         favoritesEnabled = AppSettings.favoritesEnabled
         hoverPreviewEnabled = AppSettings.hoverPreviewEnabled
         promoteOnCopy = AppSettings.promoteOnCopy
@@ -142,7 +156,8 @@ final class AppPreferences: ObservableObject {
     func bootstrap() {
         language = AppSettings.language
         theme = AppSettings.theme
-        maxItems = Self.nearestOption(AppSettings.maxItems)
+        maxItems = Self.normalizedLimit(AppSettings.maxItems)
+        historyListLayout = AppSettings.historyListLayout
         favoritesEnabled = AppSettings.favoritesEnabled
         hoverPreviewEnabled = AppSettings.hoverPreviewEnabled
         promoteOnCopy = AppSettings.promoteOnCopy
@@ -180,7 +195,15 @@ final class AppPreferences: ObservableObject {
         blacklistedApps.removeAll { $0 == bundleID }
     }
 
-    static func nearestOption(_ value: Int) -> Int {
-        maxItemOptions.min(by: { abs($0 - value) < abs($1 - value) }) ?? 50
+    static func normalizedLimit(_ value: Int) -> Int {
+        if value == unlimitedLimit { return unlimitedLimit }
+        guard value > 0 else { return 50 }
+        return min(value, customLimitRange.upperBound)
+    }
+
+    static func limitLabel(_ value: Int) -> String {
+        value == unlimitedLimit
+            ? L10n.t("settings.max_items_unlimited")
+            : L10n.format("settings.max_items_value", value)
     }
 }

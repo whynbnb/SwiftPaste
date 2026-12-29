@@ -20,8 +20,14 @@ and build details. For a quick overview, see the [README](../README.md).
 - **Favorites** — star entries and browse them in a separate tab.
 - **Source app** — each entry shows a small icon of the app it was copied from
   (can be turned off).
-- **History limit** — 20 / 50 / 100 / 150 / 200 / 500 / 1000 entries (default 50). Older items
-  beyond the limit are removed and their payloads deleted.
+- **History limit** — presets 20 / 50 / 100 / 150 / 200 / 500 / 1000 / 2000 / 5000 /
+  10000 entries, a custom value from 1 to 1,000,000, or Unlimited (default 50).
+  Older items beyond a finite limit are removed and their payloads deleted; lowering
+  the limit enough to delete many items asks for confirmation. Settings shows the
+  current item count and on-disk usage.
+- **Large history layout** — by default the list renders in batches of 200 rows and
+  loads more as you scroll (search and keyboard navigation still cover all matches).
+  Settings can switch to day or month grouping.
 - **Clear current clipboard** without touching history.
 - **Clean up invalid entries** — one click removes clips whose stored payload or
   original files are gone.
@@ -160,8 +166,10 @@ and settings are not included.
 | Image | label + optional 64 px thumbnail (released with row)   | original file                                |
 | File  | path strings                                           | none (references)                            |
 
-History defaults to 50 entries; older items beyond the limit are removed and
-their payloads deleted. Images for hover previews are downsampled on demand
+History defaults to 50 entries; older items beyond a finite limit are removed
+and their payloads deleted. Unlimited history never trims automatically. The
+panel renders large lists in batches of 200 rows and loads more on scroll, or
+groups them by day/month if configured. Images for hover previews are downsampled on demand
 (640 px at 2× display scale, down to 360 px at 1×). The panel stays initialized
 after its first open for instant reopening, so the process footprint after use
 is higher than a freshly launched one.

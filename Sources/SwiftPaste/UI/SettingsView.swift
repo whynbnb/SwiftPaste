@@ -21,6 +21,19 @@ final class BackupCoordinator: ObservableObject {
     private init() {}
 }
 
+private struct PendingTrim: Identifiable {
+    let id = UUID()
+    let limit: Int
+    let removedCount: Int
+    let bytes: Int64
+}
+
+private struct StorageStatsKey: Equatable {
+    let historyCount: Int
+    let favoriteCount: Int
+    let maxItems: Int
+}
+
 struct SettingsView: View {
     @ObservedObject var store: ClipboardStore
     @ObservedObject var prefs: AppPreferences
@@ -30,6 +43,11 @@ struct SettingsView: View {
 
     @State private var confirmClearHistory = false
     @State private var confirmClearFavorites = false
+    @State private var customLimitText = ""
+    @State private var showCustomLimitEditor = false
+    @State private var pendingTrim: PendingTrim?
+    @State private var trimRequestID = UUID()
+    @State private var storageBytes: Int64?
     @ObservedObject private var backup = BackupCoordinator.shared
 
     var body: some View {
@@ -50,6 +68,15 @@ struct SettingsView: View {
             }
         }
         .id(prefs.localizationRevision)
+        .task(id: storageStatsKey) {
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            let bytes = await Task.detached(priority: .utility) {
+                DiskStorage.shared.storageSizeOnDisk()
+            }.value
+            guard !Task.isCancelled else { return }
+            storageBytes = bytes
+        }
         .alert(
             L10n.t("settings.clear_history_confirm_title"),
             isPresented: $confirmClearHistory
@@ -83,6 +110,61 @@ struct SettingsView: View {
         } message: {
             Text(backup.error ?? "")
         }
+        .alert(
+            L10n.t("settings.max_items_custom_title"),
+            isPresented: $showCustomLimitEditor
+        ) {
+            TextField(L10n.t("settings.max_items_custom_placeholder"), text: $customLimitText)
+            Button(L10n.t("action.cancel"), role: .cancel) {}
+            Button(L10n.t("action.confirm")) {
+                let digits = customLimitText.filter(\.isNumber)
+                guard let value = Int(digits), value > 0 else { return }
+                let clamped = min(
+                    max(value, AppPreferences.customLimitRange.lowerBound),
+                    AppPreferences.customLimitRange.upperBound
+                )
+                // Let this alert dismiss before a possible trim confirmation.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(120))
+                    requestLimitChange(clamped)
+                }
+            }
+        } message: {
+            Text(L10n.t("settings.max_items_custom_message"))
+        }
+        .alert(
+            L10n.t("settings.max_items_trim_title"),
+            isPresented: Binding(
+                get: { pendingTrim != nil },
+                set: { if !$0 { pendingTrim = nil } }
+            ),
+            presenting: pendingTrim
+        ) { pending in
+            Button(L10n.t("action.cancel"), role: .cancel) { pendingTrim = nil }
+            Button(L10n.t("action.confirm"), role: .destructive) {
+                pendingTrim = nil
+                prefs.maxItems = pending.limit
+            }
+        } message: { pending in
+            Text(L10n.format(
+                "settings.max_items_trim_message",
+                pending.removedCount,
+                Self.formatBytes(pending.bytes)
+            ))
+        }
+    }
+
+    private var storageStatsKey: StorageStatsKey {
+        StorageStatsKey(
+            historyCount: store.items.count,
+            favoriteCount: store.favorites.count,
+            maxItems: prefs.maxItems
+        )
+    }
+
+    private var storageUsageText: String {
+        let bytes = storageBytes.map(Self.formatBytes) ?? "…"
+        return L10n.format("settings.max_items_usage", store.items.count, bytes)
     }
 
     private var header: some View {
@@ -156,6 +238,19 @@ struct SettingsView: View {
                 Picker("", selection: $prefs.rowStyle) {
                     ForEach(RowStyle.allCases) { style in
                         Text(style.displayName).tag(style)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 230, alignment: .trailing)
+            }
+
+            Divider().opacity(0.4)
+
+            labeledRow(L10n.t("settings.history_layout")) {
+                Picker("", selection: $prefs.historyListLayout) {
+                    ForEach(HistoryListLayout.allCases) { layout in
+                        Text(layout.displayName).tag(layout)
                     }
                 }
                 .labelsHidden()
@@ -290,15 +385,45 @@ struct SettingsView: View {
 
             Divider().opacity(0.4)
 
-            labeledRow(L10n.t("settings.max_items")) {
-                Picker("", selection: $prefs.maxItems) {
-                    ForEach(AppPreferences.maxItemOptions, id: \.self) { count in
-                        Text(L10n.format("settings.max_items_value", count)).tag(count)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(L10n.t("settings.max_items"))
+                        .font(.system(size: 12))
+                    Spacer()
+                    Picker("", selection: Binding(
+                        get: { prefs.maxItems },
+                        set: { newValue in
+                            if newValue == AppPreferences.customLimitTag {
+                                customLimitText = prefs.maxItems > 0
+                                    ? String(prefs.maxItems)
+                                    : ""
+                                showCustomLimitEditor = true
+                            } else {
+                                requestLimitChange(newValue)
+                            }
+                        }
+                    )) {
+                        ForEach(AppPreferences.maxItemOptions, id: \.self) { count in
+                            Text(L10n.format("settings.max_items_value", count)).tag(count)
+                        }
+                        Text(L10n.t("settings.max_items_unlimited"))
+                            .tag(AppPreferences.unlimitedLimit)
+                        if prefs.maxItems > 0,
+                           !AppPreferences.maxItemOptions.contains(prefs.maxItems) {
+                            Text(L10n.format("settings.max_items_value", prefs.maxItems))
+                                .tag(prefs.maxItems)
+                        }
+                        Divider()
+                        Text(L10n.t("settings.max_items_custom"))
+                            .tag(AppPreferences.customLimitTag)
                     }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(maxWidth: 140, alignment: .trailing)
                 }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .frame(maxWidth: 120, alignment: .trailing)
+                Text(storageUsageText)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
             }
         }
     }
@@ -724,6 +849,54 @@ struct SettingsView: View {
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
+    }
+
+    /// Applies a limit change, asking first when it would delete many items.
+    private func requestLimitChange(_ newValue: Int) {
+        let normalized = AppPreferences.normalizedLimit(newValue)
+        guard normalized != prefs.maxItems else { return }
+        let removed: [ClipboardItem]
+        if normalized > 0, store.items.count > normalized {
+            removed = Array(store.items.dropFirst(normalized))
+        } else {
+            removed = []
+        }
+        let requestID = UUID()
+        trimRequestID = requestID
+        guard removed.count > AppPreferences.trimConfirmationThreshold else {
+            pendingTrim = nil
+            prefs.maxItems = normalized
+            return
+        }
+        pendingTrim = nil
+        Task { @MainActor in
+            let bytes = await Task.detached(priority: .utility) {
+                var total: Int64 = 0
+                for item in removed {
+                    if item.type == .text, item.payloadRelativePath == nil {
+                        total += DiskStorage.shared.textByteSize(itemID: item.id) ?? 0
+                    } else {
+                        total += DiskStorage.shared.payloadByteSize(
+                            relativePath: item.payloadRelativePath
+                        ) ?? 0
+                    }
+                }
+                return total
+            }.value
+            guard trimRequestID == requestID else { return }
+            pendingTrim = PendingTrim(
+                limit: normalized,
+                removedCount: removed.count,
+                bytes: bytes
+            )
+        }
+    }
+
+    private static func formatBytes(_ bytes: Int64) -> String {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        formatter.allowedUnits = [.useKB, .useMB, .useGB, .useBytes]
+        return formatter.string(fromByteCount: bytes)
     }
 
     private func dataRow(
