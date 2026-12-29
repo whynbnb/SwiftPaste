@@ -4,6 +4,12 @@ import Combine
 import ImageIO
 import UniformTypeIdentifiers
 
+/// Lets a decoded image cross a background-to-main actor hop safely;
+/// NSImage is immutable once loaded and only read on the main actor.
+struct SendableImage: @unchecked Sendable {
+    let image: NSImage?
+}
+
 @MainActor
 final class ClipboardStore: ObservableObject {
     static let shared = ClipboardStore()
@@ -49,10 +55,10 @@ final class ClipboardStore: ObservableObject {
     /// Small thumbnails reused across row appearances. Rows come and go while
     /// scrolling; re-reading and downsampling the same image every time is pure
     /// CPU/disk waste. Bounded so a long session with many images stays cheap.
-    private let thumbnailCache: NSCache<NSString, NSImage> = {
+    private nonisolated(unsafe) static let thumbnailCache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
-        cache.countLimit = 128
-        cache.totalCostLimit = 2 * 1024 * 1024
+        cache.countLimit = 64
+        cache.totalCostLimit = 1024 * 1024
         return cache
     }()
 
@@ -1052,7 +1058,7 @@ final class ClipboardStore: ObservableObject {
         items.removeAll()
         historyRevision &+= 1
         knownHashes.removeAll()
-        thumbnailCache.removeAllObjects()
+        Self.thumbnailCache.removeAllObjects()
         discardCurrentClipboard()
         storage.clearItems(in: .history)
         // Favorites untouched. Re-sync the live strip without re-recording the
@@ -1311,17 +1317,33 @@ final class ClipboardStore: ObservableObject {
     }
 
     func loadThumbnail(for item: ClipboardItem, maxPixel: CGFloat = 64) -> NSImage? {
-        guard item.type == .image, let rel = item.payloadRelativePath else { return nil }
-        let key = Self.thumbnailKey(relativePath: rel, maxPixel: maxPixel)
-        if let cached = thumbnailCache.object(forKey: key) { return cached }
-        guard let image = storage.readDownsampledImage(relativePath: rel, maxPixel: maxPixel) else {
-            return nil
-        }
-        thumbnailCache.setObject(image, forKey: key, cost: Int(maxPixel * maxPixel * 4))
-        return image
+        Self.loadThumbnailImage(for: item, maxPixel: maxPixel).image
     }
 
-    private static func thumbnailKey(relativePath: String, maxPixel: CGFloat) -> NSString {
+    /// Decodes a thumbnail off the main actor; returns a boxed image so the
+    /// caller can discard it if the row disappeared while decoding.
+    nonisolated static func loadThumbnailImage(
+        for item: ClipboardItem,
+        maxPixel: CGFloat = 64
+    ) -> SendableImage {
+        guard item.type == .image, let rel = item.payloadRelativePath else {
+            return SendableImage(image: nil)
+        }
+        let key = thumbnailKey(relativePath: rel, maxPixel: maxPixel)
+        if let cached = thumbnailCache.object(forKey: key) {
+            return SendableImage(image: cached)
+        }
+        guard let image = DiskStorage.shared.readDownsampledImage(
+            relativePath: rel,
+            maxPixel: maxPixel
+        ) else {
+            return SendableImage(image: nil)
+        }
+        thumbnailCache.setObject(image, forKey: key, cost: Int(maxPixel * maxPixel * 4))
+        return SendableImage(image: image)
+    }
+
+    private nonisolated static func thumbnailKey(relativePath: String, maxPixel: CGFloat) -> NSString {
         "\(relativePath)#\(Int(maxPixel))" as NSString
     }
 
@@ -1329,20 +1351,32 @@ final class ClipboardStore: ObservableObject {
     /// can't be shown if a path is ever reused.
     private func invalidateThumbnail(for item: ClipboardItem) {
         guard let rel = item.payloadRelativePath else { return }
-        thumbnailCache.removeObject(forKey: Self.thumbnailKey(relativePath: rel, maxPixel: 64))
+        Self.thumbnailCache.removeObject(forKey: Self.thumbnailKey(relativePath: rel, maxPixel: 64))
     }
 
     /// Larger preview for the hover detail card. Still downsampled rather than
     /// full resolution; callers pass a size matched to the display scale.
     func loadHoverPreviewImage(for item: ClipboardItem, maxPixel: CGFloat = 640) -> NSImage? {
-        guard item.type == .image, let rel = item.payloadRelativePath else { return nil }
-        return storage.readDownsampledImage(relativePath: rel, maxPixel: maxPixel)
+        Self.decodeHoverPreviewImage(for: item, maxPixel: maxPixel).image
+    }
+
+    /// Off-main decode for the hover preview image, cancellable by the caller.
+    nonisolated static func decodeHoverPreviewImage(
+        for item: ClipboardItem,
+        maxPixel: CGFloat
+    ) -> SendableImage {
+        guard item.type == .image, let rel = item.payloadRelativePath else {
+            return SendableImage(image: nil)
+        }
+        return SendableImage(
+            image: DiskStorage.shared.readDownsampledImage(relativePath: rel, maxPixel: maxPixel)
+        )
     }
 
     /// Drops cached thumbnails and asks visible rows to release their images
     /// when the panel closes, without tearing the panel down.
     func releaseImageCaches() {
-        thumbnailCache.removeAllObjects()
+        Self.thumbnailCache.removeAllObjects()
         imageReleaseRevision &+= 1
     }
 

@@ -1575,7 +1575,11 @@ struct HistoryRow: View {
                 thumb = nil
                 return
             }
-            thumb = store.loadThumbnail(for: item, maxPixel: 64)
+            let box = await Task.detached(priority: .utility) {
+                ClipboardStore.loadThumbnailImage(for: item, maxPixel: 64)
+            }.value
+            guard !Task.isCancelled else { return }
+            thumb = box.image
         }
         .onChange(of: imageReleaseRevision) { _, _ in
             thumb = nil
@@ -2327,15 +2331,15 @@ struct ItemDetailPane: View {
                 // Decode enough pixels for the current screen instead of a
                 // fixed 360 px cap, which looked visibly soft on Retina.
                 let scale = max(displayScale, NSScreen.main?.backingScaleFactor ?? 1)
-                let image = store.loadHoverPreviewImage(
-                    for: item,
-                    maxPixel: PanelMetrics.detailPreviewMaxPixel(displayScale: scale)
-                )
+                let maxPixel = PanelMetrics.detailPreviewMaxPixel(displayScale: scale)
+                let box = await Task.detached(priority: .userInitiated) {
+                    ClipboardStore.decodeHoverPreviewImage(for: item, maxPixel: maxPixel)
+                }.value
                 guard !Task.isCancelled else { return }
-                if image == nil {
+                if box.image == nil {
                     loadFailed = true
                 } else {
-                    previewImage = image
+                    previewImage = box.image
                 }
             }
         case .file:
