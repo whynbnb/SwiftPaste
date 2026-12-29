@@ -136,28 +136,29 @@ auto-pastes by synthesizing `⌘V` or modifies other system state.
 ~/Library/Application Support/SwiftPaste/
 ```
 
-- `data.sqlite3` — SQLite database storing history, favorites, and snippets metadata
+- `data.sqlite3` — SQLite database storing history, favorites, and snippets metadata, short/medium text bodies, and the FTS5 full-text index
 - `Legacy/` — old JSON metadata files moved here after the automatic migration
-- `payloads/` — text and image bodies (kept as individual files, not in SQLite)
-- `favorites/` — standalone copies of favorited payloads
+- `payloads/` — image files and oversized text bodies (small/medium text lives in SQLite)
+- `favorites/` — standalone copies of favorited image/oversized payloads
 - `DragExport/` — temporary folders for dragging multi-file clips out (cleared at
   launch)
 - `Logs/SwiftPaste.log` — diagnostic log (only when logging is enabled)
 
 On first launch after upgrading from an older build, existing `index.json`,
 `favorites.json`, and `snippets.json` files are imported into `data.sqlite3` and
-moved to `Legacy/`. Text and image payloads remain in `payloads/`.
+moved to `Legacy/`. Text payload files up to 256 KB are moved into SQLite and
+indexed with FTS5; larger text and image payloads remain in `payloads/`.
 
 Settings backups store history, favorites, and their payloads in a zip; snippets
 and settings are not included.
 
 ## Memory strategy
 
-| Type  | In memory                                              | On disk           |
-|-------|--------------------------------------------------------|-------------------|
-| Text  | preview (≤ 80 chars) + length                          | full `.txt`       |
-| Image | label + optional 64 px thumbnail (released with row)   | original          |
-| File  | path strings                                           | none (references) |
+| Type  | In memory                                              | On disk                                      |
+|-------|--------------------------------------------------------|----------------------------------------------|
+| Text  | preview (≤ 80 chars) + length                          | SQLite body + FTS5 index (≤ 256 KB), otherwise `.txt` |
+| Image | label + optional 64 px thumbnail (released with row)   | original file                                |
+| File  | path strings                                           | none (references)                            |
 
 History defaults to 50 entries; older items beyond the limit are removed and
 their payloads deleted. Images for hover previews are downsampled on demand

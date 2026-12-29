@@ -991,13 +991,17 @@ struct HistoryRootView: View {
         if Task.isCancelled { return }
 
         let candidates = (store.items + store.favorites).filter { $0.type == .text }
+        // Inline text is searched through SQLite FTS5; only oversized
+        // file-backed text needs the bounded file scan fallback.
+        let fileBackedCandidates = candidates.filter { $0.payloadRelativePath != nil }
         let store = self.store
         // Detached so the scans run off the main actor; the cancellation handler
         // stops them when the query changes or the view goes away.
         let work: Task<[UUID: String], Never> = Task.detached(priority: .utility) {
-            var snippets: [UUID: String] = [:]
-            for item in candidates {
+            var snippets = DiskStorage.shared.searchText(query: q)
+            for item in fileBackedCandidates {
                 if Task.isCancelled { break }
+                if snippets[item.id] != nil { continue }
                 if let snippet = store.textSearchSnippet(item, query: q) {
                     snippets[item.id] = snippet
                 }

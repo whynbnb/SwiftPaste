@@ -94,11 +94,28 @@ final class ClipboardStore: ObservableObject {
 
         let id = UUID()
         var path: String?
+        var inlineBody: String?
         switch item.type {
-        case .text, .image:
-            path = storage.copyPayloadToFavorites(from: item.payloadRelativePath, id: id)
-            // If source payload missing, still keep metadata for files; for text/image skip if no body.
-            if path == nil, item.type != .file { return }
+        case .text:
+            // Keep small/medium text searchable in SQLite; only oversized text
+            // needs a separate payload copy under favorites/.
+            if let rel = item.payloadRelativePath,
+               let size = storage.payloadByteSize(relativePath: rel),
+               size > Int64(DiskStorage.maxInlineTextBytes) {
+                guard let copied = storage.copyPayloadToFavorites(from: rel, id: id) else { return }
+                path = copied
+            } else {
+                guard let text = loadFullText(for: item) else { return }
+                if text.utf8.count <= DiskStorage.maxInlineTextBytes {
+                    inlineBody = text
+                } else {
+                    guard let copied = storage.copyPayloadToFavorites(from: item.payloadRelativePath, id: id) else { return }
+                    path = copied
+                }
+            }
+        case .image:
+            guard let copied = storage.copyPayloadToFavorites(from: item.payloadRelativePath, id: id) else { return }
+            path = copied
         case .file:
             path = nil
         }
@@ -119,7 +136,7 @@ final class ClipboardStore: ObservableObject {
         )
         favorites.insert(fav, at: 0)
         favoriteHashes.insert(fav.contentHash)
-        storage.saveFavorites(favorites)
+        storage.insertItem(fav, textBody: inlineBody, in: .favorites)
     }
 
     private func removeFavorite(hash: String) {
@@ -129,7 +146,7 @@ final class ClipboardStore: ObservableObject {
         favoriteHashes.remove(hash)
         removed.forEach(invalidateThumbnail)
         storage.deletePayloads(for: removed)
-        storage.saveFavorites(favorites)
+        storage.deleteItems(ids: Array(removedIDs), from: .favorites)
         if let current = currentClipboard, removedIDs.contains(current.id) {
             discardCurrentClipboard()
             refreshCurrentClipboardWithoutRecording()
@@ -146,11 +163,43 @@ final class ClipboardStore: ObservableObject {
         storage.deletePayloads(for: favorites)
         favorites.removeAll()
         favoriteHashes.removeAll()
-        storage.saveFavorites(favorites)
+        storage.clearItems(in: .favorites)
         if let current = currentClipboard, removedIDs.contains(current.id) {
             discardCurrentClipboard()
             refreshCurrentClipboardWithoutRecording()
         }
+    }
+
+    /// Converts an imported text payload file into inline SQLite text when it
+    /// fits the inline threshold. Returns the item plus its body for insertion.
+    private func prepareImportedItem(
+        _ item: ClipboardItem
+    ) -> (item: ClipboardItem, textBody: String?)? {
+        guard item.type == .text else { return (item, nil) }
+        guard let relativePath = item.payloadRelativePath,
+              let body = storage.readText(relativePath: relativePath) else {
+            storage.deletePayload(relativePath: item.payloadRelativePath)
+            return nil
+        }
+        guard body.utf8.count <= DiskStorage.maxInlineTextBytes else {
+            return (item, nil)
+        }
+        storage.deletePayload(relativePath: relativePath)
+        let inline = ClipboardItem(
+            id: item.id,
+            type: .text,
+            createdAt: item.createdAt,
+            preview: item.preview,
+            payloadRelativePath: nil,
+            filePaths: item.filePaths,
+            contentHash: item.contentHash,
+            textLength: item.textLength,
+            lineCount: item.lineCount,
+            sourceBundleID: item.sourceBundleID,
+            imagePixelWidth: item.imagePixelWidth,
+            imagePixelHeight: item.imagePixelHeight
+        )
+        return (inline, body)
     }
 
     /// Merges an imported backup into the current data without deleting
@@ -161,53 +210,99 @@ final class ClipboardStore: ObservableObject {
         var skipped = backup.invalidCount
         var importedHistoryCount = 0
         var importedFavoriteCount = 0
+        var trimmedCurrent = false
 
         var seenHistory = knownHashes
         var newHistory: [ClipboardItem] = []
-        for item in backup.history {
-            guard seenHistory.insert(item.contentHash).inserted else {
-                storage.deletePayload(relativePath: item.payloadRelativePath)
+        var historyBodies: [UUID: String] = [:]
+        for raw in backup.history {
+            guard seenHistory.insert(raw.contentHash).inserted else {
+                storage.deletePayload(relativePath: raw.payloadRelativePath)
                 skipped += 1
                 continue
             }
-            newHistory.append(item)
+            guard let prepared = prepareImportedItem(raw) else {
+                skipped += 1
+                continue
+            }
+            newHistory.append(prepared.item)
+            if let body = prepared.textBody {
+                historyBodies[prepared.item.id] = body
+            }
         }
 
         var seenFavorites = favoriteHashes
         var newFavorites: [ClipboardItem] = []
-        for item in backup.favorites {
-            guard seenFavorites.insert(item.contentHash).inserted else {
-                storage.deletePayload(relativePath: item.payloadRelativePath)
+        var favoriteBodies: [UUID: String] = [:]
+        for raw in backup.favorites {
+            guard seenFavorites.insert(raw.contentHash).inserted else {
+                storage.deletePayload(relativePath: raw.payloadRelativePath)
                 skipped += 1
                 continue
             }
-            newFavorites.append(item)
+            guard let prepared = prepareImportedItem(raw) else {
+                skipped += 1
+                continue
+            }
+            newFavorites.append(prepared.item)
+            if let body = prepared.textBody {
+                favoriteBodies[prepared.item.id] = body
+            }
         }
 
         if !newHistory.isEmpty {
             let importedIDs = Set(newHistory.map(\.id))
             // Keep the list chronological so old archive entries don't jump
             // ahead of newer current entries, then trim the oldest if needed.
-            items = (newHistory + items).sorted { $0.createdAt > $1.createdAt }
-            for item in newHistory { knownHashes.insert(item.contentHash) }
-            enforceItemLimit()
-            let retained = items.reduce(0) { count, item in
-                count + (importedIDs.contains(item.id) ? 1 : 0)
+            let limit = AppSettings.maxItems
+            let merged = (newHistory + items).sorted { $0.createdAt > $1.createdAt }
+            let kept = Array(merged.prefix(limit))
+            let dropped = Array(merged.dropFirst(limit))
+            let keptIDs = Set(kept.map(\.id))
+            let droppedOld = items.filter { !keptIDs.contains($0.id) }
+            let droppedNew = dropped.filter { importedIDs.contains($0.id) }
+
+            for item in droppedNew {
+                storage.deletePayload(relativePath: item.payloadRelativePath)
             }
-            importedHistoryCount = retained
-            skipped += newHistory.count - retained
+            if let currentID = currentClipboard?.id,
+               droppedOld.contains(where: { $0.id == currentID }) {
+                trimmedCurrent = true
+            }
+            for item in droppedOld {
+                knownHashes.remove(item.contentHash)
+                invalidateThumbnail(for: item)
+                storage.deletePayload(relativePath: item.payloadRelativePath)
+            }
+            if !droppedOld.isEmpty {
+                storage.deleteItems(ids: droppedOld.map(\.id), from: .history)
+            }
+
+            items = kept
+            let keptNew = newHistory.filter { keptIDs.contains($0.id) }
+            for item in keptNew {
+                storage.insertItem(item, textBody: historyBodies[item.id], in: .history)
+                knownHashes.insert(item.contentHash)
+            }
+            importedHistoryCount = keptNew.count
+            skipped += newHistory.count - keptNew.count
+            storage.reorderItems(items, in: .history)
         }
 
         if !newFavorites.isEmpty {
             favorites = (newFavorites + favorites).sorted { $0.createdAt > $1.createdAt }
-            for item in newFavorites { favoriteHashes.insert(item.contentHash) }
+            for item in newFavorites {
+                storage.insertItem(item, textBody: favoriteBodies[item.id], in: .favorites)
+                favoriteHashes.insert(item.contentHash)
+            }
             importedFavoriteCount = newFavorites.count
+            storage.reorderItems(favorites, in: .favorites)
         }
 
-        if !newHistory.isEmpty { storage.saveIndex(items) }
-        if !newFavorites.isEmpty { storage.saveFavorites(favorites) }
-
-        if let current = currentClipboard {
+        if trimmedCurrent {
+            discardCurrentClipboard()
+            refreshCurrentClipboardWithoutRecording()
+        } else if let current = currentClipboard {
             if let existing = items.first(where: { $0.contentHash == current.contentHash }) {
                 if existing.id != current.id {
                     clearEphemeralCurrent()
@@ -435,22 +530,22 @@ final class ClipboardStore: ObservableObject {
         clearEphemeralCurrent()
 
         if recordingEnabled && record {
-            guard let item = persistDraft(draft, sourceBundleID: sourceBundleID) else {
+            guard let persisted = persistDraft(draft, sourceBundleID: sourceBundleID) else {
                 AppLog.shared.log("failed to store clipboard payload")
                 discardCurrentClipboard()
                 return
             }
-            guard insertNew(item) else {
+            guard insertNew(persisted.item, textBody: persisted.textBody) else {
                 // Another state already owns this hash; don't leave an orphan
                 // payload or point the live strip at an unlisted item.
-                storage.deletePayload(relativePath: item.payloadRelativePath)
+                storage.deletePayload(relativePath: persisted.item.payloadRelativePath)
                 discardCurrentClipboard()
                 return
             }
-            currentClipboard = item
+            currentClipboard = persisted.item
         } else {
             // Show live content without adding to history (ephemeral disk payload).
-            currentClipboard = persistDraft(draft, ephemeral: true, sourceBundleID: sourceBundleID)
+            currentClipboard = persistDraft(draft, ephemeral: true, sourceBundleID: sourceBundleID)?.item
             if currentClipboard == nil {
                 AppLog.shared.log("failed to store clipboard payload")
                 currentExistsInHistory = false
@@ -477,12 +572,13 @@ final class ClipboardStore: ObservableObject {
     private func touchExisting(_ item: ClipboardItem, sourceBundleID: String? = nil) -> ClipboardItem {
         guard let index = items.firstIndex(where: { $0.id == item.id }) else { return item }
         var updated = items[index]
-        var needsSave = false
+        var sourceChanged = false
         if let sourceBundleID, updated.sourceBundleID != sourceBundleID {
             updated.sourceBundleID = sourceBundleID
-            needsSave = true
+            sourceChanged = true
         }
-        if AppSettings.promoteOnCopy {
+        let promote = AppSettings.promoteOnCopy
+        if promote {
             updated.createdAt = Date()
             if index != 0 {
                 items.remove(at: index)
@@ -490,22 +586,23 @@ final class ClipboardStore: ObservableObject {
             } else {
                 items[index] = updated
             }
-            needsSave = true
-        } else if needsSave {
+        } else if sourceChanged {
             items[index] = updated
         }
-        if needsSave { storage.saveIndex(items) }
+        if promote || sourceChanged {
+            storage.touchItem(updated, promote: promote, in: .history)
+        }
         return updated
     }
 
     @discardableResult
-    private func insertNew(_ item: ClipboardItem) -> Bool {
+    private func insertNew(_ item: ClipboardItem, textBody: String? = nil) -> Bool {
         guard !item.isEmpty else { return false }
         guard !knownHashes.contains(item.contentHash) else { return false }
+        storage.insertItem(item, textBody: textBody, in: .history)
         items.insert(item, at: 0)
         knownHashes.insert(item.contentHash)
         trimIfNeeded()
-        storage.saveIndex(items)
         return true
     }
 
@@ -518,6 +615,7 @@ final class ClipboardStore: ObservableObject {
             knownHashes.remove(item.contentHash)
             invalidateThumbnail(for: item)
         }
+        storage.deleteItems(ids: removed.map(\.id), from: .history)
         storage.deletePayloads(for: removed)
     }
 
@@ -531,7 +629,6 @@ final class ClipboardStore: ObservableObject {
         let before = items.count
         trimIfNeeded()
         if items.count != before {
-            storage.saveIndex(items)
             if currentWasInHistory,
                let current,
                !items.contains(where: { $0.id == current.id }) {
@@ -716,19 +813,29 @@ final class ClipboardStore: ObservableObject {
         )
     }
 
+    private struct PersistedDraft {
+        let item: ClipboardItem
+        let textBody: String?
+    }
+
     private func persistDraft(
         _ draft: Draft,
         ephemeral: Bool = false,
         sourceBundleID: String? = nil
-    ) -> ClipboardItem? {
+    ) -> PersistedDraft? {
         let id = UUID()
         var path: String?
+        var inlineBody: String?
 
         switch draft.type {
         case .text:
-            guard let text = draft.pendingText,
-                  let written = storage.writeText(text, id: id) else { return nil }
-            path = written
+            guard let text = draft.pendingText else { return nil }
+            if !ephemeral && text.utf8.count <= DiskStorage.maxInlineTextBytes {
+                inlineBody = text
+            } else {
+                guard let written = storage.writeText(text, id: id) else { return nil }
+                path = written
+            }
         case .image:
             guard let data = draft.pendingImageData,
                   let written = storage.writeImageData(
@@ -745,7 +852,7 @@ final class ClipboardStore: ObservableObject {
             ephemeralCurrentPath = path
         }
 
-        return ClipboardItem(
+        let item = ClipboardItem(
             id: id,
             type: draft.type,
             createdAt: Date(),
@@ -761,6 +868,7 @@ final class ClipboardStore: ObservableObject {
             imagePixelWidth: draft.imagePixelWidth,
             imagePixelHeight: draft.imagePixelHeight
         )
+        return PersistedDraft(item: item, textBody: inlineBody)
     }
 
     /// Converts pasteboard image bytes to PNG via ImageIO, returning the bytes
@@ -837,8 +945,7 @@ final class ClipboardStore: ObservableObject {
         let payload: Payload
         switch item.type {
         case .text:
-            guard let rel = item.payloadRelativePath,
-                  let text = storage.readText(relativePath: rel) else { return false }
+            guard let text = loadFullText(for: item) else { return false }
             payload = .text(text)
         case .image:
             guard let rel = item.payloadRelativePath,
@@ -906,7 +1013,7 @@ final class ClipboardStore: ObservableObject {
         invalidateThumbnail(for: item)
         // History payload can go; favorites keep their own copy under favorites/.
         storage.deletePayload(relativePath: item.payloadRelativePath)
-        storage.saveIndex(items)
+        storage.deleteItems(ids: [item.id], from: .history)
 
         if wasCurrent {
             discardCurrentClipboard()
@@ -922,7 +1029,7 @@ final class ClipboardStore: ObservableObject {
         knownHashes.removeAll()
         thumbnailCache.removeAllObjects()
         discardCurrentClipboard()
-        storage.saveIndex(items)
+        storage.clearItems(in: .history)
         // Favorites untouched. Re-sync the live strip without re-recording the
         // clipboard; otherwise clearing history immediately adds the current
         // clipboard right back as a new entry.
@@ -942,7 +1049,12 @@ final class ClipboardStore: ObservableObject {
     /// or every file a file clip references has been moved or deleted.
     nonisolated private func isInvalid(_ item: ClipboardItem) -> Bool {
         switch item.type {
-        case .text, .image:
+        case .text:
+            // Inline text (no payload path) lives in SQLite and is always present
+            // as long as its metadata row exists.
+            if item.payloadRelativePath == nil { return false }
+            return !storage.payloadExists(relativePath: item.payloadRelativePath)
+        case .image:
             return !storage.payloadExists(relativePath: item.payloadRelativePath)
         case .file:
             return item.filePaths.isEmpty
@@ -983,8 +1095,12 @@ final class ClipboardStore: ObservableObject {
             invalidateThumbnail(for: item)
             storage.deletePayload(relativePath: item.payloadRelativePath)
         }
-        storage.saveIndex(items)
-        storage.saveFavorites(favorites)
+        if !historyIDs.isEmpty {
+            storage.deleteItems(ids: Array(historyIDs), from: .history)
+        }
+        if !favoriteIDs.isEmpty {
+            storage.deleteItems(ids: Array(favoriteIDs), from: .favorites)
+        }
 
         let currentAffected = currentClipboard.map { current in
             historyIDs.contains(current.id) || favoriteIDs.contains(current.id)
@@ -1008,8 +1124,7 @@ final class ClipboardStore: ObservableObject {
     @discardableResult
     func convertText(_ item: ClipboardItem, using transform: TextTransform) -> ClipboardItem? {
         guard item.type == .text,
-              let rel = item.payloadRelativePath,
-              let text = storage.readText(relativePath: rel) else { return nil }
+              let text = loadFullText(for: item) else { return nil }
         let result = transform.apply(to: text)
         guard !result.isEmpty, result != text else { return nil }
         return addAsNewEntry(result)
@@ -1064,13 +1179,13 @@ final class ClipboardStore: ObservableObject {
             pendingImageData: nil,
             pendingImageType: nil
         )
-        guard let item = persistDraft(draft) else { return nil }
-        guard insertNew(item) else {
-            storage.deletePayload(relativePath: item.payloadRelativePath)
+        guard let persisted = persistDraft(draft) else { return nil }
+        guard insertNew(persisted.item, textBody: persisted.textBody) else {
+            storage.deletePayload(relativePath: persisted.item.payloadRelativePath)
             return nil
         }
-        paste(item, promote: false)
-        return item
+        paste(persisted.item, promote: false)
+        return persisted.item
     }
 
     /// Empties the system pasteboard and the live "current clipboard" strip.
@@ -1117,14 +1232,23 @@ final class ClipboardStore: ObservableObject {
     }
 
     func loadFullText(for item: ClipboardItem) -> String? {
-        guard item.type == .text, let rel = item.payloadRelativePath else { return nil }
-        return storage.readText(relativePath: rel)
+        guard item.type == .text else { return nil }
+        if let rel = item.payloadRelativePath {
+            return storage.readText(relativePath: rel)
+        }
+        return storage.loadTextBody(itemID: item.id)
     }
 
     func loadTextPreview(for item: ClipboardItem, maxChars: Int = 4000) -> String? {
-        guard item.type == .text, let rel = item.payloadRelativePath else { return nil }
+        guard item.type == .text else { return nil }
         // Read a bounded prefix only; the full body never has to be in RAM.
-        guard var text = storage.readTextPrefix(relativePath: rel, maxChars: maxChars + 1) else { return nil }
+        let prefix: String?
+        if let rel = item.payloadRelativePath {
+            prefix = storage.readTextPrefix(relativePath: rel, maxChars: maxChars + 1)
+        } else {
+            prefix = storage.loadTextBodyPrefix(itemID: item.id, maxChars: maxChars + 1)
+        }
+        guard var text = prefix else { return nil }
         if text.count > maxChars {
             let idx = text.index(text.startIndex, offsetBy: maxChars)
             text = String(text[..<idx]) + L10n.format("detail.truncated", item.textLength)
@@ -1187,11 +1311,17 @@ final class ClipboardStore: ObservableObject {
     }
 
     func payloadByteSize(for item: ClipboardItem) -> Int64? {
-        storage.payloadByteSize(relativePath: item.payloadRelativePath)
+        if item.type == .text, item.payloadRelativePath == nil {
+            return storage.textByteSize(itemID: item.id)
+        }
+        return storage.payloadByteSize(relativePath: item.payloadRelativePath)
     }
 
     func payloadExists(for item: ClipboardItem) -> Bool {
-        storage.payloadExists(relativePath: item.payloadRelativePath)
+        if item.type == .text, item.payloadRelativePath == nil {
+            return true
+        }
+        return storage.payloadExists(relativePath: item.payloadRelativePath)
     }
 
     private nonisolated static func makePreview(_ text: String, limit: Int) -> String {

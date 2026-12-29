@@ -6,10 +6,27 @@ import SQLite3
 import UniformTypeIdentifiers
 
 /// All heavy content lives on disk. In-memory store only keeps lightweight metadata.
-/// History, favorites, and snippets metadata live in SQLite; text/image payloads
-/// stay as individual files so large clips never enter the database or RAM.
+/// History, favorites, snippets metadata and short/medium text bodies live in
+/// SQLite (text is searchable through FTS5); image payloads and oversized text
+/// clips stay as individual files so large data never enters the database or RAM.
 final class DiskStorage: @unchecked Sendable {
     static let shared = DiskStorage()
+
+    /// Text bodies larger than this stay in `payloads/` and are not indexed in
+    /// FTS5, keeping the database compact and search indexing fast.
+    static let maxInlineTextBytes = 256 * 1024
+
+    enum MetadataCollection {
+        case history
+        case favorites
+
+        var tableName: String {
+            switch self {
+            case .history: return "items"
+            case .favorites: return "favorites"
+            }
+        }
+    }
 
     let rootURL: URL
     private let databaseURL: URL
@@ -71,23 +88,177 @@ final class DiskStorage: @unchecked Sendable {
     // MARK: - Metadata (SQLite)
 
     func loadIndex() -> [ClipboardItem] {
-        ioQueue.sync { self.loadItems(table: "items") }
-    }
-
-    func saveIndex(_ items: [ClipboardItem]) {
-        ioQueue.async { self.saveItems(items, table: "items") }
+        ioQueue.sync { self.loadItems(table: MetadataCollection.history.tableName) }
     }
 
     func loadFavorites() -> [ClipboardItem] {
-        ioQueue.sync { self.loadItems(table: "favorites") }
-    }
-
-    func saveFavorites(_ items: [ClipboardItem]) {
-        ioQueue.async { self.saveItems(items, table: "favorites") }
+        ioQueue.sync { self.loadItems(table: MetadataCollection.favorites.tableName) }
     }
 
     func loadSnippets() -> [Snippet] {
         ioQueue.sync { self.readSnippets() }
+    }
+
+    /// Inserts a new entry at the top. For inline text (`textBody != nil`) the
+    /// metadata row and searchable body are committed together, updating FTS5
+    /// through triggers in the same transaction.
+    func insertItem(_ item: ClipboardItem, textBody: String?, in collection: MetadataCollection) {
+        ioQueue.async {
+            guard let db = self.openDatabaseIfNeeded() else { return }
+            let table = collection.tableName
+            do {
+                guard self.exec(db, "BEGIN IMMEDIATE;") else { return }
+                do {
+                    let position = try self.nextTopPosition(db, table: table)
+                    try self.insertItemRow(db, item: item, position: position, table: table)
+                    if let textBody {
+                        try self.upsertText(db, itemID: item.id, body: textBody)
+                    }
+                    guard self.exec(db, "COMMIT;") else { throw StorageError.sqlite }
+                } catch {
+                    self.exec(db, "ROLLBACK;")
+                    throw error
+                }
+            } catch {
+                AppLog.shared.log("failed to insert into \(table)")
+            }
+        }
+    }
+
+    /// Updates metadata after a re-copy. With `promote`, the row gets a fresh
+    /// time and moves to the top without touching its text/FTS row.
+    func touchItem(_ item: ClipboardItem, promote: Bool, in collection: MetadataCollection) {
+        ioQueue.async {
+            guard let db = self.openDatabaseIfNeeded() else { return }
+            let table = collection.tableName
+            let sql: String
+            if promote {
+                sql = """
+                UPDATE \(table) SET
+                    created_at = ?,
+                    source_bundle_id = ?,
+                    position = (SELECT COALESCE(MIN(position), 0) - 1 FROM \(table))
+                WHERE id = ?;
+                """
+            } else {
+                sql = "UPDATE \(table) SET source_bundle_id = ? WHERE id = ?;"
+            }
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+                AppLog.shared.log("failed to prepare touch for \(table)")
+                return
+            }
+            defer { sqlite3_finalize(statement) }
+            if promote {
+                sqlite3_bind_double(statement, 1, item.createdAt.timeIntervalSinceReferenceDate)
+                if let source = item.sourceBundleID {
+                    self.bindText(statement, 2, source)
+                } else {
+                    sqlite3_bind_null(statement, 2)
+                }
+                self.bindText(statement, 3, item.id.uuidString)
+            } else {
+                if let source = item.sourceBundleID {
+                    self.bindText(statement, 1, source)
+                } else {
+                    sqlite3_bind_null(statement, 1)
+                }
+                self.bindText(statement, 2, item.id.uuidString)
+            }
+            if sqlite3_step(statement) != SQLITE_DONE {
+                AppLog.shared.log("failed to update \(table) metadata")
+            }
+        }
+    }
+
+    /// Removes metadata and any inline text row (and therefore its FTS index).
+    /// Callers delete payload files separately.
+    func deleteItems(ids: [UUID], from collection: MetadataCollection) {
+        guard !ids.isEmpty else { return }
+        ioQueue.async {
+            guard let db = self.openDatabaseIfNeeded() else { return }
+            let table = collection.tableName
+            guard self.exec(db, "BEGIN IMMEDIATE;") else { return }
+            do {
+                var deleteText: OpaquePointer?
+                var deleteItem: OpaquePointer?
+                defer {
+                    sqlite3_finalize(deleteText)
+                    sqlite3_finalize(deleteItem)
+                }
+                guard sqlite3_prepare_v2(
+                    db, "DELETE FROM texts WHERE item_id = ?;", -1, &deleteText, nil
+                ) == SQLITE_OK,
+                sqlite3_prepare_v2(
+                    db, "DELETE FROM \(table) WHERE id = ?;", -1, &deleteItem, nil
+                ) == SQLITE_OK else { throw StorageError.sqlite }
+
+                for id in ids {
+                    let idText = id.uuidString
+                    sqlite3_reset(deleteText)
+                    sqlite3_clear_bindings(deleteText)
+                    self.bindText(deleteText, 1, idText)
+                    guard sqlite3_step(deleteText) == SQLITE_DONE else { throw StorageError.sqlite }
+
+                    sqlite3_reset(deleteItem)
+                    sqlite3_clear_bindings(deleteItem)
+                    self.bindText(deleteItem, 1, idText)
+                    guard sqlite3_step(deleteItem) == SQLITE_DONE else { throw StorageError.sqlite }
+                }
+                guard self.exec(db, "COMMIT;") else { throw StorageError.sqlite }
+            } catch {
+                self.exec(db, "ROLLBACK;")
+                AppLog.shared.log("failed to delete from \(table)")
+            }
+        }
+    }
+
+    /// Removes every metadata row and inline text row in one collection.
+    func clearItems(in collection: MetadataCollection) {
+        ioQueue.async {
+            guard let db = self.openDatabaseIfNeeded() else { return }
+            let table = collection.tableName
+            guard self.exec(db, "BEGIN IMMEDIATE;") else { return }
+            do {
+                guard self.exec(db, "DELETE FROM texts WHERE item_id IN (SELECT id FROM \(table));"),
+                      self.exec(db, "DELETE FROM \(table);") else { throw StorageError.sqlite }
+                guard self.exec(db, "COMMIT;") else { throw StorageError.sqlite }
+            } catch {
+                self.exec(db, "ROLLBACK;")
+                AppLog.shared.log("failed to clear \(table)")
+            }
+        }
+    }
+
+    /// Rewrites ordering for a collection after a merge/import. Only metadata
+    /// positions change; text bodies and FTS rows stay untouched.
+    func reorderItems(_ items: [ClipboardItem], in collection: MetadataCollection) {
+        ioQueue.async {
+            guard let db = self.openDatabaseIfNeeded() else { return }
+            let table = collection.tableName
+            guard self.exec(db, "BEGIN IMMEDIATE;") else { return }
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(
+                db, "UPDATE \(table) SET position = ? WHERE id = ?;", -1, &statement, nil
+            ) == SQLITE_OK else {
+                self.exec(db, "ROLLBACK;")
+                return
+            }
+            defer { sqlite3_finalize(statement) }
+            do {
+                for (position, item) in items.enumerated() {
+                    sqlite3_reset(statement)
+                    sqlite3_clear_bindings(statement)
+                    sqlite3_bind_int64(statement, 1, Int64(position))
+                    self.bindText(statement, 2, item.id.uuidString)
+                    guard sqlite3_step(statement) == SQLITE_DONE else { throw StorageError.sqlite }
+                }
+                guard self.exec(db, "COMMIT;") else { throw StorageError.sqlite }
+            } catch {
+                self.exec(db, "ROLLBACK;")
+                AppLog.shared.log("failed to reorder \(table)")
+            }
+        }
     }
 
     func saveSnippets(_ snippets: [Snippet]) {
@@ -99,6 +270,153 @@ final class DiskStorage: @unchecked Sendable {
     func flushWrites() {
         ioQueue.sync {}
     }
+
+    // MARK: - Text bodies and search
+
+    func loadTextBody(itemID: UUID) -> String? {
+        ioQueue.sync {
+            guard let db = self.openDatabaseIfNeeded() else { return nil }
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(
+                db, "SELECT body FROM texts WHERE item_id = ?;", -1, &statement, nil
+            ) == SQLITE_OK else { return nil }
+            defer { sqlite3_finalize(statement) }
+            self.bindText(statement, 1, itemID.uuidString)
+            guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
+            return self.columnText(statement, 0)
+        }
+    }
+
+    func loadTextBodyPrefix(itemID: UUID, maxChars: Int) -> String? {
+        ioQueue.sync {
+            guard let db = self.openDatabaseIfNeeded() else { return nil }
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(
+                db,
+                "SELECT substr(body, 1, ?) FROM texts WHERE item_id = ?;",
+                -1,
+                &statement,
+                nil
+            ) == SQLITE_OK else { return nil }
+            defer { sqlite3_finalize(statement) }
+            sqlite3_bind_int64(statement, 1, Int64(max(1, maxChars)))
+            self.bindText(statement, 2, itemID.uuidString)
+            guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
+            return self.columnText(statement, 0)
+        }
+    }
+
+    func textByteSize(itemID: UUID) -> Int64? {
+        ioQueue.sync {
+            guard let db = self.openDatabaseIfNeeded() else { return nil }
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(
+                db,
+                "SELECT length(CAST(body AS BLOB)) FROM texts WHERE item_id = ?;",
+                -1,
+                &statement,
+                nil
+            ) == SQLITE_OK else { return nil }
+            defer { sqlite3_finalize(statement) }
+            self.bindText(statement, 1, itemID.uuidString)
+            guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
+            return sqlite3_column_int64(statement, 0)
+        }
+    }
+
+    /// Full-body search over inline text using FTS5 trigram; short queries
+    /// (below the trigram minimum) fall back to a bounded LIKE scan. Returns
+    /// item IDs with a short whitespace-normalized snippet around the match.
+    func searchText(query: String, limit: Int = 2000) -> [UUID: String] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return [:] }
+        return ioQueue.sync {
+            guard let db = self.openDatabaseIfNeeded() else { return [:] }
+            if q.count >= 3, let matches = self.ftsSearch(db, query: q, limit: limit) {
+                return matches
+            }
+            return self.likeSearch(db, query: q, limit: limit)
+        }
+    }
+
+    private func ftsSearch(_ db: OpaquePointer, query: String, limit: Int) -> [UUID: String]? {
+        let sql = """
+        SELECT t.item_id, snippet(texts_fts, 0, '', '', '…', 16)
+        FROM texts_fts
+        JOIN texts t ON t.doc_id = texts_fts.rowid
+        WHERE texts_fts MATCH ?
+        ORDER BY bm25(texts_fts)
+        LIMIT ?;
+        """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return nil }
+        defer { sqlite3_finalize(statement) }
+        let escaped = query.replacingOccurrences(of: "\"", with: "\"\"")
+        bindText(statement, 1, "\"\(escaped)\"")
+        sqlite3_bind_int64(statement, 2, Int64(max(1, limit)))
+        var matches: [UUID: String] = [:]
+        while true {
+            let step = sqlite3_step(statement)
+            if step == SQLITE_ROW {
+                guard let idText = columnText(statement, 0),
+                      let id = UUID(uuidString: idText) else { continue }
+                let raw = columnText(statement, 1) ?? ""
+                let snippet = raw.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+                matches[id] = snippet
+            } else if step == SQLITE_DONE {
+                return matches
+            } else {
+                return nil
+            }
+        }
+    }
+
+    private func likeSearch(_ db: OpaquePointer, query: String, limit: Int) -> [UUID: String] {
+        var escaped = query
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "%", with: "\\%")
+            .replacingOccurrences(of: "_", with: "\\_")
+        escaped = "%\(escaped)%"
+        let sql = """
+        SELECT item_id, body FROM texts
+        WHERE body LIKE ? ESCAPE '\\'
+        ORDER BY doc_id DESC
+        LIMIT ?;
+        """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return [:] }
+        defer { sqlite3_finalize(statement) }
+        bindText(statement, 1, escaped)
+        sqlite3_bind_int64(statement, 2, Int64(max(1, limit)))
+        var matches: [UUID: String] = [:]
+        while sqlite3_step(statement) == SQLITE_ROW {
+            guard let idText = columnText(statement, 0),
+                  let id = UUID(uuidString: idText),
+                  let body = columnText(statement, 1) else { continue }
+            matches[id] = Self.snippet(from: body, query: query)
+        }
+        return matches
+    }
+
+    private static func snippet(from text: String, query: String, radius: Int = 48) -> String {
+        guard let range = text.range(
+            of: query,
+            options: [.caseInsensitive, .diacriticInsensitive]
+        ) else { return "" }
+        let lower = text.index(range.lowerBound, offsetBy: -radius, limitedBy: text.startIndex)
+            ?? text.startIndex
+        let upper = text.index(range.upperBound, offsetBy: radius, limitedBy: text.endIndex)
+            ?? text.endIndex
+        var snippet = String(text[lower..<upper])
+            .split(whereSeparator: { $0.isWhitespace })
+            .joined(separator: " ")
+        if snippet.isEmpty { snippet = String(text[range]) }
+        if lower != text.startIndex { snippet = "…" + snippet }
+        if upper != text.endIndex { snippet += "…" }
+        return snippet
+    }
+
+    // MARK: - Database lifecycle
 
     private func openDatabaseIfNeeded() -> OpaquePointer? {
         if let database { return database }
@@ -115,16 +433,35 @@ final class DiskStorage: @unchecked Sendable {
         }
         sqlite3_busy_timeout(handle, 5000)
         guard exec(handle, "PRAGMA journal_mode=WAL;"),
-              exec(handle, "PRAGMA synchronous=NORMAL;"),
-              createSchema(in: handle) else {
+              exec(handle, "PRAGMA synchronous=NORMAL;") else {
+            sqlite3_close(handle)
+            databaseFailed = true
+            return nil
+        }
+        let priorVersion = userVersion(of: handle)
+        guard createSchema(in: handle) else {
             sqlite3_close(handle)
             AppLog.shared.log("failed to prepare SQLite schema")
             databaseFailed = true
             return nil
         }
         migrateLegacyJSONIfNeeded(in: handle)
+        if priorVersion < 2 {
+            migrateTextPayloadsToDatabase(in: handle)
+            exec(handle, "PRAGMA user_version = 2;")
+        }
         database = handle
         return handle
+    }
+
+    private func userVersion(of db: OpaquePointer) -> Int {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "PRAGMA user_version;", -1, &statement, nil) == SQLITE_OK else {
+            return 0
+        }
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_step(statement) == SQLITE_ROW else { return 0 }
+        return Int(sqlite3_column_int(statement, 0))
     }
 
     @discardableResult
@@ -172,12 +509,32 @@ final class DiskStorage: @unchecked Sendable {
             key TEXT PRIMARY KEY NOT NULL,
             value TEXT NOT NULL
         );
-        PRAGMA user_version = 1;
+        CREATE TABLE IF NOT EXISTS texts (
+            doc_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            item_id TEXT NOT NULL UNIQUE,
+            body TEXT NOT NULL
+        );
+        CREATE VIRTUAL TABLE IF NOT EXISTS texts_fts USING fts5(
+            body,
+            content='texts',
+            content_rowid='doc_id',
+            tokenize='trigram'
+        );
+        CREATE TRIGGER IF NOT EXISTS texts_ai AFTER INSERT ON texts BEGIN
+            INSERT INTO texts_fts(rowid, body) VALUES (new.doc_id, new.body);
+        END;
+        CREATE TRIGGER IF NOT EXISTS texts_ad AFTER DELETE ON texts BEGIN
+            INSERT INTO texts_fts(texts_fts, rowid, body) VALUES ('delete', old.doc_id, old.body);
+        END;
+        CREATE TRIGGER IF NOT EXISTS texts_au AFTER UPDATE ON texts BEGIN
+            INSERT INTO texts_fts(texts_fts, rowid, body) VALUES ('delete', old.doc_id, old.body);
+            INSERT INTO texts_fts(rowid, body) VALUES (new.doc_id, new.body);
+        END;
         """
         return exec(db, schema)
     }
 
-    // MARK: - Legacy JSON migration
+    // MARK: - Legacy JSON and payload migration
 
     /// One-time import of the pre-SQLite JSON metadata files. Each file is
     /// imported in its own transaction and marked in `meta` so an interrupted
@@ -254,9 +611,7 @@ final class DiskStorage: @unchecked Sendable {
         do {
             guard exec(db, "BEGIN IMMEDIATE;") else { return }
             do {
-                // Migration only runs on an empty/fresh table, but replacing by
-                // id keeps a retried import idempotent.
-                try insertItems(db, items: items, table: table)
+                try insertSnapshotItems(db, items: items, table: table)
                 try setMarker(db, key: marker)
                 guard exec(db, "COMMIT;") else { throw StorageError.sqlite }
             } catch {
@@ -323,7 +678,107 @@ final class DiskStorage: @unchecked Sendable {
         }
     }
 
-    // MARK: - Item persistence
+    /// Moves small/medium UTF-8 text payload files from the v1 layout into the
+    /// `texts` table so they are FTS-indexed. Oversized or unreadable files
+    /// remain on disk and keep working through the file fallback.
+    private func migrateTextPayloadsToDatabase(in db: OpaquePointer) {
+        guard exec(db, "BEGIN IMMEDIATE;") else { return }
+        var filesToDelete: [URL] = []
+        do {
+            try ingestTextPayloads(
+                in: db,
+                table: MetadataCollection.history.tableName,
+                filesToDelete: &filesToDelete
+            )
+            try ingestTextPayloads(
+                in: db,
+                table: MetadataCollection.favorites.tableName,
+                filesToDelete: &filesToDelete
+            )
+            guard exec(db, "COMMIT;") else { throw StorageError.sqlite }
+        } catch {
+            exec(db, "ROLLBACK;")
+            AppLog.shared.log("failed to migrate text payloads into SQLite")
+            return
+        }
+        for url in filesToDelete {
+            try? fileManager.removeItem(at: url)
+        }
+        if !filesToDelete.isEmpty {
+            AppLog.shared.log("migrated \(filesToDelete.count) text payloads into SQLite")
+        }
+    }
+
+    private func ingestTextPayloads(
+        in db: OpaquePointer,
+        table: String,
+        filesToDelete: inout [URL]
+    ) throws {
+        var rows: [(UUID, String)] = []
+        var select: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            db,
+            "SELECT id, payload_relative_path FROM \(table) WHERE type = 'text' AND payload_relative_path IS NOT NULL;",
+            -1,
+            &select,
+            nil
+        ) == SQLITE_OK else { throw StorageError.sqlite }
+        defer { sqlite3_finalize(select) }
+        while sqlite3_step(select) == SQLITE_ROW {
+            guard let idText = columnText(select, 0),
+                  let id = UUID(uuidString: idText),
+                  let path = columnText(select, 1) else { continue }
+            rows.append((id, path))
+        }
+        guard !rows.isEmpty else { return }
+
+        var upsert: OpaquePointer?
+        var clearPath: OpaquePointer?
+        defer {
+            sqlite3_finalize(upsert)
+            sqlite3_finalize(clearPath)
+        }
+        guard sqlite3_prepare_v2(
+            db,
+            "INSERT INTO texts (item_id, body) VALUES (?, ?) ON CONFLICT(item_id) DO UPDATE SET body = excluded.body;",
+            -1,
+            &upsert,
+            nil
+        ) == SQLITE_OK,
+        sqlite3_prepare_v2(
+            db,
+            "UPDATE \(table) SET payload_relative_path = NULL WHERE id = ?;",
+            -1,
+            &clearPath,
+            nil
+        ) == SQLITE_OK else { throw StorageError.sqlite }
+
+        for (id, relativePath) in rows {
+            let url = absoluteURL(for: relativePath)
+            var isDirectory: ObjCBool = false
+            guard fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory),
+                  !isDirectory.boolValue,
+                  let attrs = try? fileManager.attributesOfItem(atPath: url.path),
+                  let size = (attrs[.size] as? NSNumber)?.int64Value,
+                  size <= Int64(Self.maxInlineTextBytes),
+                  let data = try? Data(contentsOf: url),
+                  let body = String(data: data, encoding: .utf8) else { continue }
+
+            sqlite3_reset(upsert)
+            sqlite3_clear_bindings(upsert)
+            bindText(upsert, 1, id.uuidString)
+            bindText(upsert, 2, body)
+            guard sqlite3_step(upsert) == SQLITE_DONE else { throw StorageError.sqlite }
+
+            sqlite3_reset(clearPath)
+            sqlite3_clear_bindings(clearPath)
+            bindText(clearPath, 1, id.uuidString)
+            guard sqlite3_step(clearPath) == SQLITE_DONE else { throw StorageError.sqlite }
+            filesToDelete.append(url)
+        }
+    }
+
+    // MARK: - Item persistence helpers
 
     private enum StorageError: Error {
         case sqlite
@@ -342,79 +797,114 @@ final class DiskStorage: @unchecked Sendable {
         return String(cString: pointer)
     }
 
-    private func saveItems(_ items: [ClipboardItem], table: String) {
-        guard let db = openDatabaseIfNeeded() else { return }
-        do {
-            guard exec(db, "BEGIN IMMEDIATE;") else { return }
-            do {
-                guard exec(db, "DELETE FROM \(table);") else { throw StorageError.sqlite }
-                try insertItems(db, items: items, table: table)
-                guard exec(db, "COMMIT;") else { throw StorageError.sqlite }
-            } catch {
-                exec(db, "ROLLBACK;")
-                throw error
-            }
-        } catch {
-            AppLog.shared.log("failed to save \(table) metadata")
-        }
+    private func nextTopPosition(_ db: OpaquePointer, table: String) throws -> Int64 {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            db, "SELECT COALESCE(MIN(position), 0) - 1 FROM \(table);", -1, &statement, nil
+        ) == SQLITE_OK else { throw StorageError.sqlite }
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_step(statement) == SQLITE_ROW else { throw StorageError.sqlite }
+        return sqlite3_column_int64(statement, 0)
     }
 
-    private func insertItems(
+    private func insertItemRow(
+        _ db: OpaquePointer,
+        item: ClipboardItem,
+        position: Int64,
+        table: String
+    ) throws {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, Self.itemInsertSQL(table: table), -1, &statement, nil) == SQLITE_OK else {
+            throw StorageError.sqlite
+        }
+        defer { sqlite3_finalize(statement) }
+        try bindItem(statement, item: item, position: position)
+        guard sqlite3_step(statement) == SQLITE_DONE else { throw StorageError.sqlite }
+    }
+
+    private func insertSnapshotItems(
         _ db: OpaquePointer,
         items: [ClipboardItem],
         table: String
     ) throws {
-        let sql = """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, Self.itemInsertSQL(table: table), -1, &statement, nil) == SQLITE_OK else {
+            throw StorageError.sqlite
+        }
+        defer { sqlite3_finalize(statement) }
+        for (position, item) in items.enumerated() {
+            sqlite3_reset(statement)
+            sqlite3_clear_bindings(statement)
+            try bindItem(statement, item: item, position: Int64(position))
+            guard sqlite3_step(statement) == SQLITE_DONE else { throw StorageError.sqlite }
+        }
+    }
+
+    private static func itemInsertSQL(table: String) -> String {
+        """
         INSERT OR REPLACE INTO \(table) (position, id, type, created_at, preview,
             payload_relative_path, file_paths, content_hash, text_length, line_count,
             source_bundle_id, image_pixel_width, image_pixel_height)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+    }
+
+    private func bindItem(_ statement: OpaquePointer?, item: ClipboardItem, position: Int64) throws {
+        let encoder = JSONEncoder()
+        sqlite3_bind_int64(statement, 1, position)
+        bindText(statement, 2, item.id.uuidString)
+        bindText(statement, 3, item.type.rawValue)
+        sqlite3_bind_double(statement, 4, item.createdAt.timeIntervalSinceReferenceDate)
+        bindText(statement, 5, item.preview)
+        if let path = item.payloadRelativePath {
+            bindText(statement, 6, path)
+        } else {
+            sqlite3_bind_null(statement, 6)
+        }
+        let pathsData: Data
+        do {
+            pathsData = try encoder.encode(item.filePaths)
+        } catch {
             throw StorageError.sqlite
         }
-        defer { sqlite3_finalize(statement) }
-        let encoder = JSONEncoder()
-        for (position, item) in items.enumerated() {
-            sqlite3_reset(statement)
-            sqlite3_clear_bindings(statement)
-            sqlite3_bind_int64(statement, 1, Int64(position))
-            bindText(statement, 2, item.id.uuidString)
-            bindText(statement, 3, item.type.rawValue)
-            sqlite3_bind_double(statement, 4, item.createdAt.timeIntervalSinceReferenceDate)
-            bindText(statement, 5, item.preview)
-            if let path = item.payloadRelativePath {
-                bindText(statement, 6, path)
-            } else {
-                sqlite3_bind_null(statement, 6)
-            }
-            let pathsData = (try? encoder.encode(item.filePaths)) ?? Data("[]".utf8)
-            bindText(statement, 7, String(decoding: pathsData, as: UTF8.self))
-            bindText(statement, 8, item.contentHash)
-            sqlite3_bind_int64(statement, 9, Int64(item.textLength))
-            if let lineCount = item.lineCount {
-                sqlite3_bind_int64(statement, 10, Int64(lineCount))
-            } else {
-                sqlite3_bind_null(statement, 10)
-            }
-            if let source = item.sourceBundleID {
-                bindText(statement, 11, source)
-            } else {
-                sqlite3_bind_null(statement, 11)
-            }
-            if let width = item.imagePixelWidth {
-                sqlite3_bind_int64(statement, 12, Int64(width))
-            } else {
-                sqlite3_bind_null(statement, 12)
-            }
-            if let height = item.imagePixelHeight {
-                sqlite3_bind_int64(statement, 13, Int64(height))
-            } else {
-                sqlite3_bind_null(statement, 13)
-            }
-            guard sqlite3_step(statement) == SQLITE_DONE else { throw StorageError.sqlite }
+        bindText(statement, 7, String(decoding: pathsData, as: UTF8.self))
+        bindText(statement, 8, item.contentHash)
+        sqlite3_bind_int64(statement, 9, Int64(item.textLength))
+        if let lineCount = item.lineCount {
+            sqlite3_bind_int64(statement, 10, Int64(lineCount))
+        } else {
+            sqlite3_bind_null(statement, 10)
         }
+        if let source = item.sourceBundleID {
+            bindText(statement, 11, source)
+        } else {
+            sqlite3_bind_null(statement, 11)
+        }
+        if let width = item.imagePixelWidth {
+            sqlite3_bind_int64(statement, 12, Int64(width))
+        } else {
+            sqlite3_bind_null(statement, 12)
+        }
+        if let height = item.imagePixelHeight {
+            sqlite3_bind_int64(statement, 13, Int64(height))
+        } else {
+            sqlite3_bind_null(statement, 13)
+        }
+    }
+
+    private func upsertText(_ db: OpaquePointer, itemID: UUID, body: String) throws {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            db,
+            "INSERT INTO texts (item_id, body) VALUES (?, ?) ON CONFLICT(item_id) DO UPDATE SET body = excluded.body;",
+            -1,
+            &statement,
+            nil
+        ) == SQLITE_OK else { throw StorageError.sqlite }
+        defer { sqlite3_finalize(statement) }
+        bindText(statement, 1, itemID.uuidString)
+        bindText(statement, 2, body)
+        guard sqlite3_step(statement) == SQLITE_DONE else { throw StorageError.sqlite }
     }
 
     private func loadItems(table: String) -> [ClipboardItem] {

@@ -141,6 +141,36 @@ enum BackupService {
                 if !item.filePaths.isEmpty { exported.append(item) }
                 continue
             }
+            // Inline text lives in SQLite; materialize a .txt payload in the
+            // archive so backups stay compatible with older builds and keep
+            // the existing zip layout.
+            if item.type == .text, item.payloadRelativePath == nil {
+                guard let body = DiskStorage.shared.loadTextBody(itemID: item.id) else {
+                    continue
+                }
+                let relativePath = "payloads/\(item.id.uuidString).txt"
+                let destination = root.appendingPathComponent(relativePath)
+                try fm.createDirectory(
+                    at: destination.deletingLastPathComponent(),
+                    withIntermediateDirectories: true
+                )
+                try Data(body.utf8).write(to: destination, options: .atomic)
+                exported.append(ClipboardItem(
+                    id: item.id,
+                    type: .text,
+                    createdAt: item.createdAt,
+                    preview: item.preview,
+                    payloadRelativePath: relativePath,
+                    filePaths: item.filePaths,
+                    contentHash: item.contentHash,
+                    textLength: item.textLength,
+                    lineCount: item.lineCount,
+                    sourceBundleID: item.sourceBundleID,
+                    imagePixelWidth: item.imagePixelWidth,
+                    imagePixelHeight: item.imagePixelHeight
+                ))
+                continue
+            }
             guard let relativePath = item.payloadRelativePath,
                   isSafeRelativePath(relativePath),
                   let source = payloadURL(root: DiskStorage.shared.rootURL, relativePath: relativePath),

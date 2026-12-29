@@ -21,7 +21,7 @@ enum QuickLookContent {
     static func items(for item: ClipboardItem) -> [QLPreviewItem] {
         switch item.type {
         case .text:
-            guard let url = payloadURL(for: item) else { return [] }
+            guard let url = textFileURL(for: item) else { return [] }
             let firstLine = item.preview
                 .split(whereSeparator: \.isNewline)
                 .first
@@ -47,6 +47,23 @@ enum QuickLookContent {
         guard let rel = item.payloadRelativePath else { return nil }
         let url = DiskStorage.shared.absoluteURL(for: rel)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    /// Quick Look needs a file URL. Inline text from SQLite is materialized into
+    /// a small temporary file on demand; oversized text already has a payload file.
+    private static func textFileURL(for item: ClipboardItem) -> URL? {
+        if let url = payloadURL(for: item) { return url }
+        guard let text = ClipboardStore.shared.loadFullText(for: item) else { return nil }
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SwiftPasteQuickLook", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let url = directory.appendingPathComponent("\(item.id.uuidString).txt")
+            try text.write(to: url, atomically: true, encoding: .utf8)
+            return url
+        } catch {
+            return nil
+        }
     }
 }
 

@@ -82,14 +82,14 @@ SwiftPaste 只把内容写回系统剪切板，不会通过模拟 `⌘V` 自动�
 ~/Library/Application Support/SwiftPaste/
 ```
 
-- `data.sqlite3`：SQLite 数据库，保存历史、收藏与固定片段的元数据
+- `data.sqlite3`：SQLite 数据库，保存历史、收藏与固定片段元数据、短/中等长度文字正文以及 FTS5 全文索引
 - `Legacy/`：自动迁移后将旧 JSON 元数据文件移动到此目录
-- `payloads/`：文字与图片实体（继续以独立文件保存，不存入 SQLite）
-- `favorites/`：收藏内容的独立副本
+- `payloads/`：图片文件与超大文本正文（普通文字直接存入 SQLite）
+- `favorites/`：收藏的图片或超大文本的独立副本
 - `DragExport/`：拖出多文件条目时的临时文件夹（启动时清理）
 - `Logs/SwiftPaste.log`：诊断日志（仅在启用日志时写入）
 
-从旧版本升级后首次启动时，已有的 `index.json`、`favorites.json` 和 `snippets.json` 会自动导入 `data.sqlite3`，随后移动到 `Legacy/`；文字与图片实体仍保存在 `payloads/`。
+从旧版本升级后首次启动时，已有的 `index.json`、`favorites.json` 和 `snippets.json` 会自动导入 `data.sqlite3`，随后移动到 `Legacy/`；不超过 256 KB 的文字正文会迁移进 SQLite 并建立 FTS5 索引，更大的文本和图片仍保留在 `payloads/`。
 
 设置中的备份会将历史、收藏及其文件打包为 zip；不包含固定片段和偏好设置。
 
@@ -97,8 +97,8 @@ SwiftPaste 只把内容写回系统剪切板，不会通过模拟 `⌘V` 自动�
 
 | 类型 | 内存中 | 磁盘 |
 |------|--------|------|
-| 文字 | 预览（≤80 字）+ 长度 | 全文 `.txt` |
-| 图片 | 标签 + 可选 64px 缩略图（行消失即释放） | 原图 |
+| 文字 | 预览（≤80 字）+ 长度 | SQLite 正文 + FTS5 索引（≤256 KB），更大文本为 `.txt` |
+| 图片 | 标签 + 可选 64px 缩略图（行消失即释放） | 原图文件 |
 | 文件 | 路径字符串 | 无（引用原路径） |
 
 历史默认最多 50 条，超出自动删除最旧条目并清理其磁盘文件。悬浮预览图片按需缩放（2× 屏幕为 640 px，1× 最低 360 px）。面板首次打开后保持初始化以便下次瞬时打开，因此使用过的进程内存会高于刚启动时。
