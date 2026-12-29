@@ -77,6 +77,7 @@ enum AppSettings {
         static let theme = "appTheme"
         static let panelDensity = "panelDensity"
         static let rowStyle = "rowStyle"
+        static let imageThumbnailStrategy = "imageThumbnailStrategy"
         static let menuBarIcon = "menuBarIcon"
         static let searchEngine = "searchEngine"
         static let searchEngineTemplate = "searchEngineTemplate"
@@ -199,6 +200,16 @@ enum AppSettings {
             return value
         }
         set { defaults.set(newValue.rawValue, forKey: Key.rowStyle) }
+    }
+
+    /// How image thumbnails fit the square row tile (resolution unchanged).
+    static var imageThumbnailStrategy: ImageThumbnailStrategy {
+        get {
+            guard let raw = defaults.string(forKey: Key.imageThumbnailStrategy),
+                  let value = ImageThumbnailStrategy(rawValue: raw) else { return .adaptive }
+            return value
+        }
+        set { defaults.set(newValue.rawValue, forKey: Key.imageThumbnailStrategy) }
     }
 
     static var menuBarIcon: MenuBarIcon {
@@ -418,6 +429,33 @@ enum PanelDensity: String, CaseIterable, Identifiable {
 }
 
 /// How the history list is presented when it contains many entries.
+/// How an image thumbnail sits inside the square row tile. The decoded
+/// thumbnail resolution stays the same for every strategy.
+enum ImageThumbnailStrategy: String, CaseIterable, Identifiable {
+    case adaptive
+    case fit
+    case fill
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .adaptive: return L10n.t("image_thumbnail.adaptive")
+        case .fit: return L10n.t("image_thumbnail.fit")
+        case .fill: return L10n.t("image_thumbnail.fill")
+        }
+    }
+
+    /// Resolves adaptive mode from the image aspect ratio: near-square images
+    /// fill the tile, while wide or tall images (screenshots, phone captures)
+    /// are shown whole so the layout stays recognizable.
+    func resolved(aspectRatio: CGFloat) -> ImageThumbnailStrategy {
+        guard self == .adaptive else { return self }
+        guard aspectRatio > 0 else { return .fill }
+        return (0.8...1.25).contains(aspectRatio) ? .fill : .fit
+    }
+}
+
 enum HistoryListLayout: String, CaseIterable, Identifiable {
     case paged
     case byDay

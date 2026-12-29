@@ -160,19 +160,29 @@ struct IconTile: View {
     let color: Color
     var size: CGFloat = 32
     var image: NSImage? = nil
+    var imageStrategy: ImageThumbnailStrategy = .adaptive
 
     var body: some View {
         ZStack {
             if let image {
-                Image(nsImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(width: size, height: size)
-                    .clipShape(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-                    )
+                let corner = RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+                let mode = imageStrategy.resolved(aspectRatio: aspectRatio(of: image))
+                ZStack {
+                    if mode == .fit {
+                        corner.fill(Color.primary.opacity(0.06))
+                        Image(nsImage: image)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: size, height: size)
+                    } else {
+                        Image(nsImage: image)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: size, height: size)
+                    }
+                }
+                .clipShape(corner)
+                .overlay(corner.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
             } else {
                 RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
                     .fill(color.opacity(0.16))
@@ -182,6 +192,11 @@ struct IconTile: View {
             }
         }
         .frame(width: size, height: size)
+    }
+
+    private func aspectRatio(of image: NSImage) -> CGFloat {
+        guard image.size.height > 0 else { return 1 }
+        return image.size.width / image.size.height
     }
 }
 

@@ -52,6 +52,7 @@ and build details. For a quick overview, see the [README](../README.md).
   toggle in the header. Preview actions show up to two primary buttons plus an
   ellipsis menu; all row actions remain available from the entry context menu.
 - **Row styles** — detailed, compact, or dense.
+- **Image thumbnails** — adaptive (whole image for wide/tall clips, crop for near-square), whole, or center crop; thumbnail resolution is unchanged.
 - **Panel height** — few, normal, or many rows visible.
 - **Color previews** — hex / `rgb()` / `hsl()` text shows a swatch.
 - **Invisible characters** — zero-width and other glyphless formatting characters

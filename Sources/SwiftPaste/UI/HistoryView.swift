@@ -836,6 +836,7 @@ struct HistoryRootView: View {
                     showsDelete: false,
                     showsFavorite: prefs.favoritesEnabled,
                     style: prefs.rowStyle,
+                    imageStrategy: prefs.imageThumbnailStrategy,
                     showsSourceApp: prefs.recordSourceApp,
                     fileCheckRevision: router.presentationCount
                 ) {
@@ -1163,6 +1164,7 @@ struct HistoryRootView: View {
                                     showsDelete: allowsDelete,
                                     showsFavorite: prefs.favoritesEnabled,
                                     style: prefs.rowStyle,
+                                    imageStrategy: prefs.imageThumbnailStrategy,
                                     searchQuery: query,
                                     searchSnippet: deepSnippets[item.id],
                                     shortcutIndex: index < 9 ? index + 1 : nil,
@@ -1360,6 +1362,8 @@ struct HistoryRow: View {
     var showsDelete: Bool = true
     var showsFavorite: Bool = true
     var style: RowStyle = .detailed
+    /// How image thumbnails fit their square tile (resolution unchanged).
+    var imageStrategy: ImageThumbnailStrategy = .adaptive
     /// Active search query, highlighted in the displayed text.
     var searchQuery: String = ""
     /// Body snippet around a match, shown instead of the short preview.
@@ -1853,7 +1857,8 @@ struct HistoryRow: View {
             systemName: Palette.symbol(for: item),
             color: Palette.accent(for: item.type),
             size: 32,
-            image: item.type == .image ? thumb : nil
+            image: item.type == .image ? thumb : nil,
+            imageStrategy: imageStrategy
         )
     }
 

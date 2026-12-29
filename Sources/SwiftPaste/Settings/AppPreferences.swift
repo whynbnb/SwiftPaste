@@ -59,6 +59,10 @@ final class AppPreferences: ObservableObject {
         didSet { AppSettings.rowStyle = rowStyle }
     }
 
+    @Published var imageThumbnailStrategy: ImageThumbnailStrategy {
+        didSet { AppSettings.imageThumbnailStrategy = imageThumbnailStrategy }
+    }
+
     @Published var menuBarIcon: MenuBarIcon {
         didSet { AppSettings.menuBarIcon = menuBarIcon }
     }
@@ -140,6 +144,7 @@ final class AppPreferences: ObservableObject {
         promoteOnCopy = AppSettings.promoteOnCopy
         panelDensity = AppSettings.panelDensity
         rowStyle = AppSettings.rowStyle
+        imageThumbnailStrategy = AppSettings.imageThumbnailStrategy
         menuBarIcon = AppSettings.menuBarIcon
         searchEngine = AppSettings.searchEngine
         searchEngineTemplate = AppSettings.searchEngineTemplate
@@ -163,6 +168,7 @@ final class AppPreferences: ObservableObject {
         promoteOnCopy = AppSettings.promoteOnCopy
         panelDensity = AppSettings.panelDensity
         rowStyle = AppSettings.rowStyle
+        imageThumbnailStrategy = AppSettings.imageThumbnailStrategy
         menuBarIcon = AppSettings.menuBarIcon
         searchEngine = AppSettings.searchEngine
         searchEngineTemplate = AppSettings.searchEngineTemplate

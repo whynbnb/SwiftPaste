@@ -247,6 +247,25 @@ struct SettingsView: View {
 
             Divider().opacity(0.4)
 
+            VStack(alignment: .leading, spacing: 6) {
+                labeledRow(L10n.t("settings.image_thumbnail")) {
+                    Picker("", selection: $prefs.imageThumbnailStrategy) {
+                        ForEach(ImageThumbnailStrategy.allCases) { strategy in
+                            Text(strategy.displayName).tag(strategy)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: 230, alignment: .trailing)
+                }
+                Text(L10n.t("settings.image_thumbnail_help"))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Divider().opacity(0.4)
+
             labeledRow(L10n.t("settings.history_layout")) {
                 Picker("", selection: $prefs.historyListLayout) {
                     ForEach(HistoryListLayout.allCases) { layout in
