@@ -89,6 +89,9 @@ struct SettingsView: View {
     @State private var storageRevision = 0
     @State private var pendingCleanup: PendingCleanup?
     @State private var pendingOrphanCleanup: PendingOrphanCleanup?
+    @State private var isCheckingIntegrity = false
+    @State private var integrityNotice: String?
+    @State private var integrityFailed = false
     @State private var cleanupAmountText = ""
     @FocusState private var cleanupAmountFocused: Bool
     @State private var backupRange: BackupRangePreset = .all
@@ -1498,6 +1501,43 @@ struct SettingsView: View {
                 .controlSize(.small)
             }
             .font(.system(size: 11))
+
+            Divider().opacity(0.4)
+
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.t("settings.integrity"))
+                        .font(.system(size: 12))
+                    Text(integrityNotice ?? L10n.t("settings.integrity_help"))
+                        .font(.system(size: 10))
+                        .foregroundStyle(integrityFailed ? Color.red : Color.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                Button(L10n.t("action.check")) {
+                    beginIntegrityCheck()
+                }
+                .modernButton()
+                .controlSize(.small)
+                .disabled(isCheckingIntegrity || maintenance.isCompacting || backup.operation != nil)
+            }
+        }
+    }
+
+    private func beginIntegrityCheck() {
+        guard !isCheckingIntegrity else { return }
+        isCheckingIntegrity = true
+        integrityNotice = nil
+        integrityFailed = false
+        Task { @MainActor in
+            defer { isCheckingIntegrity = false }
+            let result = await Task.detached(priority: .utility) {
+                DiskStorage.shared.checkIntegrity()
+            }.value
+            integrityFailed = !result.ok
+            integrityNotice = result.ok
+                ? L10n.t("maintenance.integrity_ok")
+                : L10n.format("maintenance.integrity_failed", result.message)
         }
     }
 

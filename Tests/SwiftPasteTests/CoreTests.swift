@@ -173,6 +173,8 @@ final class CoreTests: XCTestCase {
         XCTAssertNil(storage.loadTextBody(itemID: ids[50]))
         XCTAssertTrue(storage.searchText(query: "needle0").keys.contains(ids[0]))
         XCTAssertFalse(storage.searchText(query: "needle50").keys.contains(ids[50]))
+        let integrity = storage.checkIntegrity()
+        XCTAssertTrue(integrity.ok, integrity.message)
     }
 
     func testOrphanCleanupKeepsReferencedAndCurrentFiles() throws {

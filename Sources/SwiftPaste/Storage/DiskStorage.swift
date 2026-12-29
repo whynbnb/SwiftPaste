@@ -13,6 +13,12 @@ struct DatabaseMaintenanceStats: Sendable {
     let reclaimableBytes: Int64
 }
 
+/// Result of a lightweight database integrity check.
+struct DatabaseIntegrityResult: Sendable {
+    let ok: Bool
+    let message: String
+}
+
 /// Payload storage breakdown for Settings. Text is file-backed text only;
 /// inline bodies are counted as part of the database.
 struct StorageBreakdown: Sendable {
@@ -339,6 +345,46 @@ final class DiskStorage: @unchecked Sendable {
             let reclaimed = max(0, before - after)
             AppLog.shared.log("compacted database: \(before) -> \(after) bytes")
             return reclaimed
+        }
+    }
+
+    /// Runs SQLite `PRAGMA integrity_check` and an FTS5 integrity check.
+    /// Runs serially off the main thread; returns a short user-facing result.
+    func checkIntegrity() -> DatabaseIntegrityResult {
+        ioQueue.sync {
+            guard let db = openDatabaseIfNeeded() else {
+                return DatabaseIntegrityResult(ok: false, message: "Unable to open database")
+            }
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "PRAGMA integrity_check;", -1, &statement, nil) == SQLITE_OK else {
+                return DatabaseIntegrityResult(ok: false, message: "Integrity check failed")
+            }
+            defer { sqlite3_finalize(statement) }
+            var problems: [String] = []
+            while sqlite3_step(statement) == SQLITE_ROW {
+                guard let text = columnText(statement, 0) else { continue }
+                if text != "ok" {
+                    problems.append(text)
+                    if problems.count >= 3 { break }
+                }
+            }
+            if sqlite3_errcode(db) != SQLITE_OK && sqlite3_errcode(db) != SQLITE_DONE && problems.isEmpty {
+                problems.append("SQLite error")
+            }
+            let ftsResult = sqlite3_exec(
+                db,
+                "INSERT INTO texts_fts(texts_fts) VALUES('integrity-check');",
+                nil,
+                nil,
+                nil
+            )
+            if ftsResult != SQLITE_OK {
+                problems.append("FTS5 index mismatch")
+            }
+            if problems.isEmpty {
+                return DatabaseIntegrityResult(ok: true, message: "ok")
+            }
+            return DatabaseIntegrityResult(ok: false, message: problems.joined(separator: "; "))
         }
     }
 

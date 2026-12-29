@@ -139,7 +139,7 @@ and build details. For a quick overview, see the [README](../README.md).
 - **Launch at login** (bundled build only).
 - **Appearance** — system / light / dark, and system / 简体中文 / English.
 - **Optional diagnostic logging** — off by default; copy, open, or clear the log
-  from Settings.
+  from Settings. Diagnostics also includes a SQLite + FTS5 integrity check.
 - **About** — reachable from the header, the status-bar menu, and Settings.
 
 SwiftPaste only writes copied content back to the system clipboard; it never
