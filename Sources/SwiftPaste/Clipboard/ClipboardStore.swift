@@ -771,6 +771,11 @@ final class ClipboardStore: ObservableObject {
         }
         if removed > 0 {
             AppLog.shared.log("automatic cleanup removed \(removed) history items")
+            if AppSettings.autoCompactAfterCleanup {
+                Task.detached(priority: .utility) {
+                    _ = DiskStorage.shared.compactDatabase()
+                }
+            }
         }
         return removed
     }

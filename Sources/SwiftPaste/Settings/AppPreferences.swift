@@ -45,6 +45,10 @@ final class AppPreferences: ObservableObject {
         }
     }
 
+    @Published var autoCompactAfterCleanup: Bool {
+        didSet { AppSettings.autoCompactAfterCleanup = autoCompactAfterCleanup }
+    }
+
     /// Rolling age window for history cleanup. Always persisted; manual
     /// cleanup uses it even when automatic cleanup is off.
     @Published var cleanupAmount: Int {
@@ -179,6 +183,7 @@ final class AppPreferences: ObservableObject {
         theme = AppSettings.theme
         maxItems = Self.normalizedLimit(AppSettings.maxItems)
         autoCleanupEnabled = AppSettings.autoCleanupEnabled
+        autoCompactAfterCleanup = AppSettings.autoCompactAfterCleanup
         let loadedUnit = AppSettings.cleanupUnit
         cleanupUnit = loadedUnit
         cleanupAmount = Self.normalizedCleanupAmount(

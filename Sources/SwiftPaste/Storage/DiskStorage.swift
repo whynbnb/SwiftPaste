@@ -13,6 +13,16 @@ struct DatabaseMaintenanceStats: Sendable {
     let reclaimableBytes: Int64
 }
 
+/// Payload storage breakdown for Settings. Text is file-backed text only;
+/// inline bodies are counted as part of the database.
+struct StorageBreakdown: Sendable {
+    let textPayloadBytes: Int64
+    let imagePayloadBytes: Int64
+    let favoritePayloadBytes: Int64
+    let orphanCount: Int
+    let orphanBytes: Int64
+}
+
 /// All heavy content lives on disk. In-memory store only keeps lightweight metadata.
 /// History, favorites, snippets metadata and short/medium text bodies live in
 /// SQLite (text is searchable through FTS5); image payloads and oversized text
@@ -1235,6 +1245,150 @@ final class DiskStorage: @unchecked Sendable {
     /// Existence check for arbitrary absolute paths referenced by file clips.
     func fileExists(atAbsolutePath path: String) -> Bool {
         fileManager.fileExists(atPath: path)
+    }
+
+    // MARK: - Payload breakdown and orphan cleanup
+
+    private struct PayloadFile {
+        let url: URL
+        let relativePath: String
+        let size: Int64
+        let modified: Date?
+    }
+
+    private struct PayloadAnalysis {
+        var textBytes: Int64 = 0
+        var imageBytes: Int64 = 0
+        var favoriteBytes: Int64 = 0
+        var orphans: [PayloadFile] = []
+
+        var orphanBytes: Int64 {
+            orphans.reduce(0) { $0 + $1.size }
+        }
+    }
+
+    /// Files newer than this are never treated as orphans: they may belong to
+    /// a capture still being prepared or to a pending backup import.
+    private static let orphanGraceInterval: TimeInterval = 600
+
+    /// Categorizes referenced payload files and finds unreferenced files older
+    /// than the grace period. Pure filesystem/metadata work; call off-main.
+    func storageBreakdown(
+        items: [ClipboardItem],
+        favorites: [ClipboardItem],
+        currentPayloadPath: String?
+    ) -> StorageBreakdown {
+        let analysis = analyzePayloads(
+            items: items,
+            favorites: favorites,
+            currentPayloadPath: currentPayloadPath
+        )
+        return StorageBreakdown(
+            textPayloadBytes: analysis.textBytes,
+            imagePayloadBytes: analysis.imageBytes,
+            favoritePayloadBytes: analysis.favoriteBytes,
+            orphanCount: analysis.orphans.count,
+            orphanBytes: analysis.orphanBytes
+        )
+    }
+
+    /// Deletes unreferenced payload files older than the grace period. Returns
+    /// how many files were removed and their total size. Call off-main.
+    func cleanOrphanPayloads(
+        items: [ClipboardItem],
+        favorites: [ClipboardItem],
+        currentPayloadPath: String?
+    ) -> (count: Int, bytes: Int64) {
+        let analysis = analyzePayloads(
+            items: items,
+            favorites: favorites,
+            currentPayloadPath: currentPayloadPath
+        )
+        var removedCount = 0
+        var removedBytes: Int64 = 0
+        for file in analysis.orphans {
+            do {
+                try fileManager.removeItem(at: file.url)
+                removedCount += 1
+                removedBytes += file.size
+            } catch {
+                AppLog.shared.log("failed to remove orphan payload \(file.relativePath)")
+            }
+        }
+        return (removedCount, removedBytes)
+    }
+
+    private func analyzePayloads(
+        items: [ClipboardItem],
+        favorites: [ClipboardItem],
+        currentPayloadPath: String?
+    ) -> PayloadAnalysis {
+        let files = scanPayloadFiles()
+        let sizes = Dictionary(
+            files.map { ($0.relativePath, $0.size) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        var referenced = Set<String>()
+        var counted = Set<String>()
+        var analysis = PayloadAnalysis()
+
+        for item in items {
+            guard let path = item.payloadRelativePath else { continue }
+            referenced.insert(path)
+            guard counted.insert(path).inserted, let size = sizes[path] else { continue }
+            switch item.type {
+            case .image: analysis.imageBytes += size
+            case .text, .file: analysis.textBytes += size
+            }
+        }
+        for item in favorites {
+            guard let path = item.payloadRelativePath else { continue }
+            referenced.insert(path)
+            guard counted.insert(path).inserted, let size = sizes[path] else { continue }
+            analysis.favoriteBytes += size
+        }
+        if let currentPayloadPath {
+            referenced.insert(currentPayloadPath)
+        }
+
+        let cutoff = Date().addingTimeInterval(-Self.orphanGraceInterval)
+        for file in files where !referenced.contains(file.relativePath) {
+            // Skip files without a trustworthy timestamp; keeping them is safer.
+            guard let modified = file.modified, modified < cutoff else { continue }
+            analysis.orphans.append(file)
+        }
+        return analysis
+    }
+
+    private func scanPayloadFiles() -> [PayloadFile] {
+        let keys: [URLResourceKey] = [
+            .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey
+        ]
+        var result: [PayloadFile] = []
+        for (dir, prefix) in [(payloadsDir, "payloads/"), (favoritesPayloadsDir, "favorites/")] {
+            guard let enumerator = fileManager.enumerator(
+                at: dir,
+                includingPropertiesForKeys: keys,
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+            let basePath = dir.standardizedFileURL.path + "/"
+            for case let url as URL in enumerator {
+                guard let values = try? url.resourceValues(forKeys: Set(keys)),
+                      values.isRegularFile == true,
+                      values.isSymbolicLink != true,
+                      let size = values.fileSize else { continue }
+                let fullPath = url.standardizedFileURL.path
+                guard fullPath.hasPrefix(basePath) else { continue }
+                let relative = prefix + fullPath.dropFirst(basePath.count)
+                result.append(PayloadFile(
+                    url: url,
+                    relativePath: relative,
+                    size: Int64(size),
+                    modified: values.contentModificationDate
+                ))
+            }
+        }
+        return result
     }
 
     /// Total size of the SwiftPaste data directory (database, payloads and

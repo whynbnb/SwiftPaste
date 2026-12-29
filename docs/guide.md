@@ -32,7 +32,13 @@ and build details. For a quick overview, see the [README](../README.md).
   are never removed by age cleanup.
 - **Database compaction** — **Compact** rebuilds SQLite (after merging the FTS5
   index) and truncates the WAL, reclaiming space left by deletions. Settings shows
-  the current database footprint and reclaimable pages. Runs off the main thread.
+  the current database footprint, reclaimable pages, and a text/image/favorites
+  storage breakdown. Runs off the main thread; **Compact after cleanup** can run
+  it automatically when a cleanup actually removes items (off by default).
+- **Orphaned files** — Settings detects payload files older than 10 minutes that
+  are no longer referenced by history, favorites, or the current clipboard and
+  offers a confirmed cleanup, so interrupted writes or crashes don't leak disk
+  space.
 - **Large history layout** — the list is lazily rendered by SwiftUI, so only visible
   rows exist in memory while search and keyboard navigation cover all matches.
   Settings can switch to day or month grouping.

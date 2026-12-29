@@ -74,6 +74,7 @@ enum AppSettings {
         static let maxItems = "maxItems"
         static let maxItemsMigration = "maxItemsDefault1000"
         static let autoCleanupEnabled = "autoCleanupEnabled"
+        static let autoCompactAfterCleanup = "autoCompactAfterCleanup"
         static let cleanupAmount = "cleanupAmount"
         static let cleanupUnit = "cleanupUnit"
         static let historyListLayout = "historyListLayout"
@@ -176,6 +177,12 @@ enum AppSettings {
     static var autoCleanupEnabled: Bool {
         get { defaults.bool(forKey: Key.autoCleanupEnabled) }
         set { defaults.set(newValue, forKey: Key.autoCleanupEnabled) }
+    }
+
+    /// Run database compaction after a cleanup that actually removed items.
+    static var autoCompactAfterCleanup: Bool {
+        get { defaults.bool(forKey: Key.autoCompactAfterCleanup) }
+        set { defaults.set(newValue, forKey: Key.autoCompactAfterCleanup) }
     }
 
     /// Rolling retention amount paired with `cleanupUnit`; defaults to 1 year.

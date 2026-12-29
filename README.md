@@ -39,7 +39,8 @@ macOS 15+.
 - **Privacy controls** — optional transient/concealed filtering, an app
   blacklist, timed recording pauses, and optional clipboard auto-clear.
 - **Cleanup and storage** — optional rolling month/year age cleanup, manual
-  cleanup, and SQLite compaction (FTS5 optimize + VACUUM + WAL truncate).
+  cleanup, orphan payload cleanup, and SQLite compaction (FTS5 optimize + VACUUM
+  + WAL truncate).
 - **Backup and restore** history and favorites as a zip, with an export time
   range and merge import on another Mac.
 

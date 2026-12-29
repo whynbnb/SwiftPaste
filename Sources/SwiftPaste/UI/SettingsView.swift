@@ -57,6 +57,12 @@ private struct PendingCleanup: Identifiable {
     let cutoff: Date
 }
 
+private struct PendingOrphanCleanup: Identifiable {
+    let id = UUID()
+    let count: Int
+    let bytes: Int64
+}
+
 private struct StorageStatsKey: Equatable {
     let historyCount: Int
     let favoriteCount: Int
@@ -79,8 +85,10 @@ struct SettingsView: View {
     @State private var trimRequestID = UUID()
     @State private var storageBytes: Int64?
     @State private var databaseStats: DatabaseMaintenanceStats?
+    @State private var payloadBreakdown: StorageBreakdown?
     @State private var storageRevision = 0
     @State private var pendingCleanup: PendingCleanup?
+    @State private var pendingOrphanCleanup: PendingOrphanCleanup?
     @State private var cleanupAmountText = ""
     @FocusState private var cleanupAmountFocused: Bool
     @State private var backupRange: BackupRangePreset = .all
@@ -122,15 +130,24 @@ struct SettingsView: View {
         .task(id: storageStatsKey) {
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled else { return }
+            let itemsSnapshot = store.items
+            let favoritesSnapshot = store.favorites
+            let currentPayloadPath = store.currentClipboard?.payloadRelativePath
             let result = await Task.detached(priority: .utility) {
                 (
                     DiskStorage.shared.storageSizeOnDisk(),
-                    DiskStorage.shared.databaseMaintenanceStats()
+                    DiskStorage.shared.databaseMaintenanceStats(),
+                    DiskStorage.shared.storageBreakdown(
+                        items: itemsSnapshot,
+                        favorites: favoritesSnapshot,
+                        currentPayloadPath: currentPayloadPath
+                    )
                 )
             }.value
             guard !Task.isCancelled else { return }
             storageBytes = result.0
             databaseStats = result.1
+            payloadBreakdown = result.2
         }
         .alert(
             L10n.t("settings.clear_history_confirm_title"),
@@ -214,6 +231,9 @@ struct SettingsView: View {
                 if removed > 0 {
                     maintenance.notice = L10n.format("maintenance.cleanup_done", removed)
                     storageRevision &+= 1
+                    if prefs.autoCompactAfterCleanup {
+                        beginCompactDatabase()
+                    }
                 }
             }
         } message: { pending in
@@ -221,6 +241,26 @@ struct SettingsView: View {
                 "maintenance.cleanup_confirm_message",
                 pending.count,
                 pending.cutoff.formatted(date: .abbreviated, time: .omitted)
+            ))
+        }
+        .alert(
+            L10n.t("maintenance.orphan_confirm_title"),
+            isPresented: Binding(
+                get: { pendingOrphanCleanup != nil },
+                set: { if !$0 { pendingOrphanCleanup = nil } }
+            ),
+            presenting: pendingOrphanCleanup
+        ) { pending in
+            Button(L10n.t("action.cancel"), role: .cancel) { pendingOrphanCleanup = nil }
+            Button(L10n.t("action.confirm"), role: .destructive) {
+                pendingOrphanCleanup = nil
+                beginOrphanCleanup()
+            }
+        } message: { pending in
+            Text(L10n.format(
+                "maintenance.orphan_confirm_message",
+                pending.count,
+                Self.formatBytes(pending.bytes)
             ))
         }
         .alert(
@@ -827,6 +867,14 @@ struct SettingsView: View {
 
             Divider().opacity(0.4)
 
+            toggleRow(
+                L10n.t("settings.auto_compact"),
+                help: L10n.t("settings.auto_compact_help"),
+                isOn: $prefs.autoCompactAfterCleanup
+            )
+
+            Divider().opacity(0.4)
+
             dataRow(
                 title: L10n.t("settings.compact_database"),
                 subtitle: databaseSubtitle,
@@ -835,6 +883,26 @@ struct SettingsView: View {
             ) {
                 beginCompactDatabase()
             }
+
+            Divider().opacity(0.4)
+
+            dataRow(
+                title: L10n.t("settings.orphan_cleanup"),
+                subtitle: orphanSubtitle,
+                actionTitle: L10n.t("action.clean_orphans"),
+                disabled: backup.operation != nil
+                    || maintenance.isCompacting
+                    || (payloadBreakdown?.orphanCount ?? 0) == 0
+            ) {
+                requestOrphanCleanup()
+            }
+
+            Divider().opacity(0.4)
+
+            Text(storageBreakdownText)
+                .font(.system(size: 10))
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
 
             if maintenance.isCompacting {
                 Divider().opacity(0.4)
@@ -905,6 +973,71 @@ struct SettingsView: View {
             Self.formatBytes(stats.databaseBytes),
             Self.formatBytes(stats.reclaimableBytes)
         )
+    }
+
+    private var orphanSubtitle: String {
+        guard let breakdown = payloadBreakdown else {
+            return L10n.t("maintenance.storage_loading")
+        }
+        if breakdown.orphanCount == 0 {
+            return L10n.t("maintenance.orphan_none")
+        }
+        return L10n.format(
+            "maintenance.orphan_summary",
+            breakdown.orphanCount,
+            Self.formatBytes(breakdown.orphanBytes)
+        )
+    }
+
+    private var storageBreakdownText: String {
+        guard let breakdown = payloadBreakdown else {
+            return L10n.t("maintenance.storage_loading")
+        }
+        return L10n.format(
+            "maintenance.storage_breakdown",
+            Self.formatBytes(breakdown.textPayloadBytes),
+            Self.formatBytes(breakdown.imagePayloadBytes),
+            Self.formatBytes(breakdown.favoritePayloadBytes),
+            Self.formatBytes(storageBytes ?? 0)
+        )
+    }
+
+    private func requestOrphanCleanup() {
+        guard let breakdown = payloadBreakdown, breakdown.orphanCount > 0 else { return }
+        maintenance.notice = nil
+        maintenance.error = nil
+        pendingOrphanCleanup = PendingOrphanCleanup(
+            count: breakdown.orphanCount,
+            bytes: breakdown.orphanBytes
+        )
+    }
+
+    private func beginOrphanCleanup() {
+        guard backup.operation == nil, !maintenance.isCompacting else { return }
+        let itemsSnapshot = store.items
+        let favoritesSnapshot = store.favorites
+        let currentPayloadPath = store.currentClipboard?.payloadRelativePath
+        maintenance.notice = nil
+        maintenance.error = nil
+        Task { @MainActor in
+            let result = await Task.detached(priority: .utility) {
+                DiskStorage.shared.cleanOrphanPayloads(
+                    items: itemsSnapshot,
+                    favorites: favoritesSnapshot,
+                    currentPayloadPath: currentPayloadPath
+                )
+            }.value
+            if result.count > 0 {
+                maintenance.notice = L10n.format(
+                    "maintenance.orphan_done",
+                    result.count,
+                    Self.formatBytes(result.bytes)
+                )
+            } else {
+                maintenance.notice = L10n.t("maintenance.orphan_finished_none")
+            }
+            storageRevision &+= 1
+        }
     }
 
     private func commitCleanupAmount() {
