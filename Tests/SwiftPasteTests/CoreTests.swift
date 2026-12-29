@@ -140,6 +140,7 @@ final class CoreTests: XCTestCase {
             cleanupAmount: 3,
             cleanupUnit: "months",
             storageLimitMB: 250,
+            storageLimitAutoCleanupDisabled: true,
             ignoreConcealed: true,
             clipboardClearMinutes: 15,
             clearClipboardOnSleep: true,

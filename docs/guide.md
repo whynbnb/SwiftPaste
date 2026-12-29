@@ -32,9 +32,11 @@ and build details. For a quick overview, see the [README](../README.md).
   are never removed by age cleanup.
 - **Storage limit** — an optional total-size cap (presets or custom MB) removes
   the oldest history entries at launch, hourly, or when the limit changes;
-  **Clean now** previews and confirms a manual cleanup. Favorites are never
-  removed, and the database is compacted to reclaim inline text space after the
-  cap removes items.
+  **Clean now** previews and confirms a manual cleanup. **Don't auto-clean when
+  over limit** (off by default) keeps history and shows only a warning banner in
+  the panel instead; the banner refreshes when the panel opens and links to
+  Settings. Favorites are never removed, and the database is compacted to
+  reclaim inline text space after the cap removes items.
 - **Database compaction** — **Compact** rebuilds SQLite (after merging the FTS5
   index) and truncates the WAL, reclaiming space left by deletions. Settings shows
   the current database footprint, reclaimable pages, and a text/image/favorites

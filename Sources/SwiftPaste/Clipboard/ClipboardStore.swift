@@ -28,6 +28,11 @@ final class ClipboardStore: ObservableObject {
     @Published private(set) var currentClipboard: ClipboardItem?
     /// True when current content already exists in history (not re-recorded).
     @Published private(set) var currentExistsInHistory = false
+    /// True when the configured storage limit is exceeded; drives the panel
+    /// reminder. Updated by background checks, never by scanning on the main actor.
+    @Published private(set) var storageLimitExceeded = false
+    /// How many bytes the storage folder exceeds the current limit by.
+    @Published private(set) var storageLimitOverBytes: Int64 = 0
 
     @Published private(set) var recordingEnabled: Bool = AppSettings.recordingEnabled {
         didSet { AppSettings.recordingEnabled = recordingEnabled }
@@ -51,6 +56,8 @@ final class ClipboardStore: ObservableObject {
     private var favoriteHashes: Set<String> = []
     /// Ephemeral payload used only for the live "current" strip when not in history.
     private var ephemeralCurrentPath: String?
+    /// Timestamp of the last storage-limit measurement for panel-open throttling.
+    private var lastStorageLimitCheck: Date?
 
     /// Small thumbnails reused across row appearances. Rows come and go while
     /// scrolling; re-reading and downsampling the same image every time is pure
@@ -818,18 +825,70 @@ final class ClipboardStore: ObservableObject {
         let estimatedBytes: Int64
     }
 
-    /// Reads storage usage and computes which oldest history entries would be
-    /// removed to satisfy the configured size limit. Favorites are untouched.
-    func planStorageLimitCleanup() async -> StorageLimitPlanResult? {
+    private func applyStorageLimitState(exceeded: Bool, overBytes: Int64) {
+        let normalizedOver = exceeded ? max(0, overBytes) : 0
+        let nowExceeded = normalizedOver > 0
+        if storageLimitExceeded != nowExceeded {
+            storageLimitExceeded = nowExceeded
+        }
+        if storageLimitOverBytes != normalizedOver {
+            storageLimitOverBytes = normalizedOver
+        }
+    }
+
+    private func applyStorageLimitState(_ plan: StorageLimitPlanResult) {
+        let over = max(0, plan.totalBytes - plan.limitBytes)
+        applyStorageLimitState(exceeded: over > 0, overBytes: over)
+    }
+
+    /// Reads storage usage on a background thread and updates the panel warning
+    /// state, returning the plan even when no history item can be removed.
+    private func storageLimitSnapshot() async -> StorageLimitPlanResult? {
         let limitMB = AppSettings.storageLimitMB
-        guard limitMB > 0 else { return nil }
+        guard limitMB > 0 else {
+            applyStorageLimitState(exceeded: false, overBytes: 0)
+            return nil
+        }
         let limitBytes = Int64(limitMB) * 1024 * 1024
         let itemsSnapshot = items
         let storage = self.storage
         let plan = await Task.detached(priority: .utility) {
             storage.planStorageLimitCleanup(items: itemsSnapshot, limitBytes: limitBytes)
         }.value
-        return plan.itemIDs.isEmpty ? nil : plan
+        lastStorageLimitCheck = Date()
+        applyStorageLimitState(plan)
+        return plan
+    }
+
+    /// Re-measures storage and updates the panel over-limit warning. Called on
+    /// panel open (throttled) and after storage-limit cleanup + compaction.
+    func refreshStorageLimitStatusIfNeeded(force: Bool = false) {
+        guard AppSettings.storageLimitMB > 0 else {
+            applyStorageLimitState(exceeded: false, overBytes: 0)
+            return
+        }
+        if !force, let last = lastStorageLimitCheck,
+           Date().timeIntervalSince(last) < 30 {
+            return
+        }
+        lastStorageLimitCheck = Date()
+        Task { @MainActor [weak self] in
+            _ = await self?.storageLimitSnapshot()
+        }
+    }
+
+    /// Re-measures storage and updates the panel over-limit warning.
+    func refreshStorageLimitStatus() async {
+        _ = await storageLimitSnapshot()
+    }
+
+    /// Reads storage usage and computes which oldest history entries would be
+    /// removed to satisfy the configured size limit. Favorites are untouched.
+    func planStorageLimitCleanup() async -> StorageLimitPlanResult? {
+        guard let plan = await storageLimitSnapshot(), !plan.itemIDs.isEmpty else {
+            return nil
+        }
+        return plan
     }
 
     /// Removes the items from `plan` still present in history and compacts the
@@ -845,8 +904,12 @@ final class ClipboardStore: ObservableObject {
         let storage = self.storage
         if removed > 0 {
             AppLog.shared.log("storage limit cleanup removed \(removed) history items")
-            Task.detached(priority: .utility) {
-                _ = storage.compactDatabase()
+            Task { @MainActor [weak self] in
+                await Task.detached(priority: .utility) {
+                    _ = storage.compactDatabase()
+                }.value
+                guard let self else { return }
+                await self.refreshStorageLimitStatus()
             }
         }
         return StorageLimitCleanupResult(
@@ -855,10 +918,15 @@ final class ClipboardStore: ObservableObject {
         )
     }
 
-    /// Automatic storage-limit enforcement used at launch and hourly.
+    /// Automatic storage-limit enforcement used at launch, hourly, and when the
+    /// setting changes. When "don't auto-clean over limit" is on, this only
+    /// refreshes the panel warning and leaves history intact.
     @discardableResult
     func enforceStorageLimitIfNeeded() async -> StorageLimitCleanupResult? {
-        guard let plan = await planStorageLimitCleanup() else { return nil }
+        guard let plan = await storageLimitSnapshot() else { return nil }
+        guard !plan.itemIDs.isEmpty, !AppSettings.storageLimitAutoCleanupDisabled else {
+            return nil
+        }
         return applyStorageLimitPlan(plan)
     }
 

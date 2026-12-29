@@ -32,6 +32,7 @@ struct SettingsBackup: Codable, Equatable, Sendable {
     var cleanupAmount: Int?
     var cleanupUnit: String?
     var storageLimitMB: Int?
+    var storageLimitAutoCleanupDisabled: Bool?
     var ignoreConcealed: Bool?
     var clipboardClearMinutes: Int?
     var clearClipboardOnSleep: Bool?
@@ -93,6 +94,7 @@ enum SettingsTransfer {
             cleanupAmount: AppSettings.cleanupAmount,
             cleanupUnit: AppSettings.cleanupUnit.rawValue,
             storageLimitMB: AppSettings.storageLimitMB,
+            storageLimitAutoCleanupDisabled: AppSettings.storageLimitAutoCleanupDisabled,
             ignoreConcealed: AppSettings.ignoreConcealed,
             clipboardClearMinutes: AppSettings.clipboardClearMinutes,
             clearClipboardOnSleep: AppSettings.clearClipboardOnSleep,
@@ -192,6 +194,9 @@ enum SettingsTransfer {
         if let value = settings.autoCleanupEnabled { prefs.autoCleanupEnabled = value }
         if let value = settings.autoCompactAfterCleanup { prefs.autoCompactAfterCleanup = value }
         if let value = settings.storageLimitMB { prefs.storageLimitMB = value }
+        if let value = settings.storageLimitAutoCleanupDisabled {
+            prefs.storageLimitAutoCleanupDisabled = value
+        }
         if let value = settings.maxItems {
             AppSettings.markMaxItemsMigrationComplete()
             prefs.maxItems = value

@@ -83,6 +83,7 @@ enum AppSettings {
         static let cleanupAmount = "cleanupAmount"
         static let cleanupUnit = "cleanupUnit"
         static let storageLimitMB = "storageLimitMB"
+        static let storageLimitAutoCleanupDisabled = "storageLimitAutoCleanupDisabled"
         static let historyListLayout = "historyListLayout"
         static let language = "appLanguage"
         static let theme = "appTheme"
@@ -259,6 +260,13 @@ enum AppSettings {
             return min(value, storageLimitMaxMB)
         }
         set { defaults.set(newValue, forKey: Key.storageLimitMB) }
+    }
+
+    /// When true, exceeding the storage limit only warns in the panel instead
+    /// of removing oldest history automatically. Off by default.
+    static var storageLimitAutoCleanupDisabled: Bool {
+        get { defaults.bool(forKey: Key.storageLimitAutoCleanupDisabled) }
+        set { defaults.set(newValue, forKey: Key.storageLimitAutoCleanupDisabled) }
     }
 
     static var historyListLayout: HistoryListLayout {

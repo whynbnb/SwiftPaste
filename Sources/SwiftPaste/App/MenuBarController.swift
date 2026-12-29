@@ -252,6 +252,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             rememberFrontmostApp()
         }
         let panel = ensurePanel()
+        store.refreshStorageLimitStatusIfNeeded()
         router.presentationCount &+= 1
         switch anchor {
         case .statusItem:

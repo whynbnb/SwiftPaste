@@ -124,6 +124,20 @@ final class AppPreferences: ObservableObject {
         }
     }
 
+    /// When true, exceeding the storage limit warns in the panel but doesn't
+    /// remove history automatically. Off by default.
+    @Published var storageLimitAutoCleanupDisabled: Bool {
+        didSet {
+            guard storageLimitAutoCleanupDisabled != oldValue else { return }
+            AppSettings.storageLimitAutoCleanupDisabled = storageLimitAutoCleanupDisabled
+            if !storageLimitAutoCleanupDisabled, AppSettings.storageLimitMB > 0 {
+                Task { @MainActor in
+                    _ = await ClipboardStore.shared.enforceStorageLimitIfNeeded()
+                }
+            }
+        }
+    }
+
     @Published var historyListLayout: HistoryListLayout {
         didSet { AppSettings.historyListLayout = historyListLayout }
     }
@@ -257,6 +271,7 @@ final class AppPreferences: ObservableObject {
             unit: loadedUnit
         )
         storageLimitMB = Self.normalizedStorageLimitMB(AppSettings.storageLimitMB)
+        storageLimitAutoCleanupDisabled = AppSettings.storageLimitAutoCleanupDisabled
         historyListLayout = AppSettings.historyListLayout
         favoritesEnabled = AppSettings.favoritesEnabled
         hoverPreviewEnabled = AppSettings.hoverPreviewEnabled
@@ -296,6 +311,7 @@ final class AppPreferences: ObservableObject {
             unit: loadedUnit
         )
         storageLimitMB = Self.normalizedStorageLimitMB(AppSettings.storageLimitMB)
+        storageLimitAutoCleanupDisabled = AppSettings.storageLimitAutoCleanupDisabled
         historyListLayout = AppSettings.historyListLayout
         favoritesEnabled = AppSettings.favoritesEnabled
         hoverPreviewEnabled = AppSettings.hoverPreviewEnabled

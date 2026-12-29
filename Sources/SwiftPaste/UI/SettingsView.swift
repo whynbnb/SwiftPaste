@@ -1030,6 +1030,14 @@ struct SettingsView: View {
 
             Divider().opacity(0.4)
 
+            toggleRow(
+                L10n.t("settings.storage_limit_no_auto_cleanup"),
+                help: L10n.t("settings.storage_limit_no_auto_cleanup_help"),
+                isOn: $prefs.storageLimitAutoCleanupDisabled
+            )
+
+            Divider().opacity(0.4)
+
             dataRow(
                 title: L10n.t("maintenance.storage_limit_cleanup"),
                 subtitle: storageLimitCleanupSubtitle,
@@ -1158,16 +1166,21 @@ struct SettingsView: View {
         guard let bytes = storageBytes else {
             return L10n.t("maintenance.storage_loading")
         }
+        let autoOff = prefs.storageLimitAutoCleanupDisabled
         if bytes > storageLimitBytes {
             return L10n.format(
-                "maintenance.storage_limit_summary_over",
+                autoOff
+                    ? "maintenance.storage_limit_summary_over_paused"
+                    : "maintenance.storage_limit_summary_over",
                 limitText,
                 Self.formatBytes(bytes),
                 Self.formatBytes(bytes - storageLimitBytes)
             )
         }
         return L10n.format(
-            "maintenance.storage_limit_summary",
+            autoOff
+                ? "maintenance.storage_limit_summary_paused"
+                : "maintenance.storage_limit_summary",
             limitText,
             Self.formatBytes(bytes)
         )
@@ -1202,7 +1215,13 @@ struct SettingsView: View {
     }
 
     private func applyStorageLimitAfterChangeIfNeeded() {
-        guard prefs.storageLimitMB > 0, !storageLimitBusy else { return }
+        guard !storageLimitBusy else { return }
+        guard prefs.storageLimitMB > 0 else {
+            Task { @MainActor in
+                await store.refreshStorageLimitStatus()
+            }
+            return
+        }
         storageLimitBusy = true
         Task { @MainActor in
             defer { storageLimitBusy = false }

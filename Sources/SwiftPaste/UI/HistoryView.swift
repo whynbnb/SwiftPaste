@@ -399,6 +399,9 @@ struct HistoryRootView: View {
             header
             Divider().opacity(0.5)
             currentSection
+            if store.storageLimitExceeded {
+                storageLimitBanner
+            }
             if prefs.searchEnabled {
                 searchBar
             }
@@ -959,6 +962,48 @@ struct HistoryRootView: View {
                     in: Capsule()
                 )
         }
+    }
+
+    private var storageLimitBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.orange)
+                .accessibilityHidden(true)
+            Text(storageLimitBannerText)
+                .font(.system(size: 11))
+                .foregroundStyle(.primary.opacity(0.85))
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button(L10n.t("action.settings")) {
+                router.route = .settings
+            }
+            .font(.system(size: 11, weight: .medium))
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.accentColor)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(
+            Color.orange.opacity(0.12),
+            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(Color.orange.opacity(0.25), lineWidth: 0.5)
+        )
+        .padding(.bottom, 6)
+    }
+
+    private var storageLimitBannerText: String {
+        let bytes = ByteCountFormatter.string(
+            fromByteCount: store.storageLimitOverBytes,
+            countStyle: .file
+        )
+        return prefs.storageLimitAutoCleanupDisabled
+            ? L10n.format("storage_limit.banner_manual", bytes)
+            : L10n.format("storage_limit.banner_auto", bytes)
     }
 
     // MARK: - Search
