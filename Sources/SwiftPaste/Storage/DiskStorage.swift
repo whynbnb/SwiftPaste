@@ -5,6 +5,14 @@ import ImageIO
 import SQLite3
 import UniformTypeIdentifiers
 
+/// Lightweight database footprint info for the maintenance UI.
+struct DatabaseMaintenanceStats: Sendable {
+    /// Main database file plus its WAL file.
+    let databaseBytes: Int64
+    /// Free pages currently held inside the database file.
+    let reclaimableBytes: Int64
+}
+
 /// All heavy content lives on disk. In-memory store only keeps lightweight metadata.
 /// History, favorites, snippets metadata and short/medium text bodies live in
 /// SQLite (text is searchable through FTS5); image payloads and oversized text
@@ -273,6 +281,74 @@ final class DiskStorage: @unchecked Sendable {
     /// snippets survive an orderly app termination.
     func flushWrites() {
         ioQueue.sync {}
+    }
+
+    // MARK: - Compaction and maintenance
+
+    /// Current SQLite file footprint and free pages that `VACUUM` can reclaim.
+    func databaseMaintenanceStats() -> DatabaseMaintenanceStats {
+        ioQueue.sync {
+            guard let db = openDatabaseIfNeeded() else {
+                return DatabaseMaintenanceStats(databaseBytes: 0, reclaimableBytes: 0)
+            }
+            let pageSize = pragmaInt(db, "page_size")
+            let freePages = pragmaInt(db, "freelist_count")
+            return DatabaseMaintenanceStats(
+                databaseBytes: databaseFileBytes(),
+                reclaimableBytes: max(0, pageSize * freePages)
+            )
+        }
+    }
+
+    /// Rebuilds the SQLite database to return space left by deletes to the
+    /// filesystem. First merges FTS5 segments (`optimize`) so deleted text
+    /// postings are dropped as well, then `VACUUM`s the table/FTS pages, and
+    /// finally truncates the WAL so the files actually shrink. Runs serially
+    /// on `ioQueue`; returns reclaimed bytes, or nil on failure (for example,
+    /// not enough free disk space for the rebuild copy).
+    func compactDatabase() -> Int64? {
+        ioQueue.sync {
+            guard let db = openDatabaseIfNeeded() else { return nil }
+            // Fold the WAL into the main file before measuring and rebuilding.
+            _ = exec(db, "PRAGMA wal_checkpoint(TRUNCATE);")
+            let before = databaseFileBytes()
+            // FTS5 keeps deleted postings in segments until merged; VACUUM
+            // alone would copy those segments and reclaim much less space.
+            guard exec(db, "INSERT INTO texts_fts(texts_fts) VALUES('optimize');") else {
+                return nil
+            }
+            guard exec(db, "VACUUM;") else { return nil }
+            _ = exec(db, "PRAGMA wal_checkpoint(TRUNCATE);")
+            let after = databaseFileBytes()
+            let reclaimed = max(0, before - after)
+            AppLog.shared.log("compacted database: \(before) -> \(after) bytes")
+            return reclaimed
+        }
+    }
+
+    private func databaseFileBytes() -> Int64 {
+        var total: Int64 = 0
+        let paths = [
+            databaseURL.path,
+            databaseURL.path + "-wal",
+            databaseURL.path + "-shm"
+        ]
+        for path in paths {
+            guard let attrs = try? fileManager.attributesOfItem(atPath: path),
+                  let size = attrs[.size] as? NSNumber else { continue }
+            total += size.int64Value
+        }
+        return total
+    }
+
+    private func pragmaInt(_ db: OpaquePointer, _ name: String) -> Int64 {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "PRAGMA \(name);", -1, &statement, nil) == SQLITE_OK else {
+            return 0
+        }
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_step(statement) == SQLITE_ROW else { return 0 }
+        return sqlite3_column_int64(statement, 0)
     }
 
     // MARK: - Text bodies and search

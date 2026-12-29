@@ -38,8 +38,10 @@ macOS 15+.
 - **Snippets** for reusable replies and templates.
 - **Privacy controls** — optional transient/concealed filtering, an app
   blacklist, timed recording pauses, and optional clipboard auto-clear.
-- **Backup and restore** history and favorites as a zip, with merge import on
-  another Mac.
+- **Cleanup and storage** — optional rolling month/year age cleanup, manual
+  cleanup, and SQLite compaction (FTS5 optimize + VACUUM + WAL truncate).
+- **Backup and restore** history and favorites as a zip, with an export time
+  range and merge import on another Mac.
 
 ## Quick start
 

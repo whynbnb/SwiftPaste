@@ -72,6 +72,10 @@ enum AppSettings {
         static let hoverPreviewEnabled = "hoverPreviewEnabled"
         static let promoteOnCopy = "promoteOnCopy"
         static let maxItems = "maxItems"
+        static let maxItemsMigration = "maxItemsDefault1000"
+        static let autoCleanupEnabled = "autoCleanupEnabled"
+        static let cleanupAmount = "cleanupAmount"
+        static let cleanupUnit = "cleanupUnit"
         static let historyListLayout = "historyListLayout"
         static let language = "appLanguage"
         static let theme = "appTheme"
@@ -150,11 +154,46 @@ enum AppSettings {
     /// Maximum history entries; 0 means unlimited.
     static var maxItems: Int {
         get {
-            guard defaults.object(forKey: Key.maxItems) != nil else { return 50 }
+            // Existing builds persisted the old default (50) on launch. Bump
+            // that implicit default to 1000 once, while leaving custom limits
+            // and Unlimited untouched.
+            if !defaults.bool(forKey: Key.maxItemsMigration) {
+                defaults.set(true, forKey: Key.maxItemsMigration)
+                let stored = defaults.object(forKey: Key.maxItems) as? NSNumber
+                if stored == nil || stored?.intValue == 50 {
+                    defaults.set(1000, forKey: Key.maxItems)
+                    return 1000
+                }
+            }
+            guard defaults.object(forKey: Key.maxItems) != nil else { return 1000 }
             let v = defaults.integer(forKey: Key.maxItems)
-            return v >= 0 ? v : 50
+            return v >= 0 ? v : 1000
         }
         set { defaults.set(newValue, forKey: Key.maxItems) }
+    }
+
+    /// Whether history older than the configured age is removed automatically.
+    static var autoCleanupEnabled: Bool {
+        get { defaults.bool(forKey: Key.autoCleanupEnabled) }
+        set { defaults.set(newValue, forKey: Key.autoCleanupEnabled) }
+    }
+
+    /// Rolling retention amount paired with `cleanupUnit`; defaults to 1 year.
+    static var cleanupAmount: Int {
+        get {
+            let value = defaults.integer(forKey: Key.cleanupAmount)
+            return value > 0 ? value : 1
+        }
+        set { defaults.set(newValue, forKey: Key.cleanupAmount) }
+    }
+
+    static var cleanupUnit: CleanupUnit {
+        get {
+            guard let raw = defaults.string(forKey: Key.cleanupUnit),
+                  let value = CleanupUnit(rawValue: raw) else { return .years }
+            return value
+        }
+        set { defaults.set(newValue.rawValue, forKey: Key.cleanupUnit) }
     }
 
     static var historyListLayout: HistoryListLayout {
@@ -453,6 +492,59 @@ enum ImageThumbnailStrategy: String, CaseIterable, Identifiable {
         guard self == .adaptive else { return self }
         guard aspectRatio > 0 else { return .fill }
         return (0.8...1.25).contains(aspectRatio) ? .fill : .fit
+    }
+}
+
+/// Age-based cleanup granularity. Rules always use a rolling cutoff from the
+/// current date, so crossing a calendar year never wipes the previous year.
+enum CleanupUnit: String, CaseIterable, Identifiable {
+    case months
+    case years
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .months: return L10n.t("cleanup.unit.months")
+        case .years: return L10n.t("cleanup.unit.years")
+        }
+    }
+
+    var calendarComponent: Calendar.Component {
+        switch self {
+        case .months: return .month
+        case .years: return .year
+        }
+    }
+
+    var maxAmount: Int {
+        switch self {
+        case .months: return 600
+        case .years: return 50
+        }
+    }
+}
+
+/// Computes the age cutoff for cleanup. The window is relative to `now`
+/// (for example, "1 year" on 2027-01-01 keeps all of 2026 and only removes
+/// items older than 2026-01-01), avoiding calendar-boundary data loss.
+enum CleanupRetention {
+    static func cutoff(
+        now: Date,
+        amount: Int,
+        unit: CleanupUnit,
+        calendar: Calendar = .current
+    ) -> Date {
+        let safeAmount = max(1, amount)
+        if let date = calendar.date(
+            byAdding: unit.calendarComponent,
+            value: -safeAmount,
+            to: now
+        ) {
+            return date
+        }
+        let fallbackDays = unit == .months ? 30 : 365
+        return now.addingTimeInterval(-Double(safeAmount * fallbackDays) * 86_400)
     }
 }
 

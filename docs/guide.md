@@ -21,10 +21,18 @@ and build details. For a quick overview, see the [README](../README.md).
 - **Source app** — each entry shows a small icon of the app it was copied from
   (can be turned off).
 - **History limit** — presets 20 / 50 / 100 / 150 / 200 / 500 / 1000 / 2000 / 5000 /
-  10000 entries, a custom value from 1 to 1,000,000, or Unlimited (default 50).
+  10000 entries, a custom value from 1 to 1,000,000, or Unlimited (default 1000).
   Older items beyond a finite limit are removed and their payloads deleted; lowering
   the limit enough to delete many items asks for confirmation. Settings shows the
   current item count and on-disk usage.
+- **Age-based cleanup** — optional automatic cleanup by rolling months or years
+  (checked at launch and hourly), plus a manual **Clean now** action with
+  confirmation. The cutoff is calculated back from today, so reaching a new
+  calendar year never deletes the previous year's items in one sweep. Favorites
+  are never removed by age cleanup.
+- **Database compaction** — **Compact** rebuilds SQLite (after merging the FTS5
+  index) and truncates the WAL, reclaiming space left by deletions. Settings shows
+  the current database footprint and reclaimable pages. Runs off the main thread.
 - **Large history layout** — the list is lazily rendered by SwiftUI, so only visible
   rows exist in memory while search and keyboard navigation cover all matches.
   Settings can switch to day or month grouping.
@@ -91,10 +99,11 @@ and build details. For a quick overview, see the [README](../README.md).
   page, reached from the header bookmark and the status menu. Create, edit,
   delete, and click to copy. Copying a snippet uses the normal clipboard path,
   so it is recorded and follows auto-clear.
-- **Backup and restore** — export history and favorites as a zip from Settings,
-  then merge that backup on another Mac. Import merges by content hash and skips
-  duplicates and invalid items. Backups include history, favorites, and their
-  payloads; snippets and settings are not included.
+- **Backup and restore** — export history and favorites as a zip from Settings
+  (optionally limited to a rolling last 30/90 days, rolling last year, or a
+  custom date range), then merge that backup on another Mac. Import merges by
+  content hash and skips duplicates and invalid items. Backups include history,
+  favorites, and their payloads; snippets and settings are not included.
 - **Pause / resume recording** at any time; pause for 5 / 15 / 60 minutes and it
   resumes automatically. Timed pauses persist across relaunch. The menu bar icon
   shows a slash while paused.
@@ -156,8 +165,16 @@ On first launch after upgrading from an older build, existing `index.json`,
 moved to `Legacy/`. Text payload files up to 256 KB are moved into SQLite and
 indexed with FTS5; larger text and image payloads remain in `payloads/`.
 
-Settings backups store history, favorites, and their payloads in a zip; snippets
-and settings are not included.
+Backup export can be limited to a time range: all time, rolling last 30/90 days,
+rolling last year, or a custom start/end date (inclusive by day). The filter is
+applied to both history and favorites by their recorded creation timestamps;
+import still merges the whole archive by content hash.
+
+Age cleanup and compaction are separate: cleanup removes rows and payload files,
+while **Compact database** runs FTS5 `optimize`, SQLite `VACUUM`, and a WAL
+checkpoint truncate so the database file itself shrinks. Settings backups store
+history, favorites, and their payloads in a zip; snippets and settings are not
+included.
 
 ## Memory strategy
 
@@ -167,8 +184,9 @@ and settings are not included.
 | Image | label + optional 64 px thumbnail (released with row)   | original file                                |
 | File  | path strings                                           | none (references)                            |
 
-History defaults to 50 entries; older items beyond a finite limit are removed
-and their payloads deleted. Unlimited history never trims automatically. The
+History defaults to 1000 entries; older items beyond a finite limit are removed
+and their payloads deleted. Optional age cleanup uses a rolling cutoff from today
+and never touches favorites. Unlimited history never trims by count. The
 panel lazily renders large lists so memory stays bounded while scrolling, and
 can group them by day/month if configured. Images for hover previews are downsampled on demand
 (640 px at 2× display scale, down to 360 px at 1×). The panel stays initialized

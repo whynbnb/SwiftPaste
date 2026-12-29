@@ -35,6 +35,46 @@ final class AppPreferences: ObservableObject {
         }
     }
 
+    @Published var autoCleanupEnabled: Bool {
+        didSet {
+            guard autoCleanupEnabled != oldValue else { return }
+            AppSettings.autoCleanupEnabled = autoCleanupEnabled
+            if autoCleanupEnabled {
+                ClipboardStore.shared.runAutomaticCleanup()
+            }
+        }
+    }
+
+    /// Rolling age window for history cleanup. Always persisted; manual
+    /// cleanup uses it even when automatic cleanup is off.
+    @Published var cleanupAmount: Int {
+        didSet {
+            let value = Self.normalizedCleanupAmount(cleanupAmount, unit: cleanupUnit)
+            if value != cleanupAmount {
+                cleanupAmount = value
+                return
+            }
+            guard cleanupAmount != oldValue else { return }
+            AppSettings.cleanupAmount = cleanupAmount
+            if autoCleanupEnabled {
+                ClipboardStore.shared.runAutomaticCleanup()
+            }
+        }
+    }
+
+    @Published var cleanupUnit: CleanupUnit {
+        didSet {
+            AppSettings.cleanupUnit = cleanupUnit
+            let value = Self.normalizedCleanupAmount(cleanupAmount, unit: cleanupUnit)
+            if value != cleanupAmount {
+                cleanupAmount = value
+            }
+            if autoCleanupEnabled, oldValue != cleanupUnit {
+                ClipboardStore.shared.runAutomaticCleanup()
+            }
+        }
+    }
+
     @Published var historyListLayout: HistoryListLayout {
         didSet { AppSettings.historyListLayout = historyListLayout }
     }
@@ -138,6 +178,13 @@ final class AppPreferences: ObservableObject {
         language = AppSettings.language
         theme = AppSettings.theme
         maxItems = Self.normalizedLimit(AppSettings.maxItems)
+        autoCleanupEnabled = AppSettings.autoCleanupEnabled
+        let loadedUnit = AppSettings.cleanupUnit
+        cleanupUnit = loadedUnit
+        cleanupAmount = Self.normalizedCleanupAmount(
+            AppSettings.cleanupAmount,
+            unit: loadedUnit
+        )
         historyListLayout = AppSettings.historyListLayout
         favoritesEnabled = AppSettings.favoritesEnabled
         hoverPreviewEnabled = AppSettings.hoverPreviewEnabled
@@ -162,6 +209,13 @@ final class AppPreferences: ObservableObject {
         language = AppSettings.language
         theme = AppSettings.theme
         maxItems = Self.normalizedLimit(AppSettings.maxItems)
+        autoCleanupEnabled = AppSettings.autoCleanupEnabled
+        let loadedUnit = AppSettings.cleanupUnit
+        cleanupUnit = loadedUnit
+        cleanupAmount = Self.normalizedCleanupAmount(
+            AppSettings.cleanupAmount,
+            unit: loadedUnit
+        )
         historyListLayout = AppSettings.historyListLayout
         favoritesEnabled = AppSettings.favoritesEnabled
         hoverPreviewEnabled = AppSettings.hoverPreviewEnabled
@@ -203,8 +257,12 @@ final class AppPreferences: ObservableObject {
 
     static func normalizedLimit(_ value: Int) -> Int {
         if value == unlimitedLimit { return unlimitedLimit }
-        guard value > 0 else { return 50 }
+        guard value > 0 else { return 1000 }
         return min(value, customLimitRange.upperBound)
+    }
+
+    static func normalizedCleanupAmount(_ value: Int, unit: CleanupUnit) -> Int {
+        min(max(value, 1), unit.maxAmount)
     }
 
     static func limitLabel(_ value: Int) -> String {

@@ -65,6 +65,8 @@ final class ClipboardStore: ObservableObject {
     /// Pending auto-resume and clipboard-clear timers.
     private var pauseResumeTask: Task<Void, Never>?
     private var clipboardClearTask: Task<Void, Never>?
+    /// Periodic age-based cleanup check; kept alive for the app lifetime.
+    private var maintenanceTask: Task<Void, Never>?
     /// Monotonic token used to discard captures that finish after a newer
     /// change or a forced refresh.
     private var captureGeneration: UInt = 0
@@ -84,6 +86,19 @@ final class ClipboardStore: ObservableObject {
         refreshFromPasteboard(NSPasteboard.general, force: true)
         // A clipboard that survived a relaunch should still respect auto-clear.
         updateClipboardClearSchedule()
+        runAutomaticCleanup()
+        startMaintenanceTimer()
+    }
+
+    private func startMaintenanceTimer() {
+        maintenanceTask?.cancel()
+        maintenanceTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(3600))
+                guard !Task.isCancelled else { return }
+                self?.runAutomaticCleanup()
+            }
+        }
     }
 
     func isFavorite(_ item: ClipboardItem) -> Bool {
@@ -161,8 +176,8 @@ final class ClipboardStore: ObservableObject {
         if !removed.isEmpty { favoritesRevision &+= 1 }
         favoriteHashes.remove(hash)
         removed.forEach(invalidateThumbnail)
-        storage.deletePayloads(for: removed)
         storage.deleteItems(ids: Array(removedIDs), from: .favorites)
+        deletePayloadsOffMain(for: removed)
         if let current = currentClipboard, removedIDs.contains(current.id) {
             discardCurrentClipboard()
             refreshCurrentClipboardWithoutRecording()
@@ -174,13 +189,14 @@ final class ClipboardStore: ObservableObject {
     }
 
     func clearFavorites() {
-        let removedIDs = Set(favorites.map(\.id))
-        favorites.forEach(invalidateThumbnail)
-        storage.deletePayloads(for: favorites)
+        let removed = favorites
+        let removedIDs = Set(removed.map(\.id))
+        removed.forEach(invalidateThumbnail)
         favorites.removeAll()
         favoritesRevision &+= 1
         favoriteHashes.removeAll()
         storage.clearItems(in: .favorites)
+        deletePayloadsOffMain(for: removed)
         if let current = currentClipboard, removedIDs.contains(current.id) {
             discardCurrentClipboard()
             refreshCurrentClipboardWithoutRecording()
@@ -634,9 +650,10 @@ final class ClipboardStore: ObservableObject {
         return true
     }
 
-    private func trimIfNeeded() {
+    @discardableResult
+    private func trimIfNeeded() -> Int {
         let max = AppSettings.maxItems
-        guard max > 0, items.count > max else { return }
+        guard max > 0, items.count > max else { return 0 }
         let removed = Array(items.suffix(from: max))
         items = Array(items.prefix(max))
         historyRevision &+= 1
@@ -645,7 +662,82 @@ final class ClipboardStore: ObservableObject {
             invalidateThumbnail(for: item)
         }
         storage.deleteItems(ids: removed.map(\.id), from: .history)
-        storage.deletePayloads(for: removed)
+        deletePayloadsOffMain(for: removed)
+        return removed.count
+    }
+
+    /// Deletes payload files off the main actor so bulk cleanup never stalls
+    /// the panel or capture pipeline.
+    private func deletePayloadsOffMain(for items: [ClipboardItem]) {
+        let paths = items.compactMap(\.payloadRelativePath)
+        guard !paths.isEmpty else { return }
+        Task.detached(priority: .utility) {
+            for path in paths {
+                DiskStorage.shared.deletePayload(relativePath: path)
+            }
+        }
+    }
+
+    /// Removes the given history entries from memory and SQLite, keeping the
+    /// live current-clipboard strip consistent. Favorites are untouched.
+    @discardableResult
+    private func removeHistoryItems(_ removed: [ClipboardItem]) -> Int {
+        guard !removed.isEmpty else { return 0 }
+        let removedIDs = Set(removed.map(\.id))
+        let wasCurrent = currentClipboard.map { removedIDs.contains($0.id) } ?? false
+        items.removeAll { removedIDs.contains($0.id) }
+        historyRevision &+= 1
+        for item in removed {
+            knownHashes.remove(item.contentHash)
+            invalidateThumbnail(for: item)
+        }
+        storage.deleteItems(ids: Array(removedIDs), from: .history)
+        deletePayloadsOffMain(for: removed)
+        if wasCurrent {
+            discardCurrentClipboard()
+            refreshCurrentClipboardWithoutRecording()
+        } else if let current = currentClipboard {
+            currentExistsInHistory = knownHashes.contains(current.contentHash)
+        }
+        return removed.count
+    }
+
+    /// Removes history entries older than `cutoff` and returns how many went.
+    @discardableResult
+    func cleanupHistory(olderThan cutoff: Date) -> Int {
+        let removed = items.filter { $0.createdAt < cutoff }
+        return removeHistoryItems(removed)
+    }
+
+    /// Applies both automatic maintenance rules: the item-count limit and,
+    /// when enabled, the rolling age window. Runs at launch and hourly.
+    @discardableResult
+    func runAutomaticCleanup(now: Date = Date()) -> Int {
+        let currentID = currentClipboard?.id
+        let currentWasInHistory = currentID.map { id in
+            items.contains { $0.id == id }
+        } ?? false
+        var removed = 0
+        if AppSettings.autoCleanupEnabled {
+            let cutoff = CleanupRetention.cutoff(
+                now: now,
+                amount: AppSettings.cleanupAmount,
+                unit: AppSettings.cleanupUnit
+            )
+            removed += cleanupHistory(olderThan: cutoff)
+        }
+        removed += trimIfNeeded()
+        if currentWasInHistory,
+           let currentID,
+           currentClipboard?.id == currentID,
+           !items.contains(where: { $0.id == currentID }) {
+            discardCurrentClipboard()
+            refreshCurrentClipboardWithoutRecording()
+        }
+        if removed > 0 {
+            AppLog.shared.log("automatic cleanup removed \(removed) history items")
+        }
+        return removed
     }
 
     /// Applies the current history limit immediately, e.g. after the setting is
@@ -1054,13 +1146,14 @@ final class ClipboardStore: ObservableObject {
     }
 
     func clearAll() {
-        storage.deletePayloads(for: items)
+        let removed = items
         items.removeAll()
         historyRevision &+= 1
         knownHashes.removeAll()
         Self.thumbnailCache.removeAllObjects()
         discardCurrentClipboard()
         storage.clearItems(in: .history)
+        deletePayloadsOffMain(for: removed)
         // Favorites untouched. Re-sync the live strip without re-recording the
         // clipboard; otherwise clearing history immediately adds the current
         // clipboard right back as a new entry.

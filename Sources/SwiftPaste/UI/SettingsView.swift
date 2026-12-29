@@ -21,6 +21,19 @@ final class BackupCoordinator: ObservableObject {
     private init() {}
 }
 
+/// Shared maintenance state so a long database compaction or cleanup notice
+/// survives navigating away from Settings and prevents overlapping operations.
+@MainActor
+final class MaintenanceCoordinator: ObservableObject {
+    static let shared = MaintenanceCoordinator()
+
+    @Published var isCompacting = false
+    @Published var notice: String?
+    @Published var error: String?
+
+    private init() {}
+}
+
 private struct PendingTrim: Identifiable {
     let id = UUID()
     let limit: Int
@@ -28,10 +41,17 @@ private struct PendingTrim: Identifiable {
     let bytes: Int64
 }
 
+private struct PendingCleanup: Identifiable {
+    let id = UUID()
+    let count: Int
+    let cutoff: Date
+}
+
 private struct StorageStatsKey: Equatable {
     let historyCount: Int
     let favoriteCount: Int
     let maxItems: Int
+    let refreshToken: Int
 }
 
 struct SettingsView: View {
@@ -48,7 +68,20 @@ struct SettingsView: View {
     @State private var pendingTrim: PendingTrim?
     @State private var trimRequestID = UUID()
     @State private var storageBytes: Int64?
+    @State private var databaseStats: DatabaseMaintenanceStats?
+    @State private var storageRevision = 0
+    @State private var pendingCleanup: PendingCleanup?
+    @State private var cleanupAmountText = ""
+    @FocusState private var cleanupAmountFocused: Bool
+    @State private var backupRange: BackupRangePreset = .all
+    @State private var backupCustomStart = Calendar.current.date(
+        byAdding: .month,
+        value: -1,
+        to: Date()
+    ) ?? Date()
+    @State private var backupCustomEnd = Date()
     @ObservedObject private var backup = BackupCoordinator.shared
+    @ObservedObject private var maintenance = MaintenanceCoordinator.shared
 
     var body: some View {
         VStack(spacing: 0) {
@@ -58,6 +91,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     appearanceSection
                     generalSection
+                    maintenanceSection
                     privacySection
                     searchSection
                     dataSection
@@ -68,14 +102,24 @@ struct SettingsView: View {
             }
         }
         .id(prefs.localizationRevision)
+        .onAppear {
+            cleanupAmountText = String(prefs.cleanupAmount)
+        }
+        .onChange(of: prefs.cleanupAmount) { _, newValue in
+            cleanupAmountText = String(newValue)
+        }
         .task(id: storageStatsKey) {
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled else { return }
-            let bytes = await Task.detached(priority: .utility) {
-                DiskStorage.shared.storageSizeOnDisk()
+            let result = await Task.detached(priority: .utility) {
+                (
+                    DiskStorage.shared.storageSizeOnDisk(),
+                    DiskStorage.shared.databaseMaintenanceStats()
+                )
             }.value
             guard !Task.isCancelled else { return }
-            storageBytes = bytes
+            storageBytes = result.0
+            databaseStats = result.1
         }
         .alert(
             L10n.t("settings.clear_history_confirm_title"),
@@ -109,6 +153,41 @@ struct SettingsView: View {
             Button(L10n.t("action.ok"), role: .cancel) {}
         } message: {
             Text(backup.error ?? "")
+        }
+        .alert(
+            L10n.t("maintenance.failed"),
+            isPresented: Binding(
+                get: { maintenance.error != nil },
+                set: { if !$0 { maintenance.error = nil } }
+            )
+        ) {
+            Button(L10n.t("action.ok"), role: .cancel) {}
+        } message: {
+            Text(maintenance.error ?? "")
+        }
+        .alert(
+            L10n.t("maintenance.cleanup_confirm_title"),
+            isPresented: Binding(
+                get: { pendingCleanup != nil },
+                set: { if !$0 { pendingCleanup = nil } }
+            ),
+            presenting: pendingCleanup
+        ) { pending in
+            Button(L10n.t("action.cancel"), role: .cancel) { pendingCleanup = nil }
+            Button(L10n.t("action.confirm"), role: .destructive) {
+                pendingCleanup = nil
+                let removed = store.cleanupHistory(olderThan: pending.cutoff)
+                if removed > 0 {
+                    maintenance.notice = L10n.format("maintenance.cleanup_done", removed)
+                    storageRevision &+= 1
+                }
+            }
+        } message: { pending in
+            Text(L10n.format(
+                "maintenance.cleanup_confirm_message",
+                pending.count,
+                pending.cutoff.formatted(date: .abbreviated, time: .omitted)
+            ))
         }
         .alert(
             L10n.t("settings.max_items_custom_title"),
@@ -158,7 +237,8 @@ struct SettingsView: View {
         StorageStatsKey(
             historyCount: store.items.count,
             favoriteCount: store.favorites.count,
-            maxItems: prefs.maxItems
+            maxItems: prefs.maxItems,
+            refreshToken: storageRevision
         )
     }
 
@@ -660,6 +740,179 @@ struct SettingsView: View {
         }
     }
 
+    private var maintenanceSection: some View {
+        SettingsCard(title: L10n.t("settings.maintenance")) {
+            toggleRow(
+                L10n.t("settings.auto_cleanup"),
+                help: L10n.t("settings.auto_cleanup_help"),
+                isOn: $prefs.autoCleanupEnabled
+            )
+
+            Divider().opacity(0.4)
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Text(L10n.t("settings.cleanup_older_than"))
+                        .font(.system(size: 12))
+                    Spacer(minLength: 6)
+                    TextField("", text: $cleanupAmountText)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11, design: .monospaced))
+                        .multilineTextAlignment(.trailing)
+                        .frame(width: 52)
+                        .focused($cleanupAmountFocused)
+                        .onSubmit { commitCleanupAmount() }
+                        .onChange(of: cleanupAmountFocused) { _, focused in
+                            if !focused { commitCleanupAmount() }
+                        }
+                    Picker("", selection: $prefs.cleanupUnit) {
+                        ForEach(CleanupUnit.allCases) { unit in
+                            Text(unit.displayName).tag(unit)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(width: 126)
+                }
+                Text(cleanupRuleSummary)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Divider().opacity(0.4)
+
+            dataRow(
+                title: L10n.t("settings.manual_cleanup"),
+                subtitle: cleanupExpiredSubtitle,
+                actionTitle: L10n.t("action.clean_now"),
+                disabled: backup.operation != nil || maintenance.isCompacting || expiredHistoryCount == 0
+            ) {
+                requestManualCleanup()
+            }
+
+            Divider().opacity(0.4)
+
+            dataRow(
+                title: L10n.t("settings.compact_database"),
+                subtitle: databaseSubtitle,
+                actionTitle: L10n.t("action.compact"),
+                disabled: backup.operation != nil || maintenance.isCompacting
+            ) {
+                beginCompactDatabase()
+            }
+
+            if maintenance.isCompacting {
+                Divider().opacity(0.4)
+
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text(L10n.t("maintenance.compacting"))
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+            } else if let notice = maintenance.notice {
+                Divider().opacity(0.4)
+
+                Text(notice)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var cleanupCutoff: Date {
+        CleanupRetention.cutoff(
+            now: Date(),
+            amount: prefs.cleanupAmount,
+            unit: prefs.cleanupUnit
+        )
+    }
+
+    private var expiredHistoryCount: Int {
+        let cutoff = cleanupCutoff
+        return store.items.reduce(0) { $0 + ($1.createdAt < cutoff ? 1 : 0) }
+    }
+
+    private var cleanupDurationText: String {
+        if prefs.cleanupUnit == .months {
+            return prefs.cleanupAmount == 1
+                ? L10n.t("cleanup.one_month")
+                : L10n.format("cleanup.months", prefs.cleanupAmount)
+        }
+        return prefs.cleanupAmount == 1
+            ? L10n.t("cleanup.one_year")
+            : L10n.format("cleanup.years", prefs.cleanupAmount)
+    }
+
+    private var cleanupRuleSummary: String {
+        let dateText = cleanupCutoff.formatted(date: .abbreviated, time: .omitted)
+        return L10n.format("settings.cleanup_rule_summary", cleanupDurationText, dateText)
+    }
+
+    private var cleanupExpiredSubtitle: String {
+        let cutoff = cleanupCutoff
+        let dateText = cutoff.formatted(date: .abbreviated, time: .omitted)
+        let count = expiredHistoryCount
+        return count > 0
+            ? L10n.format("maintenance.cleanup_ready", count, dateText)
+            : L10n.format("maintenance.cleanup_none", dateText)
+    }
+
+    private var databaseSubtitle: String {
+        guard let stats = databaseStats else {
+            return L10n.t("maintenance.database_loading")
+        }
+        return L10n.format(
+            "maintenance.database_summary",
+            Self.formatBytes(stats.databaseBytes),
+            Self.formatBytes(stats.reclaimableBytes)
+        )
+    }
+
+    private func commitCleanupAmount() {
+        let digits = cleanupAmountText.filter(\.isNumber)
+        let parsed = Int(digits) ?? prefs.cleanupAmount
+        prefs.cleanupAmount = AppPreferences.normalizedCleanupAmount(
+            parsed,
+            unit: prefs.cleanupUnit
+        )
+        cleanupAmountText = String(prefs.cleanupAmount)
+    }
+
+    private func requestManualCleanup() {
+        let cutoff = cleanupCutoff
+        let count = store.items.reduce(0) { $0 + ($1.createdAt < cutoff ? 1 : 0) }
+        guard count > 0 else { return }
+        maintenance.notice = nil
+        maintenance.error = nil
+        pendingCleanup = PendingCleanup(count: count, cutoff: cutoff)
+    }
+
+    private func beginCompactDatabase() {
+        guard !maintenance.isCompacting, backup.operation == nil else { return }
+        maintenance.notice = nil
+        maintenance.error = nil
+        maintenance.isCompacting = true
+        Task { @MainActor in
+            defer { maintenance.isCompacting = false }
+            let reclaimed: Int64? = await Task.detached(priority: .utility) {
+                DiskStorage.shared.compactDatabase()
+            }.value
+            if let reclaimed {
+                maintenance.notice = reclaimed > 0
+                    ? L10n.format("maintenance.compact_done", Self.formatBytes(reclaimed))
+                    : L10n.t("maintenance.compact_noop")
+                storageRevision &+= 1
+            } else {
+                maintenance.error = L10n.t("maintenance.compact_failed")
+            }
+        }
+    }
+
     private var dataSection: some View {
         SettingsCard(title: L10n.t("settings.data")) {
             dataRow(
@@ -668,14 +921,20 @@ struct SettingsView: View {
                     ? L10n.t("backup.exporting")
                     : L10n.format(
                         "backup.export_subtitle",
-                        store.items.count,
-                        store.favorites.count
+                        backupFilteredCounts.history,
+                        backupFilteredCounts.favorites
                     ),
                 actionTitle: L10n.t("action.export"),
-                disabled: backup.operation != nil || (store.items.isEmpty && store.favorites.isEmpty)
+                disabled: backup.operation != nil
+                    || maintenance.isCompacting
+                    || (backupFilteredCounts.history == 0 && backupFilteredCounts.favorites == 0)
             ) {
                 beginExportBackup()
             }
+
+            Divider().opacity(0.4)
+
+            backupRangeControls
 
             Divider().opacity(0.4)
 
@@ -685,7 +944,7 @@ struct SettingsView: View {
                     ? L10n.t("backup.importing")
                     : L10n.t("backup.import_subtitle"),
                 actionTitle: L10n.t("action.import"),
-                disabled: backup.operation != nil
+                disabled: backup.operation != nil || maintenance.isCompacting
             ) {
                 beginImportBackup()
             }
@@ -695,7 +954,7 @@ struct SettingsView: View {
             dataRow(
                 title: L10n.t("settings.clear_history"),
                 subtitle: L10n.format("settings.max_items_value", store.items.count),
-                disabled: store.items.isEmpty
+                disabled: store.items.isEmpty || maintenance.isCompacting
             ) {
                 confirmClearHistory = true
             }
@@ -706,7 +965,7 @@ struct SettingsView: View {
                 dataRow(
                     title: L10n.t("settings.clear_favorites"),
                     subtitle: L10n.format("settings.max_items_value", store.favorites.count),
-                    disabled: store.favorites.isEmpty
+                    disabled: store.favorites.isEmpty || maintenance.isCompacting
                 ) {
                     confirmClearFavorites = true
                 }
@@ -738,8 +997,95 @@ struct SettingsView: View {
 
     // MARK: - Backup
 
+    private var backupTimeFilter: BackupTimeFilter {
+        BackupTimeFilter.make(
+            preset: backupRange,
+            customStart: backupCustomStart,
+            customEnd: backupCustomEnd
+        )
+    }
+
+    private var backupFilteredCounts: (history: Int, favorites: Int) {
+        if backupRange == .all {
+            return (store.items.count, store.favorites.count)
+        }
+        let filter = backupTimeFilter
+        return (
+            store.items.reduce(0) { $0 + (filter.contains($1.createdAt) ? 1 : 0) },
+            store.favorites.reduce(0) { $0 + (filter.contains($1.createdAt) ? 1 : 0) }
+        )
+    }
+
+    private var backupRangeSummary: String {
+        let filter = backupTimeFilter
+        let counts = backupFilteredCounts
+        if let start = filter.start, let end = filter.endExclusive {
+            let lastDay = end.addingTimeInterval(-1)
+            return L10n.format(
+                "backup.range_summary",
+                start.formatted(date: .abbreviated, time: .omitted),
+                lastDay.formatted(date: .abbreviated, time: .omitted),
+                counts.history,
+                counts.favorites
+            )
+        }
+        if let start = filter.start {
+            return L10n.format(
+                "backup.range_summary_open",
+                start.formatted(date: .abbreviated, time: .omitted),
+                counts.history,
+                counts.favorites
+            )
+        }
+        return L10n.format(
+            "backup.range_summary_all",
+            counts.history,
+            counts.favorites
+        )
+    }
+
+    private var backupRangeControls: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(L10n.t("backup.range"))
+                    .font(.system(size: 12))
+                Spacer()
+                Picker("", selection: $backupRange) {
+                    ForEach(BackupRangePreset.allCases) { preset in
+                        Text(preset.displayName).tag(preset)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .frame(maxWidth: 170, alignment: .trailing)
+            }
+            if backupRange == .custom {
+                HStack(spacing: 6) {
+                    DatePicker("", selection: $backupCustomStart, displayedComponents: .date)
+                        .labelsHidden()
+                        .datePickerStyle(.compact)
+                    Text("–")
+                        .foregroundStyle(.tertiary)
+                    DatePicker("", selection: $backupCustomEnd, displayedComponents: .date)
+                        .labelsHidden()
+                        .datePickerStyle(.compact)
+                    Spacer(minLength: 0)
+                }
+            }
+            Text(backupRangeSummary)
+                .font(.system(size: 10))
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     private func beginExportBackup() {
-        guard backup.operation == nil else { return }
+        guard backup.operation == nil, !maintenance.isCompacting else { return }
+        let filter = backupTimeFilter
+        let history = filter.filter(store.items)
+        let favorites = filter.filter(store.favorites)
+        guard !history.isEmpty || !favorites.isEmpty else { return }
+
         let panel = NSSavePanel()
         panel.title = L10n.t("backup.export")
         panel.prompt = L10n.t("action.export")
@@ -748,9 +1094,6 @@ struct SettingsView: View {
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
-
-        let history = store.items
-        let favorites = store.favorites
         backup.notice = nil
         backup.error = nil
         backup.operation = .export
@@ -777,7 +1120,7 @@ struct SettingsView: View {
     }
 
     private func beginImportBackup() {
-        guard backup.operation == nil else { return }
+        guard backup.operation == nil, !maintenance.isCompacting else { return }
         let panel = NSOpenPanel()
         panel.title = L10n.t("backup.import")
         panel.prompt = L10n.t("action.import")

@@ -1,5 +1,70 @@
 import Foundation
 
+/// Time-range presets offered before exporting a backup. All presets use a
+/// rolling window from today so a year boundary never drops the previous year.
+enum BackupRangePreset: String, CaseIterable, Identifiable, Sendable {
+    case all
+    case last30Days
+    case last90Days
+    case lastYear
+    case custom
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        L10n.t("backup.range.\(rawValue)")
+    }
+}
+
+/// Inclusive date filter for backup exports. `start` is inclusive and
+/// `endExclusive` is exclusive; either can be nil for an open-ended range.
+struct BackupTimeFilter: Sendable {
+    let start: Date?
+    let endExclusive: Date?
+
+    func contains(_ date: Date) -> Bool {
+        if let start, date < start { return false }
+        if let endExclusive, date >= endExclusive { return false }
+        return true
+    }
+
+    func filter(_ items: [ClipboardItem]) -> [ClipboardItem] {
+        guard start != nil || endExclusive != nil else { return items }
+        return items.filter { contains($0.createdAt) }
+    }
+
+    static func make(
+        preset: BackupRangePreset,
+        customStart: Date,
+        customEnd: Date,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> BackupTimeFilter {
+        switch preset {
+        case .all:
+            return BackupTimeFilter(start: nil, endExclusive: nil)
+        case .last30Days:
+            let start = calendar.date(byAdding: .day, value: -30, to: now)
+                ?? now.addingTimeInterval(-30 * 86_400)
+            return BackupTimeFilter(start: start, endExclusive: nil)
+        case .last90Days:
+            let start = calendar.date(byAdding: .day, value: -90, to: now)
+                ?? now.addingTimeInterval(-90 * 86_400)
+            return BackupTimeFilter(start: start, endExclusive: nil)
+        case .lastYear:
+            let start = calendar.date(byAdding: .year, value: -1, to: now)
+                ?? now.addingTimeInterval(-365 * 86_400)
+            return BackupTimeFilter(start: start, endExclusive: nil)
+        case .custom:
+            let firstDay = calendar.startOfDay(for: min(customStart, customEnd))
+            let lastDay = calendar.startOfDay(for: max(customStart, customEnd))
+            let end = calendar.date(byAdding: .day, value: 1, to: lastDay)
+                ?? lastDay.addingTimeInterval(86_400)
+            return BackupTimeFilter(start: firstDay, endExclusive: end)
+        }
+    }
+}
+
 /// A zip-based backup of the clipboard history and favorites. Archives contain
 /// a manifest plus the existing metadata JSON files and their payload files.
 enum BackupService {
