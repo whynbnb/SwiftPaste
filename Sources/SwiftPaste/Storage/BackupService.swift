@@ -220,8 +220,14 @@ enum BackupService {
         guard manifest.formatVersion >= 1 else { throw BackupError.invalidArchive }
         guard manifest.formatVersion <= formatVersion else { throw BackupError.unsupportedVersion }
 
-        let history = try decodeItems(at: root.appendingPathComponent("index.json"))
-        let favorites = try decodeItems(at: root.appendingPathComponent("favorites.json"))
+        let history = try decodeItems(
+            at: root.appendingPathComponent("index.json"),
+            in: root
+        )
+        let favorites = try decodeItems(
+            at: root.appendingPathComponent("favorites.json"),
+            in: root
+        )
 
         var importedHistory: [ClipboardItem] = []
         var importedFavorites: [ClipboardItem] = []
@@ -316,7 +322,12 @@ enum BackupService {
         )
     }
 
-    private static func decodeItems(at url: URL) throws -> [ClipboardItem] {
+    private static func decodeItems(at url: URL, in root: URL) throws -> [ClipboardItem] {
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        // Reject symlinked metadata files that escape the extracted archive.
+        guard isRegularFile(url), isContained(url, in: root) else {
+            throw BackupError.invalidArchive
+        }
         guard let data = try? Data(contentsOf: url) else { return [] }
         do {
             return try JSONDecoder().decode([ClipboardItem].self, from: data)

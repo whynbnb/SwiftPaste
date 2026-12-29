@@ -51,8 +51,12 @@ final class DiskStorage: @unchecked Sendable {
         try? fileManager.createDirectory(at: rootURL, withIntermediateDirectories: true)
         try? fileManager.createDirectory(at: payloadsDir, withIntermediateDirectories: true)
         try? fileManager.createDirectory(at: favoritesPayloadsDir, withIntermediateDirectories: true)
-        // Drop any drag-export folders left over from a previous run.
+        // Drop temporary files left over from a previous run.
         try? fileManager.removeItem(at: dragExportDir)
+        try? fileManager.removeItem(
+            at: fileManager.temporaryDirectory
+                .appendingPathComponent("SwiftPasteQuickLook", isDirectory: true)
+        )
     }
 
     private var payloadsDir: URL {
@@ -111,7 +115,7 @@ final class DiskStorage: @unchecked Sendable {
                 do {
                     let position = try self.nextTopPosition(db, table: table)
                     try self.insertItemRow(db, item: item, position: position, table: table)
-                    if let textBody {
+                    if item.type == .text, let textBody {
                         try self.upsertText(db, itemID: item.id, body: textBody)
                     }
                     guard self.exec(db, "COMMIT;") else { throw StorageError.sqlite }
@@ -519,7 +523,7 @@ final class DiskStorage: @unchecked Sendable {
             body,
             content='texts',
             content_rowid='doc_id',
-            tokenize='trigram'
+            tokenize='trigram case_sensitive 0 remove_diacritics 1'
         );
         CREATE TRIGGER IF NOT EXISTS texts_ai AFTER INSERT ON texts BEGIN
             INSERT INTO texts_fts(rowid, body) VALUES (new.doc_id, new.body);
@@ -624,7 +628,7 @@ final class DiskStorage: @unchecked Sendable {
         for item in items {
             if item.type == .text,
                let relativePath = item.payloadRelativePath,
-               let body = readableInlineText(relativePath: relativePath) {
+               let inlineText = readableInlineText(relativePath: relativePath) {
                 let inline = ClipboardItem(
                     id: item.id,
                     type: .text,
@@ -640,8 +644,8 @@ final class DiskStorage: @unchecked Sendable {
                     imagePixelHeight: item.imagePixelHeight
                 )
                 converted.append(inline)
-                textBodies.append((item.id, body))
-                inlinedFiles.append(absoluteURL(for: relativePath))
+                textBodies.append((item.id, inlineText.body))
+                inlinedFiles.append(inlineText.url)
             } else {
                 converted.append(item)
             }
@@ -674,10 +678,10 @@ final class DiskStorage: @unchecked Sendable {
     }
 
     /// Reads a legacy text payload file for inline storage when it fits within
-    /// the inline threshold; returns nil so oversized/unreadable files stay on
-    /// disk and keep using the file fallback.
-    private func readableInlineText(relativePath: String) -> String? {
-        let url = absoluteURL(for: relativePath)
+    /// the inline threshold and stays inside the storage root; returns nil so
+    /// oversized/unreadable/unsafe files stay on disk or become invalid entries.
+    private func readableInlineText(relativePath: String) -> (body: String, url: URL)? {
+        guard let url = containedPayloadURL(for: relativePath) else { return nil }
         var isDirectory: ObjCBool = false
         guard fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory),
               !isDirectory.boolValue,
@@ -686,7 +690,7 @@ final class DiskStorage: @unchecked Sendable {
               size <= Int64(Self.maxInlineTextBytes),
               let data = try? Data(contentsOf: url),
               let body = String(data: data, encoding: .utf8) else { return nil }
-        return body
+        return (body, url)
     }
 
     private func migrateLegacySnippets(in db: OpaquePointer) {
@@ -995,9 +999,11 @@ final class DiskStorage: @unchecked Sendable {
 
     /// Copy payload into favorites/ so history trim/delete cannot remove it.
     func copyPayloadToFavorites(from relativePath: String?, id: UUID) -> String? {
-        guard let relativePath else { return nil }
-        let source = absoluteURL(for: relativePath)
-        guard fileManager.fileExists(atPath: source.path) else { return nil }
+        guard let relativePath,
+              let source = containedPayloadURL(for: relativePath) else { return nil }
+        var isDirectory: ObjCBool = false
+        guard fileManager.fileExists(atPath: source.path, isDirectory: &isDirectory),
+              !isDirectory.boolValue else { return nil }
         let ext = source.pathExtension.isEmpty ? "bin" : source.pathExtension
         let name = "\(id.uuidString).\(ext)"
         let dest = favoritesPayloadsDir.appendingPathComponent(name)
@@ -1053,19 +1059,40 @@ final class DiskStorage: @unchecked Sendable {
         }
     }
 
-    func absoluteURL(for relativePath: String) -> URL {
-        rootURL.appendingPathComponent(relativePath)
+    /// Resolves an existing payload file only when it stays inside the storage
+    /// root (rejecting traversal and symlinked escapes).
+    func existingPayloadURL(relativePath: String?) -> URL? {
+        guard let url = containedPayloadURL(for: relativePath),
+              fileManager.fileExists(atPath: url.path) else { return nil }
+        return url
+    }
+
+    /// Returns a path only when it is a safe relative path resolving inside the
+    /// storage root (used for reading/removing payload files).
+    private func containedPayloadURL(for relativePath: String?) -> URL? {
+        guard let relativePath else { return nil }
+        guard !relativePath.isEmpty, !relativePath.hasPrefix("/") else { return nil }
+        let components = relativePath.split(separator: "/", omittingEmptySubsequences: false)
+        guard !components.isEmpty,
+              !components.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) else {
+            return nil
+        }
+        let url = rootURL.appendingPathComponent(relativePath)
+        let rootPath = rootURL.standardizedFileURL.resolvingSymlinksInPath().path
+        let targetPath = url.standardizedFileURL.resolvingSymlinksInPath().path
+        guard targetPath.hasPrefix(rootPath + "/") else { return nil }
+        return url
     }
 
     func readText(relativePath: String) -> String? {
-        let url = absoluteURL(for: relativePath)
+        guard let url = containedPayloadURL(for: relativePath) else { return nil }
         return try? String(contentsOf: url, encoding: .utf8)
     }
 
     /// Reads only the leading part of a text payload (bounded RAM for huge clips).
     /// UTF-8 is at most 4 bytes per scalar, so cap the read accordingly.
     func readTextPrefix(relativePath: String, maxChars: Int) -> String? {
-        let url = absoluteURL(for: relativePath)
+        guard let url = containedPayloadURL(for: relativePath) else { return nil }
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
         let maxBytes = max(1, maxChars) * 4 + 8
@@ -1075,7 +1102,7 @@ final class DiskStorage: @unchecked Sendable {
 
     /// Downsample via ImageIO — reliable for TIFF/PNG from pasteboard; keeps RAM low.
     func readDownsampledImage(relativePath: String, maxPixel: CGFloat) -> NSImage? {
-        let url = absoluteURL(for: relativePath)
+        guard let url = containedPayloadURL(for: relativePath) else { return nil }
         guard fileManager.fileExists(atPath: url.path) else { return nil }
 
         let maxPx = max(maxPixel, 1)
@@ -1101,12 +1128,13 @@ final class DiskStorage: @unchecked Sendable {
     }
 
     func readData(relativePath: String) -> Data? {
-        try? Data(contentsOf: absoluteURL(for: relativePath))
+        guard let url = containedPayloadURL(for: relativePath) else { return nil }
+        return try? Data(contentsOf: url)
     }
 
     func payloadExists(relativePath: String?) -> Bool {
-        guard let relativePath else { return false }
-        return fileManager.fileExists(atPath: absoluteURL(for: relativePath).path)
+        guard let url = containedPayloadURL(for: relativePath) else { return false }
+        return fileManager.fileExists(atPath: url.path)
     }
 
     /// Existence check for arbitrary absolute paths referenced by file clips.
@@ -1115,16 +1143,14 @@ final class DiskStorage: @unchecked Sendable {
     }
 
     func payloadByteSize(relativePath: String?) -> Int64? {
-        guard let relativePath else { return nil }
-        let url = absoluteURL(for: relativePath)
+        guard let url = containedPayloadURL(for: relativePath) else { return nil }
         guard let attrs = try? fileManager.attributesOfItem(atPath: url.path),
               let size = attrs[.size] as? NSNumber else { return nil }
         return size.int64Value
     }
 
     func deletePayload(relativePath: String?) {
-        guard let relativePath else { return }
-        let url = absoluteURL(for: relativePath)
+        guard let url = containedPayloadURL(for: relativePath) else { return }
         try? fileManager.removeItem(at: url)
     }
 

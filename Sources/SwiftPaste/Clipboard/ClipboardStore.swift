@@ -1133,9 +1133,11 @@ final class ClipboardStore: ObservableObject {
     /// Runs on-demand OCR for an image clip. The recognition itself happens off
     /// the main actor; nothing is retained afterwards.
     func recognizeText(in item: ClipboardItem) async -> String? {
-        guard item.type == .image, let rel = item.payloadRelativePath else { return nil }
-        guard storage.payloadExists(relativePath: rel) else { return nil }
-        return await ImageTextRecognizer.text(fromImageAt: storage.absoluteURL(for: rel))
+        guard item.type == .image,
+              let url = storage.existingPayloadURL(relativePath: item.payloadRelativePath) else {
+            return nil
+        }
+        return await ImageTextRecognizer.text(fromImageAt: url)
     }
 
     /// Runs on-demand OCR and, when it finds text, adds it as the newest entry

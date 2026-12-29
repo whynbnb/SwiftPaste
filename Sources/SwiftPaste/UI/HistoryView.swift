@@ -65,9 +65,8 @@ func suggestedTextFileName(for item: ClipboardItem) -> String {
 
 /// On-disk payload URL for an image clip, if it still exists.
 func imageExportURL(for item: ClipboardItem) -> URL? {
-    guard item.type == .image, let rel = item.payloadRelativePath else { return nil }
-    let url = DiskStorage.shared.absoluteURL(for: rel)
-    return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    guard item.type == .image else { return nil }
+    return DiskStorage.shared.existingPayloadURL(relativePath: item.payloadRelativePath)
 }
 
 /// Newline-joined full paths for a file clip.
@@ -1641,16 +1640,13 @@ struct HistoryRow: View {
             }
             return NSItemProvider(object: text as NSString)
         case .image:
-            if let rel = item.payloadRelativePath {
-                let url = DiskStorage.shared.absoluteURL(for: rel)
-                if FileManager.default.fileExists(atPath: url.path),
-                   let provider = NSItemProvider(contentsOf: url) {
-                    // Finder derives the dropped name from `suggestedName`; without
-                    // it, disk images and other types get a generic UTI name.
-                    let ext = url.pathExtension.isEmpty ? "png" : url.pathExtension
-                    provider.suggestedName = "Image.\(ext)"
-                    return provider
-                }
+            if let url = DiskStorage.shared.existingPayloadURL(relativePath: item.payloadRelativePath),
+               let provider = NSItemProvider(contentsOf: url) {
+                // Finder derives the dropped name from `suggestedName`; without
+                // it, disk images and other types get a generic UTI name.
+                let ext = url.pathExtension.isEmpty ? "png" : url.pathExtension
+                provider.suggestedName = "Image.\(ext)"
+                return provider
             }
             return NSItemProvider()
         case .file:

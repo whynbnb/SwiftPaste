@@ -44,9 +44,7 @@ enum QuickLookContent {
     }
 
     private static func payloadURL(for item: ClipboardItem) -> URL? {
-        guard let rel = item.payloadRelativePath else { return nil }
-        let url = DiskStorage.shared.absoluteURL(for: rel)
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        DiskStorage.shared.existingPayloadURL(relativePath: item.payloadRelativePath)
     }
 
     /// Quick Look needs a file URL. Inline text from SQLite is materialized into
