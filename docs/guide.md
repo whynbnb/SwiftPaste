@@ -102,9 +102,9 @@ and build details. For a quick overview, see the [README](../README.md).
 - **Backup and restore** — export history, favorites, and snippets as a zip from
   Settings (history/favorites optionally limited to a rolling last 30/90 days,
   rolling last year, or a custom date range), then merge that backup on another
-  Mac. Import merges by content hash and skips duplicates and invalid items.
-  Backups include history, favorites, snippets, and their payloads; settings are
-  not included.
+  Mac. Import shows a preview of what will be added and skipped before merging
+  by content hash. Backups include history, favorites, snippets, and their
+  payloads; settings are not included.
 - **Pause / resume recording** at any time; pause for 5 / 15 / 60 minutes and it
   resumes automatically. Timed pauses persist across relaunch. The menu bar icon
   shows a slash while paused.

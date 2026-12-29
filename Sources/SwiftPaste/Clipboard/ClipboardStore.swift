@@ -235,6 +235,41 @@ final class ClipboardStore: ObservableObject {
         return (inline, body)
     }
 
+    struct BackupImportPreview: Sendable {
+        let historyCount: Int
+        let favoriteCount: Int
+        let skippedCount: Int
+    }
+
+    /// Counts what an import would add before the user confirms it. Payload
+    /// existence and the item limit are validated later during apply.
+    func previewImportedBackup(_ backup: BackupService.ImportedBackup) -> BackupImportPreview {
+        var seenHistory = knownHashes
+        var historyCount = 0
+        var seenFavorites = favoriteHashes
+        var favoriteCount = 0
+        var skipped = backup.invalidCount
+        for item in backup.history {
+            if seenHistory.insert(item.contentHash).inserted {
+                historyCount += 1
+            } else {
+                skipped += 1
+            }
+        }
+        for item in backup.favorites {
+            if seenFavorites.insert(item.contentHash).inserted {
+                favoriteCount += 1
+            } else {
+                skipped += 1
+            }
+        }
+        return BackupImportPreview(
+            historyCount: historyCount,
+            favoriteCount: favoriteCount,
+            skippedCount: skipped
+        )
+    }
+
     /// Merges an imported backup into the current data without deleting
     /// anything. Duplicate content is skipped and its freshly copied payload
     /// is removed. History stays capped by the current item limit unless it is

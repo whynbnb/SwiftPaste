@@ -5,6 +5,15 @@ import UniformTypeIdentifiers
 /// Shared backup operation state so navigating away from Settings (or
 /// reopening the panel) can't hide an in-flight export/import or start a
 /// second one concurrently.
+struct PendingBackupImport: Identifiable {
+    let id = UUID()
+    let backup: BackupService.ImportedBackup
+    let historyCount: Int
+    let favoriteCount: Int
+    let snippetCount: Int
+    let skippedCount: Int
+}
+
 @MainActor
 final class BackupCoordinator: ObservableObject {
     static let shared = BackupCoordinator()
@@ -15,6 +24,7 @@ final class BackupCoordinator: ObservableObject {
     }
 
     @Published var operation: Operation?
+    @Published var pendingImport: PendingBackupImport?
     @Published var notice: String?
     @Published var error: String?
 
@@ -143,6 +153,29 @@ struct SettingsView: View {
             }
         } message: {
             Text(L10n.t("settings.clear_favorites_confirm_message"))
+        }
+        .alert(
+            L10n.t("backup.import_confirm_title"),
+            isPresented: Binding(
+                get: { backup.pendingImport != nil },
+                set: { if !$0, backup.pendingImport != nil { cancelPendingImport() } }
+            ),
+            presenting: backup.pendingImport
+        ) { pending in
+            Button(L10n.t("action.cancel"), role: .cancel) {
+                cancelPendingImport()
+            }
+            Button(L10n.t("action.import")) {
+                confirmPendingImport(pending)
+            }
+        } message: { pending in
+            Text(L10n.format(
+                "backup.import_confirm_message",
+                pending.historyCount,
+                pending.favoriteCount,
+                pending.snippetCount,
+                pending.skippedCount
+            ))
         }
         .alert(
             L10n.t("backup.failed"),
@@ -928,6 +961,7 @@ struct SettingsView: View {
                     ),
                 actionTitle: L10n.t("action.export"),
                 disabled: backup.operation != nil
+                    || backup.pendingImport != nil
                     || maintenance.isCompacting
                     || (backupFilteredCounts.history == 0
                         && backupFilteredCounts.favorites == 0
@@ -948,7 +982,9 @@ struct SettingsView: View {
                     ? L10n.t("backup.importing")
                     : L10n.t("backup.import_subtitle"),
                 actionTitle: L10n.t("action.import"),
-                disabled: backup.operation != nil || maintenance.isCompacting
+                disabled: backup.operation != nil
+                    || backup.pendingImport != nil
+                    || maintenance.isCompacting
             ) {
                 beginImportBackup()
             }
@@ -1130,7 +1166,9 @@ struct SettingsView: View {
     }
 
     private func beginImportBackup() {
-        guard backup.operation == nil, !maintenance.isCompacting else { return }
+        guard backup.operation == nil,
+              backup.pendingImport == nil,
+              !maintenance.isCompacting else { return }
         let panel = NSOpenPanel()
         panel.title = L10n.t("backup.import")
         panel.prompt = L10n.t("action.import")
@@ -1150,18 +1188,40 @@ struct SettingsView: View {
                 let imported = try await Task.detached(priority: .userInitiated) {
                     try BackupService.readBackup(from: url)
                 }.value
-                let result = store.applyImportedBackup(imported)
-                let snippetResult = snippets.merge(imported: imported.snippets)
-                backup.notice = L10n.format(
-                    "backup.import_done",
-                    result.historyCount,
-                    result.favoriteCount,
-                    snippetResult.added + snippetResult.updated,
-                    result.skippedCount + snippetResult.skipped
+                let preview = store.previewImportedBackup(imported)
+                let snippetPreview = snippets.previewMerge(imported: imported.snippets)
+                backup.pendingImport = PendingBackupImport(
+                    backup: imported,
+                    historyCount: preview.historyCount,
+                    favoriteCount: preview.favoriteCount,
+                    snippetCount: snippetPreview.added + snippetPreview.updated,
+                    skippedCount: preview.skippedCount + snippetPreview.skipped
                 )
             } catch {
                 backup.error = error.localizedDescription
             }
+        }
+    }
+
+    private func confirmPendingImport(_ pending: PendingBackupImport) {
+        backup.pendingImport = nil
+        let result = store.applyImportedBackup(pending.backup)
+        let snippetResult = snippets.merge(imported: pending.backup.snippets)
+        backup.notice = L10n.format(
+            "backup.import_done",
+            result.historyCount,
+            result.favoriteCount,
+            snippetResult.added + snippetResult.updated,
+            result.skippedCount + snippetResult.skipped
+        )
+    }
+
+    private func cancelPendingImport() {
+        guard let pending = backup.pendingImport else { return }
+        backup.pendingImport = nil
+        let imported = pending.backup
+        Task.detached(priority: .utility) {
+            BackupService.discardImportedPayloads(imported)
         }
     }
 

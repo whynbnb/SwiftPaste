@@ -111,56 +111,89 @@ final class SnippetStore: ObservableObject {
         let skipped: Int
     }
 
+    private struct MergePlan {
+        var updated: [(index: Int, snippet: Snippet)] = []
+        var added: [Snippet] = []
+        var skipped = 0
+    }
+
     /// Merges snippets from a backup. Matching IDs keep the newer edit;
     /// identical title+content is skipped; new snippets go on top.
     @discardableResult
     func merge(imported: [Snippet]) -> MergeResult {
-        guard !imported.isEmpty else { return MergeResult(added: 0, updated: 0, skipped: 0) }
+        let plan = planMerge(imported)
+        for change in plan.updated {
+            snippets[change.index] = change.snippet
+        }
+        if !plan.added.isEmpty {
+            snippets.insert(contentsOf: plan.added, at: 0)
+        }
+        if !plan.added.isEmpty || !plan.updated.isEmpty {
+            persist()
+        }
+        return MergeResult(
+            added: plan.added.count,
+            updated: plan.updated.count,
+            skipped: plan.skipped
+        )
+    }
+
+    /// Non-mutating version used for the pre-import confirmation.
+    func previewMerge(imported: [Snippet]) -> MergeResult {
+        let plan = planMerge(imported)
+        return MergeResult(
+            added: plan.added.count,
+            updated: plan.updated.count,
+            skipped: plan.skipped
+        )
+    }
+
+    private func planMerge(_ imported: [Snippet]) -> MergePlan {
+        guard !imported.isEmpty else { return MergePlan() }
+        var plan = MergePlan()
         var indexByID: [UUID: Int] = [:]
         for (index, snippet) in snippets.enumerated() {
             indexByID[snippet.id] = index
         }
         var contentKeys = Set(snippets.map(Self.contentKey))
-        var newSnippets: [Snippet] = []
-        var updated = 0
-        var skipped = 0
+        var pendingIndexByID: [UUID: Int] = [:]
         for var snippet in imported {
             guard !snippet.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                skipped += 1
+                plan.skipped += 1
                 continue
             }
             snippet.title = snippet.title.trimmingCharacters(in: .whitespacesAndNewlines)
             if let index = indexByID[snippet.id] {
-                // index >= snippets.count means an earlier copy in this archive.
-                if index < snippets.count {
-                    if snippet.updatedAt > snippets[index].updatedAt {
-                        contentKeys.remove(Self.contentKey(snippets[index]))
-                        snippets[index] = snippet
-                        contentKeys.insert(Self.contentKey(snippet))
-                        updated += 1
-                    } else {
-                        skipped += 1
-                    }
+                if snippet.updatedAt > snippets[index].updatedAt {
+                    contentKeys.remove(Self.contentKey(snippets[index]))
+                    plan.updated.append((index, snippet))
+                    contentKeys.insert(Self.contentKey(snippet))
                 } else {
-                    skipped += 1
+                    plan.skipped += 1
+                }
+                continue
+            }
+            if let pendingIndex = pendingIndexByID[snippet.id] {
+                // Duplicate IDs inside the archive: keep the newer copy.
+                let previous = plan.added[pendingIndex]
+                if snippet.updatedAt > previous.updatedAt {
+                    contentKeys.remove(Self.contentKey(previous))
+                    plan.added[pendingIndex] = snippet
+                    contentKeys.insert(Self.contentKey(snippet))
+                } else {
+                    plan.skipped += 1
                 }
                 continue
             }
             let key = Self.contentKey(snippet)
             guard contentKeys.insert(key).inserted else {
-                skipped += 1
+                plan.skipped += 1
                 continue
             }
-            indexByID[snippet.id] = snippets.count + newSnippets.count
-            newSnippets.append(snippet)
+            pendingIndexByID[snippet.id] = plan.added.count
+            plan.added.append(snippet)
         }
-        if !newSnippets.isEmpty {
-            snippets.insert(contentsOf: newSnippets, at: 0)
-        }
-        if !newSnippets.isEmpty || updated > 0 {
-            persist()
-        }
-        return MergeResult(added: newSnippets.count, updated: updated, skipped: skipped)
+        return plan
     }
 
     private static func contentKey(_ snippet: Snippet) -> String {

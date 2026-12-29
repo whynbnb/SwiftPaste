@@ -95,6 +95,17 @@ enum BackupService {
         let skippedCount: Int
     }
 
+    /// Removes payload files copied while reading an import that the user
+    /// cancelled before merging.
+    static func discardImportedPayloads(_ imported: ImportedBackup) {
+        for item in imported.history {
+            DiskStorage.shared.deletePayload(relativePath: item.payloadRelativePath)
+        }
+        for item in imported.favorites {
+            DiskStorage.shared.deletePayload(relativePath: item.payloadRelativePath)
+        }
+    }
+
     /// A default file name such as `SwiftPaste-Backup-2026-11-21.zip`.
     static func suggestedFileName() -> String {
         let formatter = DateFormatter()
