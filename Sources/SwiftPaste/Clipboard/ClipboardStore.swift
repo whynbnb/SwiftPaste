@@ -417,21 +417,10 @@ final class ClipboardStore: ObservableObject {
         sourceBundleID: String?
     ) {
         if let existing = items.first(where: { $0.contentHash == draft.contentHash }) {
-            // A real re-copy bumps the known entry to the top with a fresh time;
-            // forced refreshes (launch, our own paste) leave the order alone.
-            if !force, let index = items.firstIndex(where: { $0.id == existing.id }) {
-                var bumped = items[index]
-                bumped.createdAt = Date()
-                // A fresh copy refreshes where the content came from.
-                if let sourceBundleID { bumped.sourceBundleID = sourceBundleID }
-                if index != 0 {
-                    items.remove(at: index)
-                    items.insert(bumped, at: 0)
-                } else {
-                    items[0] = bumped
-                }
-                storage.saveIndex(items)
-                currentClipboard = bumped
+            // A real re-copy can bump the known entry to the top with a fresh
+            // time; forced refreshes (launch, our own paste) leave order alone.
+            if !force {
+                currentClipboard = touchExisting(existing, sourceBundleID: sourceBundleID)
             } else {
                 currentClipboard = existing
             }
@@ -480,6 +469,33 @@ final class ClipboardStore: ObservableObject {
             storage.deletePayload(relativePath: path)
             ephemeralCurrentPath = nil
         }
+    }
+
+    /// Refreshes an existing history entry after its content is copied again.
+    /// Moves it to the top with a fresh time when the preference is enabled;
+    /// otherwise keeps its position and original time.
+    private func touchExisting(_ item: ClipboardItem, sourceBundleID: String? = nil) -> ClipboardItem {
+        guard let index = items.firstIndex(where: { $0.id == item.id }) else { return item }
+        var updated = items[index]
+        var needsSave = false
+        if let sourceBundleID, updated.sourceBundleID != sourceBundleID {
+            updated.sourceBundleID = sourceBundleID
+            needsSave = true
+        }
+        if AppSettings.promoteOnCopy {
+            updated.createdAt = Date()
+            if index != 0 {
+                items.remove(at: index)
+                items.insert(updated, at: 0)
+            } else {
+                items[index] = updated
+            }
+            needsSave = true
+        } else if needsSave {
+            items[index] = updated
+        }
+        if needsSave { storage.saveIndex(items) }
+        return updated
     }
 
     @discardableResult
@@ -1022,17 +1038,9 @@ final class ClipboardStore: ObservableObject {
         let hash = DiskStorage.hashString(text)
 
         if let existing = items.first(where: { $0.contentHash == hash }) {
-            var bumped = existing
-            bumped.createdAt = Date()
-            if items.first?.id == existing.id {
-                items[0] = bumped
-            } else {
-                items.removeAll { $0.id == existing.id }
-                items.insert(bumped, at: 0)
-            }
-            storage.saveIndex(items)
-            paste(bumped)
-            return bumped
+            let updated = touchExisting(existing)
+            paste(updated)
+            return updated
         }
 
         let draft = Draft(

@@ -267,6 +267,14 @@ struct SettingsView: View {
             Divider().opacity(0.4)
 
             toggleRow(
+                L10n.t("settings.promote_on_copy"),
+                help: L10n.t("settings.promote_on_copy_help"),
+                isOn: $prefs.promoteOnCopy
+            )
+
+            Divider().opacity(0.4)
+
+            toggleRow(
                 L10n.t("settings.favorites_enabled"),
                 help: L10n.t("settings.favorites_enabled_help"),
                 isOn: $prefs.favoritesEnabled

@@ -70,6 +70,7 @@ enum AppSettings {
         static let hotkeyEnabled = "hotkeyEnabled"
         static let favoritesEnabled = "favoritesEnabled"
         static let hoverPreviewEnabled = "hoverPreviewEnabled"
+        static let promoteOnCopy = "promoteOnCopy"
         static let maxItems = "maxItems"
         static let language = "appLanguage"
         static let theme = "appTheme"
@@ -133,6 +134,15 @@ enum AppSettings {
             return defaults.bool(forKey: Key.hoverPreviewEnabled)
         }
         set { defaults.set(newValue, forKey: Key.hoverPreviewEnabled) }
+    }
+
+    /// Move an existing history entry to the top when its content is copied again.
+    static var promoteOnCopy: Bool {
+        get {
+            if defaults.object(forKey: Key.promoteOnCopy) == nil { return true }
+            return defaults.bool(forKey: Key.promoteOnCopy)
+        }
+        set { defaults.set(newValue, forKey: Key.promoteOnCopy) }
     }
 
     static var maxItems: Int {

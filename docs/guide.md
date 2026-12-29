@@ -58,7 +58,7 @@ and build details. For a quick overview, see the [README](../README.md).
 
 - **Click to copy** — clicking an entry writes it back to the system clipboard
   and closes the panel, ready to paste. Re-copying an existing item bumps it back
-  to the top.
+  to the top (can be turned off in Settings).
 - **Quick actions** — from an entry's menu or the hover preview: open links or
   files, reveal files in Finder, copy a file's path or name, open images in
   Preview, export text as `.txt`, and export images.
