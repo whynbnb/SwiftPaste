@@ -118,6 +118,9 @@ and build details. For a quick overview, see the [README](../README.md).
 - **Pause / resume recording** at any time; pause for 5 / 15 / 60 minutes and it
   resumes automatically. Timed pauses persist across relaunch. The menu bar icon
   shows a slash while paused.
+- **Panel lock** (optional) — require Touch ID or the Mac password before the
+  panel opens; if system authentication is unavailable the panel still opens so
+  you are never locked out. Off by default.
 - **Privacy filters** (optional) — ignore pasteboard content marked
   transient/concealed (off by default), never record copies from excluded apps
   (empty by default; SwiftPaste itself is always excluded), and optionally clear

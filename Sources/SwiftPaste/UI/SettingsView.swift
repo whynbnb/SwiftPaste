@@ -605,6 +605,14 @@ struct SettingsView: View {
     private var privacySection: some View {
         SettingsCard(title: L10n.t("settings.privacy")) {
             toggleRow(
+                L10n.t("settings.lock_panel"),
+                help: L10n.t("settings.lock_panel_help"),
+                isOn: $prefs.lockPanel
+            )
+
+            Divider().opacity(0.4)
+
+            toggleRow(
                 L10n.t("settings.ignore_concealed"),
                 help: L10n.t("settings.ignore_concealed_help"),
                 isOn: $prefs.ignoreConcealed

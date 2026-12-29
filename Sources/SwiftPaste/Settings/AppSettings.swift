@@ -95,6 +95,7 @@ enum AppSettings {
         static let ignoreConcealed = "ignoreConcealed"
         static let clearClipboardOnSleep = "clearClipboardOnSleep"
         static let clearClipboardOnQuit = "clearClipboardOnQuit"
+        static let lockPanel = "lockPanel"
         static let blacklistedApps = "blacklistedApps"
         static let recordSourceApp = "recordSourceApp"
         static let searchEnabled = "searchEnabled"
@@ -348,6 +349,12 @@ enum AppSettings {
     static var clearClipboardOnQuit: Bool {
         get { defaults.bool(forKey: Key.clearClipboardOnQuit) }
         set { defaults.set(newValue, forKey: Key.clearClipboardOnQuit) }
+    }
+
+    /// Ask for Touch ID or the Mac password before showing the panel.
+    static var lockPanel: Bool {
+        get { defaults.bool(forKey: Key.lockPanel) }
+        set { defaults.set(newValue, forKey: Key.lockPanel) }
     }
 
     /// Bundle identifiers whose copies are never recorded.

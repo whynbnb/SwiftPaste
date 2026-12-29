@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import Combine
+import LocalAuthentication
 
 @MainActor
 final class MenuBarController: NSObject, NSWindowDelegate {
@@ -31,6 +32,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     private var recordingCancellable: AnyCancellable?
     private var hoverPreviewCancellable: AnyCancellable?
     private var localizationCancellable: AnyCancellable?
+    private var isAuthenticating = false
 
     /// Diagnostics routed to the optional file logger.
     private func trace(_ message: String) {
@@ -202,6 +204,43 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     }
 
     func showPanel(anchor: PanelAnchor = .statusItem, preserveRoute: Bool = false) {
+        if AppSettings.lockPanel, panel?.isVisible != true {
+            guard !isAuthenticating else { return }
+            rememberFrontmostApp()
+            authenticateToOpen { [weak self] in
+                self?.presentPanel(anchor: anchor, preserveRoute: preserveRoute, rememberFront: false)
+            }
+            return
+        }
+        presentPanel(anchor: anchor, preserveRoute: preserveRoute, rememberFront: true)
+    }
+
+    private func authenticateToOpen(_ completion: @escaping @MainActor () -> Void) {
+        isAuthenticating = true
+        let context = LAContext()
+        let policy = LAPolicy.deviceOwnerAuthentication
+        var error: NSError?
+        guard context.canEvaluatePolicy(policy, error: &error) else {
+            // Never lock the user out if authentication is unavailable.
+            isAuthenticating = false
+            AppLog.shared.log("panel lock unavailable: \(error?.localizedDescription ?? "unknown")")
+            completion()
+            return
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        context.evaluatePolicy(policy, localizedReason: L10n.t("lock.reason")) { [weak self] success, error in
+            Task { @MainActor in
+                self?.isAuthenticating = false
+                guard success else {
+                    AppLog.shared.log("panel unlock cancelled: \(error?.localizedDescription ?? "cancelled")")
+                    return
+                }
+                completion()
+            }
+        }
+    }
+
+    private func presentPanel(anchor: PanelAnchor, preserveRoute: Bool, rememberFront: Bool) {
         if !preserveRoute {
             // The hotkey and status-item toggles always return to history, so
             // closing the panel while in Settings/Snippets doesn't strand the
@@ -209,7 +248,9 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             router.route = .main
         }
         // Remember who had focus so we can give it back when the panel closes.
-        rememberFrontmostApp()
+        if rememberFront {
+            rememberFrontmostApp()
+        }
         let panel = ensurePanel()
         router.presentationCount &+= 1
         switch anchor {
