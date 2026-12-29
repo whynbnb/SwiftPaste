@@ -76,6 +76,8 @@ final class ClipboardStore: ObservableObject {
     private var maintenanceTask: Task<Void, Never>?
     /// Workspace notifications for optional sleep/lock clipboard clearing.
     private var systemObservers: [NSObjectProtocol] = []
+    /// Monotonic token so an older storage scan can't overwrite a newer one.
+    private var storageLimitCheckGeneration: UInt = 0
     /// Monotonic token used to discard captures that finish after a newer
     /// change or a forced refresh.
     private var captureGeneration: UInt = 0
@@ -133,10 +135,14 @@ final class ClipboardStore: ObservableObject {
         maintenanceTask?.cancel()
         maintenanceTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(3600))
-                guard !Task.isCancelled else { return }
-                self?.runAutomaticCleanup()
-                await self?.enforceStorageLimitIfNeeded()
+                do {
+                    try await Task.sleep(for: .seconds(3600))
+                } catch {
+                    return
+                }
+                guard let self, !Task.isCancelled else { return }
+                self.runAutomaticCleanup()
+                await self.enforceStorageLimitIfNeeded()
             }
         }
     }
@@ -708,6 +714,7 @@ final class ClipboardStore: ObservableObject {
             items[index] = updated
         }
         if promote || sourceChanged {
+            if sourceChanged { historyRevision &+= 1 }
             storage.touchItem(updated, promote: promote, in: .history)
         }
         return updated
@@ -844,6 +851,8 @@ final class ClipboardStore: ObservableObject {
     /// Reads storage usage on a background thread and updates the panel warning
     /// state, returning the plan even when no history item can be removed.
     private func storageLimitSnapshot() async -> StorageLimitPlanResult? {
+        storageLimitCheckGeneration &+= 1
+        let generation = storageLimitCheckGeneration
         let limitMB = AppSettings.storageLimitMB
         guard limitMB > 0 else {
             applyStorageLimitState(exceeded: false, overBytes: 0)
@@ -855,8 +864,11 @@ final class ClipboardStore: ObservableObject {
         let plan = await Task.detached(priority: .utility) {
             storage.planStorageLimitCleanup(items: itemsSnapshot, limitBytes: limitBytes)
         }.value
+        guard AppSettings.storageLimitMB == limitMB else { return nil }
         lastStorageLimitCheck = Date()
-        applyStorageLimitState(plan)
+        if generation == storageLimitCheckGeneration {
+            applyStorageLimitState(plan)
+        }
         return plan
     }
 
@@ -864,6 +876,7 @@ final class ClipboardStore: ObservableObject {
     /// panel open (throttled) and after storage-limit cleanup + compaction.
     func refreshStorageLimitStatusIfNeeded(force: Bool = false) {
         guard AppSettings.storageLimitMB > 0 else {
+            storageLimitCheckGeneration &+= 1
             applyStorageLimitState(exceeded: false, overBytes: 0)
             return
         }
@@ -1357,6 +1370,17 @@ final class ClipboardStore: ObservableObject {
             cancelScheduledClipboardClear()
             NSPasteboard.general.clearContents()
         }
+        maintenanceTask?.cancel()
+        maintenanceTask = nil
+        pauseResumeTask?.cancel()
+        pauseResumeTask = nil
+        clipboardClearTask?.cancel()
+        clipboardClearTask = nil
+        for token in systemObservers {
+            NSWorkspace.shared.notificationCenter.removeObserver(token)
+        }
+        systemObservers.removeAll()
+        storageLimitCheckGeneration &+= 1
         clearEphemeralCurrent()
         storage.flushWrites()
     }

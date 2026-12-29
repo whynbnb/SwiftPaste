@@ -467,4 +467,32 @@ final class CoreTests: XCTestCase {
         storage.flushWrites()
         XCTAssertEqual(storage.loadSnippets().count, 3)
     }
+
+    @MainActor
+    func testSnippetMergeDuplicateIDsKeepsNewestForExistingSnippet() {
+        let root = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storage = DiskStorage(rootURL: root)
+        let store = SnippetStore(storage: storage)
+        store.bootstrap()
+        let original = store.add(title: "Original", content: "body")!
+        let older = Snippet(
+            id: original.id,
+            title: "Older",
+            content: "older body",
+            createdAt: original.createdAt,
+            updatedAt: original.updatedAt.addingTimeInterval(10)
+        )
+        let newer = Snippet(
+            id: original.id,
+            title: "Newer",
+            content: "newer body",
+            createdAt: original.createdAt,
+            updatedAt: original.updatedAt.addingTimeInterval(20)
+        )
+        let result = store.merge(imported: [newer, older])
+        XCTAssertEqual(result.updated, 1)
+        XCTAssertEqual(result.skipped, 1)
+        XCTAssertEqual(store.snippets.first { $0.id == original.id }?.title, "Newer")
+    }
 }

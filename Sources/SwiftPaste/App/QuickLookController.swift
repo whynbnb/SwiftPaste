@@ -136,9 +136,12 @@ final class QuickLookController: NSWindowController,
         // has ordered out in case Quick Look queries its data source.
         isPresenting = false
         if QLPreviewPanel.sharedPreviewPanelExists(),
-           let panel = QLPreviewPanel.shared(),
-           panel.isVisible {
-            panel.orderOut(nil)
+           let panel = QLPreviewPanel.shared() {
+            if panel.isVisible {
+                panel.orderOut(nil)
+            }
+            if panel.dataSource === self { panel.dataSource = nil }
+            if panel.delegate === self { panel.delegate = nil }
         }
         previewItems = []
         if wasPresenting {

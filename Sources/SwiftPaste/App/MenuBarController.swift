@@ -277,6 +277,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     func hidePanel(restoreFocus: Bool = false) {
         closeDetailPopover()
         store.releaseImageCaches()
+        NSCursor.arrow.set()
         // Ensure an in-progress shortcut recording can't leave key handling off.
         router.keyboardNavigationEnabled = true
         guard panel?.isVisible == true else {

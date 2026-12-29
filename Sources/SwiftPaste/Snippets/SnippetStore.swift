@@ -199,6 +199,7 @@ final class SnippetStore: ObservableObject {
         }
         var contentKeys = Set(snippets.map(Self.contentKey))
         var pendingIndexByID: [UUID: Int] = [:]
+        var updatedByIndex: [Int: Snippet] = [:]
         for var snippet in imported {
             guard !snippet.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 plan.skipped += 1
@@ -206,9 +207,10 @@ final class SnippetStore: ObservableObject {
             }
             snippet.title = snippet.title.trimmingCharacters(in: .whitespacesAndNewlines)
             if let index = indexByID[snippet.id] {
-                if snippet.updatedAt > snippets[index].updatedAt {
-                    contentKeys.remove(Self.contentKey(snippets[index]))
-                    plan.updated.append((index, snippet))
+                let current = updatedByIndex[index] ?? snippets[index]
+                if snippet.updatedAt > current.updatedAt {
+                    contentKeys.remove(Self.contentKey(current))
+                    updatedByIndex[index] = snippet
                     contentKeys.insert(Self.contentKey(snippet))
                 } else {
                     plan.skipped += 1
@@ -235,6 +237,9 @@ final class SnippetStore: ObservableObject {
             pendingIndexByID[snippet.id] = plan.added.count
             plan.added.append(snippet)
         }
+        plan.updated = updatedByIndex
+            .sorted { $0.key < $1.key }
+            .map { (index: $0.key, snippet: $0.value) }
         return plan
     }
 

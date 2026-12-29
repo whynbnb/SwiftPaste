@@ -14,6 +14,7 @@ final class BackupScheduler: ObservableObject {
     @Published private(set) var lastBackupDate: Date?
 
     private var task: Task<Void, Never>?
+    private var isRunning = false
     private let checkInterval: TimeInterval = 3600
     private let minBackupInterval: TimeInterval = 24 * 3600
 
@@ -27,7 +28,12 @@ final class BackupScheduler: ObservableObject {
         task = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.runIfDue()
-                try? await Task.sleep(for: .seconds(interval))
+                guard self != nil else { return }
+                do {
+                    try await Task.sleep(for: .seconds(interval))
+                } catch {
+                    return
+                }
             }
         }
     }
@@ -36,6 +42,9 @@ final class BackupScheduler: ObservableObject {
     /// passed since the last attempt. Attempts are throttled so an unavailable
     /// folder doesn't retry every hour.
     func runIfDue(now: Date = Date()) async {
+        guard !isRunning else { return }
+        isRunning = true
+        defer { isRunning = false }
         guard AppSettings.autoBackupEnabled,
               let directoryPath = AppSettings.autoBackupDirectoryPath,
               !directoryPath.isEmpty else { return }

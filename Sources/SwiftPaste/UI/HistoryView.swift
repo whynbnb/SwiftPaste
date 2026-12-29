@@ -301,6 +301,8 @@ struct HistoryRootView: View {
             // closed from Settings/Snippets and mainContent wasn't mounted.
             if !query.isEmpty { query = "" }
             typeFilter = nil
+            dateFilter = .any
+            sourceAppFilter = nil
             deepSnippets = [:]
             keyboardSelectionID = nil
             hoveredItemID = nil
@@ -1677,10 +1679,12 @@ struct HistoryRow: View {
                 guard !hovering else { return }
                 hovering = true
                 onHover()
-                NSCursor.pointingHand.push()
-            } else if hovering {
-                hovering = false
-                NSCursor.pop()
+                // Set rather than push: the panel can hide while the pointer
+                // is still over a row, and a pushed cursor would stay stuck
+                // on the cursor stack.
+                NSCursor.pointingHand.set()
+            } else {
+                resetHoverState()
             }
         }
         .onDrag { dragProvider() }
@@ -1786,16 +1790,24 @@ struct HistoryRow: View {
         }
         .onChange(of: imageReleaseRevision) { _, _ in
             thumb = nil
+            resetHoverState()
+        }
+        .onChange(of: fileCheckRevision) { _, _ in
+            resetHoverState()
         }
         .onDisappear {
             thumb = nil
             // Rows can be removed (filtering, deletion) while still hovered.
-            // Pop here too, otherwise the pushed cursor leaks onto the stack.
-            if hovering {
-                hovering = false
-                NSCursor.pop()
-            }
+            resetHoverState()
         }
+    }
+
+    /// Clears hover state and restores the cursor without touching the cursor
+    /// stack (the panel can close while the pointer is still over a row).
+    private func resetHoverState() {
+        guard hovering else { return }
+        hovering = false
+        NSCursor.arrow.set()
     }
 
     @ViewBuilder
