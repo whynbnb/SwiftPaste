@@ -82,13 +82,14 @@ SwiftPaste 只把内容写回系统剪切板，不会通过模拟 `⌘V` 自动�
 ~/Library/Application Support/SwiftPaste/
 ```
 
-- `index.json`：历史元数据
-- `favorites.json`：收藏元数据
-- `snippets.json`：固定片段
-- `payloads/`：文字与图片实体
+- `data.sqlite3`：SQLite 数据库，保存历史、收藏与固定片段的元数据
+- `Legacy/`：自动迁移后将旧 JSON 元数据文件移动到此目录
+- `payloads/`：文字与图片实体（继续以独立文件保存，不存入 SQLite）
 - `favorites/`：收藏内容的独立副本
 - `DragExport/`：拖出多文件条目时的临时文件夹（启动时清理）
 - `Logs/SwiftPaste.log`：诊断日志（仅在启用日志时写入）
+
+从旧版本升级后首次启动时，已有的 `index.json`、`favorites.json` 和 `snippets.json` 会自动导入 `data.sqlite3`，随后移动到 `Legacy/`；文字与图片实体仍保存在 `payloads/`。
 
 设置中的备份会将历史、收藏及其文件打包为 zip；不包含固定片段和偏好设置。
 

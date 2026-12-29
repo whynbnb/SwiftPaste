@@ -136,14 +136,17 @@ auto-pastes by synthesizing `⌘V` or modifies other system state.
 ~/Library/Application Support/SwiftPaste/
 ```
 
-- `index.json` — history metadata only
-- `favorites.json` — favorites metadata only
-- `snippets.json` — saved snippets
-- `payloads/` — text and image bodies
+- `data.sqlite3` — SQLite database storing history, favorites, and snippets metadata
+- `Legacy/` — old JSON metadata files moved here after the automatic migration
+- `payloads/` — text and image bodies (kept as individual files, not in SQLite)
 - `favorites/` — standalone copies of favorited payloads
 - `DragExport/` — temporary folders for dragging multi-file clips out (cleared at
   launch)
 - `Logs/SwiftPaste.log` — diagnostic log (only when logging is enabled)
+
+On first launch after upgrading from an older build, existing `index.json`,
+`favorites.json`, and `snippets.json` files are imported into `data.sqlite3` and
+moved to `Legacy/`. Text and image payloads remain in `payloads/`.
 
 Settings backups store history, favorites, and their payloads in a zip; snippets
 and settings are not included.
