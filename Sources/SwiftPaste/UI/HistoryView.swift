@@ -1168,7 +1168,8 @@ struct HistoryRootView: View {
                                     shortcutIndex: index < 9 ? index + 1 : nil,
                                     showsSourceApp: prefs.recordSourceApp,
                                     isCurrentClipboard: store.currentClipboard?.id == item.id,
-                                    fileCheckRevision: router.presentationCount
+                                    fileCheckRevision: router.presentationCount,
+                                    imageReleaseRevision: store.imageReleaseRevision
                                 ) {
                                     requestPaste(item)
                                 } onDelete: {
@@ -1372,6 +1373,8 @@ struct HistoryRow: View {
     var isCurrentClipboard: Bool = false
     /// Re-checks referenced file paths when the panel is reopened.
     var fileCheckRevision: UInt = 0
+    /// Bumped when image caches are released after hiding the panel.
+    var imageReleaseRevision: UInt64 = 0
     var onPaste: () -> Void
     var onDelete: () -> Void
     var onFavorite: () -> Void
@@ -1573,6 +1576,9 @@ struct HistoryRow: View {
                 return
             }
             thumb = store.loadThumbnail(for: item, maxPixel: 64)
+        }
+        .onChange(of: imageReleaseRevision) { _, _ in
+            thumb = nil
         }
         .onDisappear {
             thumb = nil
@@ -1941,6 +1947,10 @@ struct ItemDetailPane: View {
         .id(prefs.localizationRevision)
         .task(id: item.id) {
             await loadDetail()
+        }
+        .onDisappear {
+            previewImage = nil
+            textBody = nil
         }
     }
 
@@ -2321,8 +2331,12 @@ struct ItemDetailPane: View {
                     for: item,
                     maxPixel: PanelMetrics.detailPreviewMaxPixel(displayScale: scale)
                 )
-                previewImage = image
-                if image == nil { loadFailed = true }
+                guard !Task.isCancelled else { return }
+                if image == nil {
+                    loadFailed = true
+                } else {
+                    previewImage = image
+                }
             }
         case .file:
             // File existence checks hit the disk; keep them off the main actor.

@@ -234,6 +234,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     /// so those use the default `false`.
     func hidePanel(restoreFocus: Bool = false) {
         closeDetailPopover()
+        store.releaseImageCaches()
         // Ensure an in-progress shortcut recording can't leave key handling off.
         router.keyboardNavigationEnabled = true
         guard panel?.isVisible == true else {
@@ -391,6 +392,9 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     private func closeDetailPopover() {
         hoverTask?.cancel()
         hoverTask = nil
+        // Detach the hosting controller before closing so its image preview
+        // state can be released immediately instead of with the popover window.
+        detailPopover?.contentViewController = nil
         detailPopover?.performClose(nil)
         detailPopover = nil
         hoveredItemID = nil

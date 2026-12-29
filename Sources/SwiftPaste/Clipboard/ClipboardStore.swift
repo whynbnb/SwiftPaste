@@ -16,6 +16,8 @@ final class ClipboardStore: ObservableObject {
     /// without rebuilding UUID arrays on every render.
     @Published private(set) var historyRevision: UInt64 = 0
     @Published private(set) var favoritesRevision: UInt64 = 0
+    /// Bumped when cached image previews are dropped (e.g. panel hides).
+    @Published private(set) var imageReleaseRevision: UInt64 = 0
     /// Live system pasteboard snapshot (metadata only).
     @Published private(set) var currentClipboard: ClipboardItem?
     /// True when current content already exists in history (not re-recorded).
@@ -1335,6 +1337,13 @@ final class ClipboardStore: ObservableObject {
     func loadHoverPreviewImage(for item: ClipboardItem, maxPixel: CGFloat = 640) -> NSImage? {
         guard item.type == .image, let rel = item.payloadRelativePath else { return nil }
         return storage.readDownsampledImage(relativePath: rel, maxPixel: maxPixel)
+    }
+
+    /// Drops cached thumbnails and asks visible rows to release their images
+    /// when the panel closes, without tearing the panel down.
+    func releaseImageCaches() {
+        thumbnailCache.removeAllObjects()
+        imageReleaseRevision &+= 1
     }
 
     func payloadByteSize(for item: ClipboardItem) -> Int64? {
