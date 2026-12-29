@@ -99,11 +99,12 @@ and build details. For a quick overview, see the [README](../README.md).
   page, reached from the header bookmark and the status menu. Create, edit,
   delete, and click to copy. Copying a snippet uses the normal clipboard path,
   so it is recorded and follows auto-clear.
-- **Backup and restore** — export history and favorites as a zip from Settings
-  (optionally limited to a rolling last 30/90 days, rolling last year, or a
-  custom date range), then merge that backup on another Mac. Import merges by
-  content hash and skips duplicates and invalid items. Backups include history,
-  favorites, and their payloads; snippets and settings are not included.
+- **Backup and restore** — export history, favorites, and snippets as a zip from
+  Settings (history/favorites optionally limited to a rolling last 30/90 days,
+  rolling last year, or a custom date range), then merge that backup on another
+  Mac. Import merges by content hash and skips duplicates and invalid items.
+  Backups include history, favorites, snippets, and their payloads; settings are
+  not included.
 - **Pause / resume recording** at any time; pause for 5 / 15 / 60 minutes and it
   resumes automatically. Timed pauses persist across relaunch. The menu bar icon
   shows a slash while paused.
@@ -173,7 +174,7 @@ import still merges the whole archive by content hash.
 Age cleanup and compaction are separate: cleanup removes rows and payload files,
 while **Compact database** runs FTS5 `optimize`, SQLite `VACUUM`, and a WAL
 checkpoint truncate so the database file itself shrinks. Settings backups store
-history, favorites, and their payloads in a zip; snippets and settings are not
+history, favorites, snippets, and their payloads in a zip; settings are not
 included.
 
 ## Memory strategy

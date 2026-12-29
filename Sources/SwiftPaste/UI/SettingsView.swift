@@ -80,6 +80,7 @@ struct SettingsView: View {
         to: Date()
     ) ?? Date()
     @State private var backupCustomEnd = Date()
+    @ObservedObject private var snippets = SnippetStore.shared
     @ObservedObject private var backup = BackupCoordinator.shared
     @ObservedObject private var maintenance = MaintenanceCoordinator.shared
 
@@ -922,12 +923,15 @@ struct SettingsView: View {
                     : L10n.format(
                         "backup.export_subtitle",
                         backupFilteredCounts.history,
-                        backupFilteredCounts.favorites
+                        backupFilteredCounts.favorites,
+                        snippets.snippets.count
                     ),
                 actionTitle: L10n.t("action.export"),
                 disabled: backup.operation != nil
                     || maintenance.isCompacting
-                    || (backupFilteredCounts.history == 0 && backupFilteredCounts.favorites == 0)
+                    || (backupFilteredCounts.history == 0
+                        && backupFilteredCounts.favorites == 0
+                        && snippets.snippets.isEmpty)
             ) {
                 beginExportBackup()
             }
@@ -1026,7 +1030,8 @@ struct SettingsView: View {
                 start.formatted(date: .abbreviated, time: .omitted),
                 lastDay.formatted(date: .abbreviated, time: .omitted),
                 counts.history,
-                counts.favorites
+                counts.favorites,
+                snippets.snippets.count
             )
         }
         if let start = filter.start {
@@ -1034,13 +1039,15 @@ struct SettingsView: View {
                 "backup.range_summary_open",
                 start.formatted(date: .abbreviated, time: .omitted),
                 counts.history,
-                counts.favorites
+                counts.favorites,
+                snippets.snippets.count
             )
         }
         return L10n.format(
             "backup.range_summary_all",
             counts.history,
-            counts.favorites
+            counts.favorites,
+            snippets.snippets.count
         )
     }
 
@@ -1084,7 +1091,8 @@ struct SettingsView: View {
         let filter = backupTimeFilter
         let history = filter.filter(store.items)
         let favorites = filter.filter(store.favorites)
-        guard !history.isEmpty || !favorites.isEmpty else { return }
+        let snippetSnapshot = snippets.snippets
+        guard !history.isEmpty || !favorites.isEmpty || !snippetSnapshot.isEmpty else { return }
 
         let panel = NSSavePanel()
         panel.title = L10n.t("backup.export")
@@ -1105,13 +1113,15 @@ struct SettingsView: View {
                     try BackupService.export(
                         history: history,
                         favorites: favorites,
+                        snippets: snippetSnapshot,
                         to: url
                     )
                 }.value
                 backup.notice = L10n.format(
                     "backup.export_done",
                     result.historyCount,
-                    result.favoriteCount
+                    result.favoriteCount,
+                    result.snippetCount
                 )
             } catch {
                 backup.error = error.localizedDescription
@@ -1141,11 +1151,13 @@ struct SettingsView: View {
                     try BackupService.readBackup(from: url)
                 }.value
                 let result = store.applyImportedBackup(imported)
+                let snippetResult = snippets.merge(imported: imported.snippets)
                 backup.notice = L10n.format(
                     "backup.import_done",
                     result.historyCount,
                     result.favoriteCount,
-                    result.skippedCount
+                    snippetResult.added + snippetResult.updated,
+                    result.skippedCount + snippetResult.skipped
                 )
             } catch {
                 backup.error = error.localizedDescription

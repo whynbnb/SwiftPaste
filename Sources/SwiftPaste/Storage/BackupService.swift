@@ -76,6 +76,7 @@ enum BackupService {
     struct ExportResult: Sendable {
         let historyCount: Int
         let favoriteCount: Int
+        let snippetCount: Int
     }
 
     /// Items decoded from an archive, with payloads already copied into the
@@ -84,6 +85,7 @@ enum BackupService {
     struct ImportedBackup: Sendable {
         let history: [ClipboardItem]
         let favorites: [ClipboardItem]
+        let snippets: [Snippet]
         let invalidCount: Int
     }
 
@@ -106,6 +108,7 @@ enum BackupService {
     static func export(
         history: [ClipboardItem],
         favorites: [ClipboardItem],
+        snippets: [Snippet] = [],
         to destination: URL
     ) throws -> ExportResult {
         let fm = FileManager.default
@@ -137,6 +140,13 @@ enum BackupService {
             to: root.appendingPathComponent("favorites.json"),
             options: .atomic
         )
+        // Optional file: older builds ignore it; older backups simply lack it.
+        if !snippets.isEmpty {
+            try encoder.encode(snippets).write(
+                to: root.appendingPathComponent("snippets.json"),
+                options: .atomic
+            )
+        }
 
         let manifest = Manifest(
             formatVersion: formatVersion,
@@ -144,6 +154,7 @@ enum BackupService {
             exportedAt: Date(),
             historyCount: exportedHistory.count,
             favoriteCount: exportedFavorites.count,
+            snippetCount: snippets.count,
             itemCount: exportedHistory.count + exportedFavorites.count
         )
         try encoder.encode(manifest).write(
@@ -185,7 +196,8 @@ enum BackupService {
 
         return ExportResult(
             historyCount: exportedHistory.count,
-            favoriteCount: exportedFavorites.count
+            favoriteCount: exportedFavorites.count,
+            snippetCount: snippets.count
         )
     }
 
@@ -293,6 +305,10 @@ enum BackupService {
             at: root.appendingPathComponent("favorites.json"),
             in: root
         )
+        let snippets = try decodeSnippets(
+            at: root.appendingPathComponent("snippets.json"),
+            in: root
+        )
 
         var importedHistory: [ClipboardItem] = []
         var importedFavorites: [ClipboardItem] = []
@@ -331,12 +347,13 @@ enum BackupService {
             throw error
         }
 
-        guard !importedHistory.isEmpty || !importedFavorites.isEmpty else {
+        guard !importedHistory.isEmpty || !importedFavorites.isEmpty || !snippets.isEmpty else {
             throw BackupError.empty
         }
         return ImportedBackup(
             history: importedHistory,
             favorites: importedFavorites,
+            snippets: snippets,
             invalidCount: invalidCount
         )
     }
@@ -396,6 +413,19 @@ enum BackupService {
         guard let data = try? Data(contentsOf: url) else { return [] }
         do {
             return try JSONDecoder().decode([ClipboardItem].self, from: data)
+        } catch {
+            throw BackupError.invalidArchive
+        }
+    }
+
+    private static func decodeSnippets(at url: URL, in root: URL) throws -> [Snippet] {
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        guard isRegularFile(url), isContained(url, in: root) else {
+            throw BackupError.invalidArchive
+        }
+        guard let data = try? Data(contentsOf: url) else { return [] }
+        do {
+            return try JSONDecoder().decode([Snippet].self, from: data)
         } catch {
             throw BackupError.invalidArchive
         }
@@ -477,6 +507,7 @@ private struct Manifest: Codable {
     let exportedAt: Date
     let historyCount: Int
     let favoriteCount: Int
+    let snippetCount: Int?
     let itemCount: Int
 }
 

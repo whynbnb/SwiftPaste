@@ -105,6 +105,68 @@ final class SnippetStore: ObservableObject {
         delete(snippet.id)
     }
 
+    struct MergeResult: Sendable {
+        let added: Int
+        let updated: Int
+        let skipped: Int
+    }
+
+    /// Merges snippets from a backup. Matching IDs keep the newer edit;
+    /// identical title+content is skipped; new snippets go on top.
+    @discardableResult
+    func merge(imported: [Snippet]) -> MergeResult {
+        guard !imported.isEmpty else { return MergeResult(added: 0, updated: 0, skipped: 0) }
+        var indexByID: [UUID: Int] = [:]
+        for (index, snippet) in snippets.enumerated() {
+            indexByID[snippet.id] = index
+        }
+        var contentKeys = Set(snippets.map(Self.contentKey))
+        var newSnippets: [Snippet] = []
+        var updated = 0
+        var skipped = 0
+        for var snippet in imported {
+            guard !snippet.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                skipped += 1
+                continue
+            }
+            snippet.title = snippet.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let index = indexByID[snippet.id] {
+                // index >= snippets.count means an earlier copy in this archive.
+                if index < snippets.count {
+                    if snippet.updatedAt > snippets[index].updatedAt {
+                        contentKeys.remove(Self.contentKey(snippets[index]))
+                        snippets[index] = snippet
+                        contentKeys.insert(Self.contentKey(snippet))
+                        updated += 1
+                    } else {
+                        skipped += 1
+                    }
+                } else {
+                    skipped += 1
+                }
+                continue
+            }
+            let key = Self.contentKey(snippet)
+            guard contentKeys.insert(key).inserted else {
+                skipped += 1
+                continue
+            }
+            indexByID[snippet.id] = snippets.count + newSnippets.count
+            newSnippets.append(snippet)
+        }
+        if !newSnippets.isEmpty {
+            snippets.insert(contentsOf: newSnippets, at: 0)
+        }
+        if !newSnippets.isEmpty || updated > 0 {
+            persist()
+        }
+        return MergeResult(added: newSnippets.count, updated: updated, skipped: skipped)
+    }
+
+    private static func contentKey(_ snippet: Snippet) -> String {
+        snippet.title + "\u{0}" + snippet.content
+    }
+
     private func persist() {
         storage.saveSnippets(snippets)
     }
