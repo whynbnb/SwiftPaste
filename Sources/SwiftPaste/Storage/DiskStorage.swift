@@ -891,6 +891,9 @@ final class DiskStorage: @unchecked Sendable {
         defer { sqlite3_finalize(statement) }
         let decoder = JSONDecoder()
         var items: [ClipboardItem] = []
+        // Source bundle IDs repeat across entries; sharing the decoded String
+        // avoids thousands of duplicate small allocations on large histories.
+        var sourceCache: [String: String] = [:]
         while sqlite3_step(statement) == SQLITE_ROW {
             guard let idText = columnText(statement, 0),
                   let id = UUID(uuidString: idText),
@@ -899,13 +902,29 @@ final class DiskStorage: @unchecked Sendable {
                   let preview = columnText(statement, 3),
                   let hash = columnText(statement, 6) else { continue }
             let pathsText = columnText(statement, 5) ?? "[]"
-            let paths = (try? decoder.decode([String].self, from: Data(pathsText.utf8))) ?? []
+            let paths: [String]
+            if pathsText == "[]" {
+                paths = []
+            } else {
+                paths = (try? decoder.decode([String].self, from: Data(pathsText.utf8))) ?? []
+            }
             let lineCount: Int? = sqlite3_column_type(statement, 8) == SQLITE_NULL
                 ? nil : Int(sqlite3_column_int64(statement, 8))
             let width: Int? = sqlite3_column_type(statement, 10) == SQLITE_NULL
                 ? nil : Int(sqlite3_column_int64(statement, 10))
             let height: Int? = sqlite3_column_type(statement, 11) == SQLITE_NULL
                 ? nil : Int(sqlite3_column_int64(statement, 11))
+            let source: String?
+            if let rawSource = columnText(statement, 9) {
+                if let cached = sourceCache[rawSource] {
+                    source = cached
+                } else {
+                    sourceCache[rawSource] = rawSource
+                    source = rawSource
+                }
+            } else {
+                source = nil
+            }
             items.append(ClipboardItem(
                 id: id,
                 type: type,
@@ -916,7 +935,7 @@ final class DiskStorage: @unchecked Sendable {
                 contentHash: hash,
                 textLength: Int(sqlite3_column_int64(statement, 7)),
                 lineCount: lineCount,
-                sourceBundleID: columnText(statement, 9),
+                sourceBundleID: source,
                 imagePixelWidth: width,
                 imagePixelHeight: height
             ))

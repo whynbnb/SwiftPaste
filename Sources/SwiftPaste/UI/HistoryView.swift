@@ -210,9 +210,6 @@ struct HistoryRootView: View {
     /// Last measured height of the current-clipboard row, so the empty state
     /// keeps the section the same size after clearing.
     @State private var currentCardHeight: CGFloat = 0
-    /// Number of filtered rows rendered in the current batch.
-    @State private var visibleLimit = HistoryRootView.pageSize
-    private static let pageSize = 200
 
     var body: some View {
         Group {
@@ -265,7 +262,6 @@ struct HistoryRootView: View {
             if !query.isEmpty { query = "" }
             typeFilter = nil
             deepSnippets = [:]
-            visibleLimit = Self.pageSize
             keyboardSelectionID = nil
             hoveredItemID = nil
             hoveredCurrentItemID = nil
@@ -379,22 +375,16 @@ struct HistoryRootView: View {
             hoveredItemID = nil
             hoveredCurrentItemID = nil
             keyboardSelectionID = nil
-            visibleLimit = Self.pageSize
             onHoverItem?(nil)
         }
         .onChange(of: typeFilter) { _, _ in
             hoveredItemID = nil
             hoveredCurrentItemID = nil
             keyboardSelectionID = nil
-            visibleLimit = Self.pageSize
             onHoverItem?(nil)
         }
         .onChange(of: selectedTab) { _, _ in
             keyboardSelectionID = nil
-            visibleLimit = Self.pageSize
-        }
-        .onChange(of: prefs.historyListLayout) { _, _ in
-            visibleLimit = Self.pageSize
         }
         .onChange(of: router.command) { _, command in
             guard let command else { return }
@@ -410,12 +400,16 @@ struct HistoryRootView: View {
         .onChange(of: invalidScanKey) { _, _ in
             // Drop stale hover/keyboard selection if its entry was trimmed
             // or deleted (the row disappears without a pointer-leave event).
-            let ids = Set(store.items.map(\.id)).union(store.favorites.map(\.id))
-            if let hoveredItemID, !ids.contains(hoveredItemID) {
+            let items = store.items
+            let favorites = store.favorites
+            func exists(_ id: UUID) -> Bool {
+                items.contains { $0.id == id } || favorites.contains { $0.id == id }
+            }
+            if let hoveredItemID, !exists(hoveredItemID) {
                 self.hoveredItemID = nil
                 onHoverItem?(nil)
             }
-            if let keyboardSelectionID, !ids.contains(keyboardSelectionID) {
+            if let keyboardSelectionID, !exists(keyboardSelectionID) {
                 self.keyboardSelectionID = nil
             }
         }
@@ -446,7 +440,6 @@ struct HistoryRootView: View {
                 if !query.isEmpty { query = "" }
                 typeFilter = nil
                 if !deepSnippets.isEmpty { deepSnippets = [:] }
-                visibleLimit = Self.pageSize
                 hoveredItemID = nil
                 hoveredCurrentItemID = nil
                 keyboardSelectionID = nil
@@ -490,9 +483,6 @@ struct HistoryRootView: View {
         } else {
             // Nothing highlighted: start at the top when going down, bottom when up.
             nextIndex = delta > 0 ? 0 : items.count - 1
-        }
-        if nextIndex >= visibleLimit {
-            visibleLimit = min(items.count, max(nextIndex + 1, visibleLimit + Self.pageSize))
         }
         let item = items[nextIndex]
         keyboardSelectionID = item.id
@@ -538,18 +528,18 @@ struct HistoryRootView: View {
 
     // MARK: - Invalid entries
 
-    /// Changes whenever the identities of the lists change (not just counts)
+    /// Changes whenever the contents of the lists change (not just counts)
     /// or the panel is reopened, so a replace-with-same-count isn't missed.
     private struct InvalidScanKey: Equatable {
-        let historyIDs: [UUID]
-        let favoriteIDs: [UUID]
+        let historyRevision: UInt64
+        let favoriteRevision: UInt64
         let presentation: UInt
     }
 
     private var invalidScanKey: InvalidScanKey {
         InvalidScanKey(
-            historyIDs: store.items.map(\.id),
-            favoriteIDs: store.favorites.map(\.id),
+            historyRevision: store.historyRevision,
+            favoriteRevision: store.favoritesRevision,
             presentation: router.presentationCount
         )
     }
@@ -558,15 +548,15 @@ struct HistoryRootView: View {
     /// clip captured while a query is active is searchable too.
     private struct DeepSearchKey: Equatable {
         let query: String
-        let historyIDs: [UUID]
-        let favoriteIDs: [UUID]
+        let historyRevision: UInt64
+        let favoriteRevision: UInt64
     }
 
     private var deepSearchKey: DeepSearchKey {
         DeepSearchKey(
             query: query,
-            historyIDs: store.items.map(\.id),
-            favoriteIDs: store.favorites.map(\.id)
+            historyRevision: store.historyRevision,
+            favoriteRevision: store.favoritesRevision
         )
     }
 
@@ -1156,58 +1146,54 @@ struct HistoryRootView: View {
     }
 
     private func itemList(_ items: [ClipboardItem], allowsDelete: Bool) -> some View {
-        let displayed = Array(items.prefix(visibleLimit))
-        return ThinScrollView {
+        ThinScrollView {
             ScrollViewReader { proxy in
                 LazyVStack(spacing: 2) {
-                    ForEach(Array(displayed.enumerated()), id: \.element.id) { index, item in
-                        // Keep a single concrete view type per ForEach element.
-                        // A conditional directly in the ForEach closure makes
-                        // SwiftUI's LazyVStack retain every row it ever showed,
-                        // which balloons memory on long histories.
-                        HistoryListEntry(
-                            headerTitle: groupHeaderTitle(for: item, at: index, in: displayed),
-                            row: HistoryRow(
-                                item: item,
-                                store: store,
-                                isHighlighted: hoveredItemID == item.id || keyboardSelectionID == item.id,
-                                showsDelete: allowsDelete,
-                                showsFavorite: prefs.favoritesEnabled,
-                                style: prefs.rowStyle,
-                                searchQuery: query,
-                                searchSnippet: deepSnippets[item.id],
-                                shortcutIndex: index < 9 ? index + 1 : nil,
-                                showsSourceApp: prefs.recordSourceApp,
-                                isCurrentClipboard: store.currentClipboard?.id == item.id,
-                                fileCheckRevision: router.presentationCount
-                            ) {
-                                requestPaste(item)
-                            } onDelete: {
-                                if hoveredItemID == item.id {
-                                    hoveredItemID = nil
-                                    onHoverItem?(nil)
+                    ForEach(items.indices, id: \.self) { index in
+                        let item = items[index]
+                        // Per-row lazy containers let SwiftUI reclaim
+                        // off-screen row render state while scrolling.
+                        LazyVStack(spacing: 0) {
+                            HistoryListEntry(
+                                headerTitle: groupHeaderTitle(for: item, at: index, in: items),
+                                row: HistoryRow(
+                                    item: item,
+                                    store: store,
+                                    isHighlighted: hoveredItemID == item.id || keyboardSelectionID == item.id,
+                                    showsDelete: allowsDelete,
+                                    showsFavorite: prefs.favoritesEnabled,
+                                    style: prefs.rowStyle,
+                                    searchQuery: query,
+                                    searchSnippet: deepSnippets[item.id],
+                                    shortcutIndex: index < 9 ? index + 1 : nil,
+                                    showsSourceApp: prefs.recordSourceApp,
+                                    isCurrentClipboard: store.currentClipboard?.id == item.id,
+                                    fileCheckRevision: router.presentationCount
+                                ) {
+                                    requestPaste(item)
+                                } onDelete: {
+                                    if hoveredItemID == item.id {
+                                        hoveredItemID = nil
+                                        onHoverItem?(nil)
+                                    }
+                                    store.delete(item)
+                                } onFavorite: {
+                                    store.toggleFavorite(item)
+                                } onHover: {
+                                    keyboardSelectionID = nil
+                                    hoveredCurrentItemID = nil
+                                    hoveredItemID = item.id
+                                    onHoverItem?(item)
+                                } onTransform: { transform in
+                                    performTransform(item, transform)
+                                } onQuickAction: { action in
+                                    handleQuickAction(action)
+                                } onQuickLook: {
+                                    onQuickLook?(item)
                                 }
-                                store.delete(item)
-                            } onFavorite: {
-                                store.toggleFavorite(item)
-                            } onHover: {
-                                // Mouse hover takes over as the single highlight.
-                                keyboardSelectionID = nil
-                                hoveredCurrentItemID = nil
-                                hoveredItemID = item.id
-                                onHoverItem?(item)
-                            } onTransform: { transform in
-                                performTransform(item, transform)
-                            } onQuickAction: { action in
-                                handleQuickAction(action)
-                            } onQuickLook: {
-                                onQuickLook?(item)
-                            }
-                        )
-                        .id(item.id)
-                    }
-                    if displayed.count < items.count {
-                        loadMoreFooter(shown: displayed.count, total: items.count)
+                            )
+                            .id(item.id)
+                        }
                     }
                 }
                 .padding(.horizontal, 2)
@@ -1219,30 +1205,6 @@ struct HistoryRootView: View {
                     }
                 }
             }
-        }
-    }
-
-    // MARK: - List grouping and batching
-
-    private func loadMoreVisible(total: Int) {
-        guard visibleLimit < total else { return }
-        visibleLimit = min(total, visibleLimit + Self.pageSize)
-    }
-
-    private func loadMoreFooter(shown: Int, total: Int) -> some View {
-        Button {
-            loadMoreVisible(total: total)
-        } label: {
-            Text(L10n.format("history.loaded_count", shown, total))
-                .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onAppear {
-            loadMoreVisible(total: total)
         }
     }
 
@@ -1440,11 +1402,12 @@ struct HistoryRow: View {
         return ZeroWidth.visible(fallback)
     }
 
-    /// Highlights every case-insensitive occurrence of the active search query.
-    private func highlighted(_ text: String) -> AttributedString {
-        var attributed = AttributedString(text)
+    /// Plain Text when there is no active query; only builds an
+    /// AttributedString when search highlighting is actually needed.
+    private func renderedText(_ text: String) -> Text {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return attributed }
+        guard !q.isEmpty else { return Text(text) }
+        var attributed = AttributedString(text)
         var searchRange = attributed.startIndex..<attributed.endIndex
         while let found = attributed[searchRange].range(
             of: q,
@@ -1455,7 +1418,7 @@ struct HistoryRow: View {
             searchRange = found.upperBound..<attributed.endIndex
             if found.isEmpty { break }
         }
-        return attributed
+        return Text(attributed)
     }
 
     var body: some View {
@@ -1463,7 +1426,7 @@ struct HistoryRow: View {
             leading
 
             if isSingleLine {
-                Text(highlighted(displayText(compactTitle)))
+                renderedText(displayText(compactTitle))
                     .lineLimit(1)
                     .font(.system(size: titleFontSize))
                 sourceBadge
@@ -1477,7 +1440,7 @@ struct HistoryRow: View {
                     .fixedSize()
             } else {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(highlighted(displayText(item.preview)))
+                    renderedText(displayText(item.preview))
                         .lineLimit(2)
                         .font(.system(size: 12.5))
                     HStack(spacing: 4) {
@@ -1822,29 +1785,27 @@ struct HistoryRow: View {
 
     private var favoriteButton: some View {
         let label = favorited ? L10n.t("action.unfavorite") : L10n.t("action.favorite")
-        return Button(action: onFavorite) {
-            Image(systemName: favorited ? "star.fill" : "star")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(favorited ? Color.yellow : Color.secondary.opacity(0.55))
-                .frame(width: actionSize, height: actionSize)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(label)
-        .accessibilityLabel(label)
+        return Image(systemName: favorited ? "star.fill" : "star")
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(favorited ? Color.yellow : Color.secondary.opacity(0.55))
+            .frame(width: actionSize, height: actionSize)
+            .contentShape(Rectangle())
+            .highPriorityGesture(TapGesture().onEnded { onFavorite() })
+            .help(label)
+            .accessibilityLabel(label)
+            .accessibilityAddTraits(.isButton)
     }
 
     private var deleteButton: some View {
-        Button(action: onDelete) {
-            Image(systemName: "xmark")
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(.secondary.opacity(hovering ? 0.9 : 0.45))
-                .frame(width: actionSize, height: actionSize)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(L10n.t("action.delete"))
-        .accessibilityLabel(L10n.t("action.delete"))
+        Image(systemName: "xmark")
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(.secondary.opacity(hovering ? 0.9 : 0.45))
+            .frame(width: actionSize, height: actionSize)
+            .contentShape(Rectangle())
+            .highPriorityGesture(TapGesture().onEnded { onDelete() })
+            .help(L10n.t("action.delete"))
+            .accessibilityLabel(L10n.t("action.delete"))
+            .accessibilityAddTraits(.isButton)
     }
 
     private var compactTitle: String {

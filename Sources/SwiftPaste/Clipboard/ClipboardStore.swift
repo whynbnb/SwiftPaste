@@ -12,6 +12,10 @@ final class ClipboardStore: ObservableObject {
     @Published private(set) var items: [ClipboardItem] = []
     /// Favorites metadata only — payloads stay on disk under favorites/.
     @Published private(set) var favorites: [ClipboardItem] = []
+    /// Bumped when list contents/identities change so views can key tasks
+    /// without rebuilding UUID arrays on every render.
+    @Published private(set) var historyRevision: UInt64 = 0
+    @Published private(set) var favoritesRevision: UInt64 = 0
     /// Live system pasteboard snapshot (metadata only).
     @Published private(set) var currentClipboard: ClipboardItem?
     /// True when current content already exists in history (not re-recorded).
@@ -62,6 +66,8 @@ final class ClipboardStore: ObservableObject {
     func bootstrap() {
         items = storage.loadIndex()
         favorites = storage.loadFavorites()
+        historyRevision &+= 1
+        favoritesRevision &+= 1
         knownHashes = Set(items.map(\.contentHash))
         favoriteHashes = Set(favorites.map(\.contentHash))
         recordingEnabled = AppSettings.recordingEnabled
@@ -135,6 +141,7 @@ final class ClipboardStore: ObservableObject {
             imagePixelHeight: item.imagePixelHeight
         )
         favorites.insert(fav, at: 0)
+        favoritesRevision &+= 1
         favoriteHashes.insert(fav.contentHash)
         storage.insertItem(fav, textBody: inlineBody, in: .favorites)
     }
@@ -143,6 +150,7 @@ final class ClipboardStore: ObservableObject {
         let removed = favorites.filter { $0.contentHash == hash }
         let removedIDs = Set(removed.map(\.id))
         favorites.removeAll { $0.contentHash == hash }
+        if !removed.isEmpty { favoritesRevision &+= 1 }
         favoriteHashes.remove(hash)
         removed.forEach(invalidateThumbnail)
         storage.deletePayloads(for: removed)
@@ -162,6 +170,7 @@ final class ClipboardStore: ObservableObject {
         favorites.forEach(invalidateThumbnail)
         storage.deletePayloads(for: favorites)
         favorites.removeAll()
+        favoritesRevision &+= 1
         favoriteHashes.removeAll()
         storage.clearItems(in: .favorites)
         if let current = currentClipboard, removedIDs.contains(current.id) {
@@ -287,6 +296,7 @@ final class ClipboardStore: ObservableObject {
             }
 
             items = kept
+            historyRevision &+= 1
             let keptNew = newHistory.filter { keptIDs.contains($0.id) }
             for item in keptNew {
                 storage.insertItem(item, textBody: historyBodies[item.id], in: .history)
@@ -299,6 +309,7 @@ final class ClipboardStore: ObservableObject {
 
         if !newFavorites.isEmpty {
             favorites = (newFavorites + favorites).sorted { $0.createdAt > $1.createdAt }
+            favoritesRevision &+= 1
             for item in newFavorites {
                 storage.insertItem(item, textBody: favoriteBodies[item.id], in: .favorites)
                 favoriteHashes.insert(item.contentHash)
@@ -609,6 +620,7 @@ final class ClipboardStore: ObservableObject {
         guard !knownHashes.contains(item.contentHash) else { return false }
         storage.insertItem(item, textBody: textBody, in: .history)
         items.insert(item, at: 0)
+        historyRevision &+= 1
         knownHashes.insert(item.contentHash)
         trimIfNeeded()
         return true
@@ -619,6 +631,7 @@ final class ClipboardStore: ObservableObject {
         guard max > 0, items.count > max else { return }
         let removed = Array(items.suffix(from: max))
         items = Array(items.prefix(max))
+        historyRevision &+= 1
         for item in removed {
             knownHashes.remove(item.contentHash)
             invalidateThumbnail(for: item)
@@ -1017,6 +1030,7 @@ final class ClipboardStore: ObservableObject {
     func delete(_ item: ClipboardItem) {
         let wasCurrent = currentClipboard?.id == item.id
         items.removeAll { $0.id == item.id }
+        historyRevision &+= 1
         knownHashes.remove(item.contentHash)
         invalidateThumbnail(for: item)
         // History payload can go; favorites keep their own copy under favorites/.
@@ -1034,6 +1048,7 @@ final class ClipboardStore: ObservableObject {
     func clearAll() {
         storage.deletePayloads(for: items)
         items.removeAll()
+        historyRevision &+= 1
         knownHashes.removeAll()
         thumbnailCache.removeAllObjects()
         discardCurrentClipboard()
@@ -1093,6 +1108,8 @@ final class ClipboardStore: ObservableObject {
 
         items.removeAll { historyIDs.contains($0.id) }
         favorites.removeAll { favoriteIDs.contains($0.id) }
+        if !historyIDs.isEmpty { historyRevision &+= 1 }
+        if !favoriteIDs.isEmpty { favoritesRevision &+= 1 }
         for item in invalidHistory {
             knownHashes.remove(item.contentHash)
             invalidateThumbnail(for: item)

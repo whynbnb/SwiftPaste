@@ -25,8 +25,8 @@ and build details. For a quick overview, see the [README](../README.md).
   Older items beyond a finite limit are removed and their payloads deleted; lowering
   the limit enough to delete many items asks for confirmation. Settings shows the
   current item count and on-disk usage.
-- **Large history layout** — by default the list renders in batches of 200 rows and
-  loads more as you scroll (search and keyboard navigation still cover all matches).
+- **Large history layout** — the list is lazily rendered by SwiftUI, so only visible
+  rows exist in memory while search and keyboard navigation cover all matches.
   Settings can switch to day or month grouping.
 - **Clear current clipboard** without touching history.
 - **Clean up invalid entries** — one click removes clips whose stored payload or
@@ -168,8 +168,8 @@ and settings are not included.
 
 History defaults to 50 entries; older items beyond a finite limit are removed
 and their payloads deleted. Unlimited history never trims automatically. The
-panel renders large lists in batches of 200 rows and loads more on scroll, or
-groups them by day/month if configured. Images for hover previews are downsampled on demand
+panel lazily renders large lists so memory stays bounded while scrolling, and
+can group them by day/month if configured. Images for hover previews are downsampled on demand
 (640 px at 2× display scale, down to 360 px at 1×). The panel stays initialized
 after its first open for instant reopening, so the process footprint after use
 is higher than a freshly launched one.
