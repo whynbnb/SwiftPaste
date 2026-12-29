@@ -1161,45 +1161,49 @@ struct HistoryRootView: View {
             ScrollViewReader { proxy in
                 LazyVStack(spacing: 2) {
                     ForEach(Array(displayed.enumerated()), id: \.element.id) { index, item in
-                        if let header = groupHeaderTitle(for: item, at: index, in: displayed) {
-                            HistoryGroupHeader(title: header)
-                        }
-                        HistoryRow(
-                            item: item,
-                            store: store,
-                            isHighlighted: hoveredItemID == item.id || keyboardSelectionID == item.id,
-                            showsDelete: allowsDelete,
-                            showsFavorite: prefs.favoritesEnabled,
-                            style: prefs.rowStyle,
-                            searchQuery: query,
-                            searchSnippet: deepSnippets[item.id],
-                            shortcutIndex: index < 9 ? index + 1 : nil,
-                            showsSourceApp: prefs.recordSourceApp,
-                            isCurrentClipboard: store.currentClipboard?.id == item.id,
-                            fileCheckRevision: router.presentationCount
-                        ) {
-                            requestPaste(item)
-                        } onDelete: {
-                            if hoveredItemID == item.id {
-                                hoveredItemID = nil
-                                onHoverItem?(nil)
+                        // Keep a single concrete view type per ForEach element.
+                        // A conditional directly in the ForEach closure makes
+                        // SwiftUI's LazyVStack retain every row it ever showed,
+                        // which balloons memory on long histories.
+                        HistoryListEntry(
+                            headerTitle: groupHeaderTitle(for: item, at: index, in: displayed),
+                            row: HistoryRow(
+                                item: item,
+                                store: store,
+                                isHighlighted: hoveredItemID == item.id || keyboardSelectionID == item.id,
+                                showsDelete: allowsDelete,
+                                showsFavorite: prefs.favoritesEnabled,
+                                style: prefs.rowStyle,
+                                searchQuery: query,
+                                searchSnippet: deepSnippets[item.id],
+                                shortcutIndex: index < 9 ? index + 1 : nil,
+                                showsSourceApp: prefs.recordSourceApp,
+                                isCurrentClipboard: store.currentClipboard?.id == item.id,
+                                fileCheckRevision: router.presentationCount
+                            ) {
+                                requestPaste(item)
+                            } onDelete: {
+                                if hoveredItemID == item.id {
+                                    hoveredItemID = nil
+                                    onHoverItem?(nil)
+                                }
+                                store.delete(item)
+                            } onFavorite: {
+                                store.toggleFavorite(item)
+                            } onHover: {
+                                // Mouse hover takes over as the single highlight.
+                                keyboardSelectionID = nil
+                                hoveredCurrentItemID = nil
+                                hoveredItemID = item.id
+                                onHoverItem?(item)
+                            } onTransform: { transform in
+                                performTransform(item, transform)
+                            } onQuickAction: { action in
+                                handleQuickAction(action)
+                            } onQuickLook: {
+                                onQuickLook?(item)
                             }
-                            store.delete(item)
-                        } onFavorite: {
-                            store.toggleFavorite(item)
-                        } onHover: {
-                            // Mouse hover takes over as the single highlight.
-                            keyboardSelectionID = nil
-                            hoveredCurrentItemID = nil
-                            hoveredItemID = item.id
-                            onHoverItem?(item)
-                        } onTransform: { transform in
-                            performTransform(item, transform)
-                        } onQuickAction: { action in
-                            handleQuickAction(action)
-                        } onQuickLook: {
-                            onQuickLook?(item)
-                        }
+                        )
                         .id(item.id)
                     }
                     if displayed.count < items.count {
@@ -1351,6 +1355,20 @@ struct HistoryRootView: View {
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 8)
+    }
+}
+
+private struct HistoryListEntry: View {
+    let headerTitle: String?
+    let row: HistoryRow
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let headerTitle {
+                HistoryGroupHeader(title: headerTitle)
+            }
+            row
+        }
     }
 }
 
