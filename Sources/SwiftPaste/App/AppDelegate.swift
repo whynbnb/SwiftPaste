@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.bootstrap()
         SnippetStore.shared.bootstrap()
         AppPreferences.shared.bootstrap()
+        BackupScheduler.shared.start()
         menuBar = MenuBarController(store: store)
         monitor.start()
         hotkey.onTrigger = { [weak self] in

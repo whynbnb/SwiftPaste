@@ -49,6 +49,39 @@ final class AppPreferences: ObservableObject {
         didSet { AppSettings.autoCompactAfterCleanup = autoCompactAfterCleanup }
     }
 
+    @Published var autoBackupEnabled: Bool {
+        didSet {
+            guard autoBackupEnabled != oldValue else { return }
+            AppSettings.autoBackupEnabled = autoBackupEnabled
+            if autoBackupEnabled {
+                AppSettings.autoBackupLastAttempt = nil
+                Task { @MainActor in await BackupScheduler.shared.runIfDue() }
+            }
+        }
+    }
+
+    @Published var autoBackupDirectoryPath: String {
+        didSet {
+            guard autoBackupDirectoryPath != oldValue else { return }
+            AppSettings.autoBackupDirectoryPath = autoBackupDirectoryPath
+            if autoBackupEnabled {
+                AppSettings.autoBackupLastAttempt = nil
+                Task { @MainActor in await BackupScheduler.shared.runIfDue() }
+            }
+        }
+    }
+
+    @Published var autoBackupKeepCount: Int {
+        didSet {
+            let value = Self.normalizedKeepCount(autoBackupKeepCount)
+            if value != autoBackupKeepCount {
+                autoBackupKeepCount = value
+                return
+            }
+            AppSettings.autoBackupKeepCount = value
+        }
+    }
+
     /// Rolling age window for history cleanup. Always persisted; manual
     /// cleanup uses it even when automatic cleanup is off.
     @Published var cleanupAmount: Int {
@@ -174,6 +207,12 @@ final class AppPreferences: ObservableObject {
     static let customLimitRange = 1...1_000_000
     /// Ask for confirmation before trimming more than this many items.
     static let trimConfirmationThreshold = 50
+    /// Presets for auto-backup retention.
+    static let autoBackupKeepOptions = AppSettings.autoBackupKeepOptions
+
+    static func normalizedKeepCount(_ value: Int) -> Int {
+        autoBackupKeepOptions.contains(value) ? value : 5
+    }
 
     /// Incremented when language changes so SwiftUI re-reads L10n strings.
     @Published private(set) var localizationRevision: UInt = 0
@@ -184,6 +223,9 @@ final class AppPreferences: ObservableObject {
         maxItems = Self.normalizedLimit(AppSettings.maxItems)
         autoCleanupEnabled = AppSettings.autoCleanupEnabled
         autoCompactAfterCleanup = AppSettings.autoCompactAfterCleanup
+        autoBackupEnabled = AppSettings.autoBackupEnabled
+        autoBackupDirectoryPath = AppSettings.autoBackupDirectoryPath ?? ""
+        autoBackupKeepCount = Self.normalizedKeepCount(AppSettings.autoBackupKeepCount)
         let loadedUnit = AppSettings.cleanupUnit
         cleanupUnit = loadedUnit
         cleanupAmount = Self.normalizedCleanupAmount(

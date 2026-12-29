@@ -15,6 +15,7 @@
 		464CAEE1D2176222E6838401 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 92F82FE28755D908280CB6EF /* Assets.xcassets */; };
 		51F56144CC9621BD9FAA4161 /* HotkeyManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82165A5D4FB2B3E1FA885317 /* HotkeyManager.swift */; };
 		664753E33C2217E414FD72D3 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 531D765D6C769FB6C6400BFA /* SettingsView.swift */; };
+		69D99D5BDCCF4E203CDE6840 /* BackupScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F54B59B2AB705962AD3AD40 /* BackupScheduler.swift */; };
 		7D25EB1E2E1FF883DF124C18 /* ColorPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54D91AE375D5F7841FDF46A7 /* ColorPreview.swift */; };
 		82E3017D9EDEFFC07A4D14C8 /* L10n.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82AA0CF24FFB68275EB47582 /* L10n.swift */; };
 		865C5F519E69034ECBB1E8E6 /* ClipboardMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC6E8988D9616C0839933EEB /* ClipboardMonitor.swift */; };
@@ -47,6 +48,7 @@
 
 /* Begin PBXFileReference section */
 		0E4183B1026A89045E7F8713 /* MenuBarController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarController.swift; sourceTree = "<group>"; };
+		0F54B59B2AB705962AD3AD40 /* BackupScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupScheduler.swift; sourceTree = "<group>"; };
 		157737D073DC35C750589196 /* SnippetStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnippetStore.swift; sourceTree = "<group>"; };
 		2E2D7F333E11CF2DD83CD3E3 /* QuickLookController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickLookController.swift; sourceTree = "<group>"; };
 		51736926F33812E097707CC9 /* DesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSystem.swift; sourceTree = "<group>"; };
@@ -128,6 +130,7 @@
 		661B2DEFC76BEFB6E90D4DED /* Storage */ = {
 			isa = PBXGroup;
 			children = (
+				0F54B59B2AB705962AD3AD40 /* BackupScheduler.swift */,
 				C5D99B4D572C8BC3651B4E97 /* BackupService.swift */,
 				D96E1730FD9F45218110F3DE /* DiskStorage.swift */,
 			);
@@ -317,6 +320,7 @@
 				DE2E52A0BA6E78B4A169DD42 /* AppLog.swift in Sources */,
 				97252782D3DDF441C8A2F09A /* AppPreferences.swift in Sources */,
 				CEA928C9E16803E5798EB881 /* AppSettings.swift in Sources */,
+				69D99D5BDCCF4E203CDE6840 /* BackupScheduler.swift in Sources */,
 				F82212EB95A0B41164418266 /* BackupService.swift in Sources */,
 				E98E9402387DC657244A4517 /* ClipboardItem.swift in Sources */,
 				865C5F519E69034ECBB1E8E6 /* ClipboardMonitor.swift in Sources */,

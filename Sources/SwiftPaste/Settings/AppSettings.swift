@@ -75,6 +75,11 @@ enum AppSettings {
         static let maxItemsMigration = "maxItemsDefault1000"
         static let autoCleanupEnabled = "autoCleanupEnabled"
         static let autoCompactAfterCleanup = "autoCompactAfterCleanup"
+        static let autoBackupEnabled = "autoBackupEnabled"
+        static let autoBackupDirectoryPath = "autoBackupDirectoryPath"
+        static let autoBackupKeepCount = "autoBackupKeepCount"
+        static let autoBackupLastAttempt = "autoBackupLastAttempt"
+        static let autoBackupLastBackup = "autoBackupLastBackup"
         static let cleanupAmount = "cleanupAmount"
         static let cleanupUnit = "cleanupUnit"
         static let historyListLayout = "historyListLayout"
@@ -183,6 +188,37 @@ enum AppSettings {
     static var autoCompactAfterCleanup: Bool {
         get { defaults.bool(forKey: Key.autoCompactAfterCleanup) }
         set { defaults.set(newValue, forKey: Key.autoCompactAfterCleanup) }
+    }
+
+    /// Daily automatic full backup settings (off by default).
+    static var autoBackupEnabled: Bool {
+        get { defaults.bool(forKey: Key.autoBackupEnabled) }
+        set { defaults.set(newValue, forKey: Key.autoBackupEnabled) }
+    }
+
+    static var autoBackupDirectoryPath: String? {
+        get { defaults.string(forKey: Key.autoBackupDirectoryPath) }
+        set { defaults.set(newValue, forKey: Key.autoBackupDirectoryPath) }
+    }
+
+    static let autoBackupKeepOptions = [3, 5, 10]
+
+    static var autoBackupKeepCount: Int {
+        get {
+            let value = defaults.integer(forKey: Key.autoBackupKeepCount)
+            return autoBackupKeepOptions.contains(value) ? value : 5
+        }
+        set { defaults.set(newValue, forKey: Key.autoBackupKeepCount) }
+    }
+
+    static var autoBackupLastAttempt: Date? {
+        get { defaults.object(forKey: Key.autoBackupLastAttempt) as? Date }
+        set { defaults.set(newValue, forKey: Key.autoBackupLastAttempt) }
+    }
+
+    static var autoBackupLastBackup: Date? {
+        get { defaults.object(forKey: Key.autoBackupLastBackup) as? Date }
+        set { defaults.set(newValue, forKey: Key.autoBackupLastBackup) }
     }
 
     /// Rolling retention amount paired with `cleanupUnit`; defaults to 1 year.

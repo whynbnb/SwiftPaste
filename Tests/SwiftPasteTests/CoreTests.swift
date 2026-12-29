@@ -261,6 +261,28 @@ final class CoreTests: XCTestCase {
         XCTAssertNotNil(storage.existingPayloadURL(relativePath: imagePath))
     }
 
+    func testAutoBackupPruneKeepsNewestAndIgnoresOtherFiles() throws {
+        let dir = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let names = [
+            "SwiftPaste-AutoBackup-2026-12-01-010000.zip",
+            "SwiftPaste-AutoBackup-2026-12-02-010000.zip",
+            "SwiftPaste-AutoBackup-2026-12-03-010000.zip",
+            "SwiftPaste-AutoBackup-2026-12-04-010000.zip"
+        ]
+        for name in names {
+            try Data().write(to: dir.appendingPathComponent(name))
+        }
+        try Data().write(to: dir.appendingPathComponent("manual-backup.zip"))
+        BackupScheduler.pruneAutoBackups(in: dir, keeping: 2)
+        let remaining = Set(
+            try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        )
+        XCTAssertEqual(remaining, [
+            names[2], names[3], "manual-backup.zip"
+        ])
+    }
+
     @MainActor
     func testSnippetMergeKeepsNewerAndSkipsDuplicates() {
         let root = makeTempDirectory()

@@ -41,8 +41,9 @@ macOS 15+.
 - **Cleanup and storage** — optional rolling month/year age cleanup, manual
   cleanup, orphan payload cleanup, and SQLite compaction (FTS5 optimize + VACUUM
   + WAL truncate).
-- **Backup and restore** history and favorites as a zip, with an export time
-  range and merge import on another Mac.
+- **Backup and restore** history, favorites, and snippets as a zip, with an
+  export time range, optional daily automatic backup, and merge import on
+  another Mac.
 
 ## Quick start
 

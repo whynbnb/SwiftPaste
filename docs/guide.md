@@ -110,7 +110,9 @@ and build details. For a quick overview, see the [README](../README.md).
   rolling last year, or a custom date range), then merge that backup on another
   Mac. Import shows a preview of what will be added and skipped before merging
   by content hash. Backups include history, favorites, snippets, and their
-  payloads; settings are not included.
+  payloads; settings are not included. Optional **automatic backup** writes a
+  full backup at launch and then once a day to a chosen folder, keeping the
+  newest 3, 5, or 10 copies.
 - **Pause / resume recording** at any time; pause for 5 / 15 / 60 minutes and it
   resumes automatically. Timed pauses persist across relaunch. The menu bar icon
   shows a slash while paused.

@@ -100,6 +100,7 @@ struct SettingsView: View {
     @State private var backupCustomEnd = Date()
     @ObservedObject private var snippets = SnippetStore.shared
     @ObservedObject private var backup = BackupCoordinator.shared
+    @ObservedObject private var backupScheduler = BackupScheduler.shared
     @ObservedObject private var maintenance = MaintenanceCoordinator.shared
 
     var body: some View {
@@ -1082,6 +1083,48 @@ struct SettingsView: View {
 
     private var dataSection: some View {
         SettingsCard(title: L10n.t("settings.data")) {
+            toggleRow(
+                L10n.t("settings.auto_backup"),
+                help: L10n.t("settings.auto_backup_help"),
+                isOn: $prefs.autoBackupEnabled
+            )
+
+            Divider().opacity(0.4)
+
+            dataRow(
+                title: L10n.t("settings.auto_backup_folder"),
+                subtitle: autoBackupFolderSubtitle,
+                actionTitle: L10n.t("settings.auto_backup_choose"),
+                disabled: false
+            ) {
+                chooseAutoBackupDirectory()
+            }
+
+            Divider().opacity(0.4)
+
+            HStack(spacing: 8) {
+                Text(L10n.t("settings.auto_backup_keep"))
+                    .font(.system(size: 12))
+                Spacer(minLength: 6)
+                Picker("", selection: $prefs.autoBackupKeepCount) {
+                    ForEach(AppPreferences.autoBackupKeepOptions, id: \.self) { count in
+                        Text(L10n.format("auto_backup.keep_count", count)).tag(count)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .frame(maxWidth: 140, alignment: .trailing)
+            }
+
+            Divider().opacity(0.4)
+
+            Text(autoBackupStatusText)
+                .font(.system(size: 10))
+                .foregroundStyle(backupScheduler.lastError == nil ? Color.secondary : Color.red)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Divider().opacity(0.4)
+
             dataRow(
                 title: L10n.t("backup.export"),
                 subtitle: backup.operation == .export
@@ -1169,6 +1212,43 @@ struct SettingsView: View {
     }
 
     // MARK: - Backup
+
+    private var autoBackupFolderSubtitle: String {
+        prefs.autoBackupDirectoryPath.isEmpty
+            ? L10n.t("settings.auto_backup_folder_none")
+            : prefs.autoBackupDirectoryPath
+    }
+
+    private var autoBackupStatusText: String {
+        if let error = backupScheduler.lastError {
+            return L10n.format("auto_backup.status_error", error)
+        }
+        if let date = backupScheduler.lastBackupDate {
+            return L10n.format(
+                "auto_backup.status_last",
+                date.formatted(date: .abbreviated, time: .shortened)
+            )
+        }
+        return L10n.t("auto_backup.status_none")
+    }
+
+    private func chooseAutoBackupDirectory() {
+        let panel = NSOpenPanel()
+        panel.title = L10n.t("settings.auto_backup_folder")
+        panel.prompt = L10n.t("action.confirm")
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        if !prefs.autoBackupDirectoryPath.isEmpty {
+            let current = URL(fileURLWithPath: prefs.autoBackupDirectoryPath)
+            if FileManager.default.fileExists(atPath: current.path) {
+                panel.directoryURL = current
+            }
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        prefs.autoBackupDirectoryPath = url.path
+    }
 
     private var backupTimeFilter: BackupTimeFilter {
         BackupTimeFilter.make(
