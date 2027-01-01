@@ -88,6 +88,9 @@ enum AppSettings {
         static let language = "appLanguage"
         static let theme = "appTheme"
         static let panelDensity = "panelDensity"
+        static let useCustomPanelSize = "useCustomPanelSize"
+        static let panelWidth = "panelWidth"
+        static let panelHeight = "panelHeight"
         static let rowStyle = "rowStyle"
         static let imageThumbnailStrategy = "imageThumbnailStrategy"
         static let menuBarIcon = "menuBarIcon"
@@ -304,6 +307,28 @@ enum AppSettings {
             return value
         }
         set { defaults.set(newValue.rawValue, forKey: Key.panelDensity) }
+    }
+
+    static var useCustomPanelSize: Bool {
+        get { defaults.bool(forKey: Key.useCustomPanelSize) }
+        set { defaults.set(newValue, forKey: Key.useCustomPanelSize) }
+    }
+
+    /// Custom panel dimensions in points; normalized by AppPreferences.
+    static var panelWidth: Int {
+        get {
+            let value = defaults.integer(forKey: Key.panelWidth)
+            return value > 0 ? value : Int(PanelMetrics.width)
+        }
+        set { defaults.set(newValue, forKey: Key.panelWidth) }
+    }
+
+    static var panelHeight: Int {
+        get {
+            let value = defaults.integer(forKey: Key.panelHeight)
+            return value > 0 ? value : Int(PanelMetrics.defaultHeight)
+        }
+        set { defaults.set(newValue, forKey: Key.panelHeight) }
     }
 
     static var rowStyle: RowStyle {

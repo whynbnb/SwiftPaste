@@ -14,6 +14,9 @@ struct SettingsBackup: Codable, Equatable, Sendable {
     var language: String?
     var theme: String?
     var panelDensity: String?
+    var useCustomPanelSize: Bool?
+    var panelWidth: Int?
+    var panelHeight: Int?
     var rowStyle: String?
     var imageThumbnailStrategy: String?
     var menuBarIcon: String?
@@ -76,6 +79,9 @@ enum SettingsTransfer {
             language: AppSettings.language.rawValue,
             theme: AppSettings.theme.rawValue,
             panelDensity: AppSettings.panelDensity.rawValue,
+            useCustomPanelSize: AppSettings.useCustomPanelSize,
+            panelWidth: AppSettings.panelWidth,
+            panelHeight: AppSettings.panelHeight,
             rowStyle: AppSettings.rowStyle.rawValue,
             imageThumbnailStrategy: AppSettings.imageThumbnailStrategy.rawValue,
             menuBarIcon: AppSettings.menuBarIcon.rawValue,
@@ -163,6 +169,15 @@ enum SettingsTransfer {
         }
         if let raw = settings.panelDensity, let value = PanelDensity(rawValue: raw) {
             prefs.panelDensity = value
+        }
+        if let value = settings.panelWidth {
+            prefs.panelWidth = value
+        }
+        if let value = settings.panelHeight {
+            prefs.panelHeight = value
+        }
+        if let value = settings.useCustomPanelSize {
+            prefs.useCustomPanelSize = value
         }
         if let raw = settings.rowStyle, let value = RowStyle(rawValue: raw) {
             prefs.rowStyle = value

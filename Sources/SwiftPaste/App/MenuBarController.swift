@@ -28,6 +28,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     private var localMouseMonitor: Any?
     private var globalMouseMonitor: Any?
     private var panelDensityCancellable: AnyCancellable?
+    private var panelSizeCancellables: [AnyCancellable] = []
     private var menuBarIconCancellable: AnyCancellable?
     private var recordingCancellable: AnyCancellable?
     private var hoverPreviewCancellable: AnyCancellable?
@@ -55,8 +56,28 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                Task { @MainActor in self?.applyPanelDensity() }
+                Task { @MainActor in self?.applyPanelSize() }
             }
+        panelSizeCancellables = [
+            AppPreferences.shared.$useCustomPanelSize
+                .dropFirst()
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in
+                    Task { @MainActor in self?.applyPanelSize() }
+                },
+            AppPreferences.shared.$panelWidth
+                .dropFirst()
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in
+                    Task { @MainActor in self?.applyPanelSize() }
+                },
+            AppPreferences.shared.$panelHeight
+                .dropFirst()
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in
+                    Task { @MainActor in self?.applyPanelSize() }
+                }
+        ]
 
         menuBarIconCancellable = AppPreferences.shared.$menuBarIcon
             .dropFirst()
@@ -149,20 +170,31 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         return image
     }
 
-    /// Resize the visible panel when the density setting changes, keeping its top edge.
-    private func applyPanelDensity() {
+    /// Resize the visible panel when the density or custom size setting changes,
+    /// keeping its top edge and clamping it inside the visible screen.
+    private func applyPanelSize() {
         guard let panel else { return }
-        let height = AppPreferences.shared.panelDensity.panelHeight
+        let prefs = AppPreferences.shared
+        let width = prefs.resolvedPanelWidth
+        let height = prefs.resolvedPanelHeight
         var frame = panel.frame
-        guard abs(frame.height - height) > 0.5 else { return }
+        let widthChanged = abs(frame.width - width) > 0.5
+        let heightChanged = abs(frame.height - height) > 0.5
+        guard widthChanged || heightChanged else { return }
         let top = frame.maxY
-        frame.size.height = height
+        let centerX = frame.midX
+        frame.size = NSSize(width: width, height: height)
         frame.origin.y = top - height
+        frame.origin.x = centerX - width / 2
         if let screen = panel.screen ?? NSScreen.main {
             let visible = screen.visibleFrame
             let minY = visible.minY + 8
             let maxY = max(minY, visible.maxY - height - 8)
             frame.origin.y = min(max(frame.origin.y, minY), maxY)
+            frame.origin.x = min(
+                max(frame.origin.x, visible.minX + 8),
+                max(visible.minX + 8, visible.maxX - width - 8)
+            )
         }
         panel.setFrame(frame, display: true, animate: true)
     }
@@ -450,7 +482,8 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     private func ensurePanel() -> NSPanel {
         if let panel { return panel }
 
-        let size = NSSize(width: PanelMetrics.width, height: AppPreferences.shared.panelDensity.panelHeight)
+        let prefs = AppPreferences.shared
+        let size = NSSize(width: prefs.resolvedPanelWidth, height: prefs.resolvedPanelHeight)
         let root = HistoryRootView(
             store: store,
             prefs: AppPreferences.shared,

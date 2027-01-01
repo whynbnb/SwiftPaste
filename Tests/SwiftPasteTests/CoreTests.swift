@@ -468,6 +468,14 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(storage.loadSnippets().count, 3)
     }
 
+    @MainActor
+    func testPanelDimensionNormalizationClampsToRange() {
+        XCTAssertEqual(AppPreferences.normalizedPanelWidth(100), Int(PanelMetrics.minWidth))
+        XCTAssertEqual(AppPreferences.normalizedPanelWidth(5000), Int(PanelMetrics.maxWidth))
+        XCTAssertEqual(AppPreferences.normalizedPanelHeight(500), 500)
+        XCTAssertEqual(AppPreferences.normalizedPanelHeight(10), Int(PanelMetrics.minHeight))
+    }
+
     func testRecentSearchNormalizationDeduplicatesAndTrims() {
         let raw = ["  alpha ", "ALPHA", "", "beta", " gamma ", "beta", "delta", "eps", "zeta", "eta", "theta", "iota"]
         let normalized = AppSettings.normalizedRecentSearches(raw, limit: 4)

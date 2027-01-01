@@ -105,6 +105,8 @@ struct SettingsView: View {
     @State private var integrityNotice: String?
     @State private var integrityFailed = false
     @State private var cleanupAmountText = ""
+    @State private var panelWidthText = ""
+    @State private var panelHeightText = ""
     @FocusState private var cleanupAmountFocused: Bool
     @State private var backupRange: BackupRangePreset = .all
     @State private var backupCustomStart = Calendar.current.date(
@@ -139,9 +141,17 @@ struct SettingsView: View {
         .id(prefs.localizationRevision)
         .onAppear {
             cleanupAmountText = String(prefs.cleanupAmount)
+            panelWidthText = String(prefs.panelWidth)
+            panelHeightText = String(prefs.panelHeight)
         }
         .onChange(of: prefs.cleanupAmount) { _, newValue in
             cleanupAmountText = String(newValue)
+        }
+        .onChange(of: prefs.panelWidth) { _, newValue in
+            panelWidthText = String(newValue)
+        }
+        .onChange(of: prefs.panelHeight) { _, newValue in
+            panelHeightText = String(newValue)
         }
         .task(id: storageStatsKey) {
             try? await Task.sleep(for: .milliseconds(300))
@@ -491,6 +501,32 @@ struct SettingsView: View {
 
             Divider().opacity(0.4)
 
+            VStack(alignment: .leading, spacing: 6) {
+                toggleRow(
+                    L10n.t("settings.custom_panel_size"),
+                    help: L10n.t("settings.custom_panel_size_help"),
+                    isOn: $prefs.useCustomPanelSize
+                )
+                if prefs.useCustomPanelSize {
+                    HStack(spacing: 10) {
+                        panelDimensionField(
+                            title: L10n.t("settings.panel_width"),
+                            text: $panelWidthText,
+                            range: Int(PanelMetrics.minWidth)...Int(PanelMetrics.maxWidth),
+                            commit: commitPanelDimensions
+                        )
+                        panelDimensionField(
+                            title: L10n.t("settings.panel_height"),
+                            text: $panelHeightText,
+                            range: Int(PanelMetrics.minHeight)...Int(PanelMetrics.maxHeight),
+                            commit: commitPanelDimensions
+                        )
+                    }
+                }
+            }
+
+            Divider().opacity(0.4)
+
             labeledRow(L10n.t("settings.row_style")) {
                 Picker("", selection: $prefs.rowStyle) {
                     ForEach(RowStyle.allCases) { style in
@@ -538,6 +574,41 @@ struct SettingsView: View {
 
             menuBarIconRow
         }
+    }
+
+    private func panelDimensionField(
+        title: String,
+        text: Binding<String>,
+        range: ClosedRange<Int>,
+        commit: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 4) {
+            Text(title)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            TextField("", text: text)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 11, design: .monospaced))
+                .multilineTextAlignment(.trailing)
+                .frame(width: 58)
+                .onSubmit(commit)
+                .accessibilityLabel(title)
+            Text("pt")
+                .font(.system(size: 10))
+                .foregroundStyle(.tertiary)
+        }
+        .help("\(range.lowerBound)–\(range.upperBound) pt")
+    }
+
+    private func commitPanelDimensions() {
+        if let value = Int(panelWidthText.trimmingCharacters(in: .whitespaces)) {
+            prefs.panelWidth = value
+        }
+        if let value = Int(panelHeightText.trimmingCharacters(in: .whitespaces)) {
+            prefs.panelHeight = value
+        }
+        panelWidthText = String(prefs.panelWidth)
+        panelHeightText = String(prefs.panelHeight)
     }
 
     private var menuBarIconRow: some View {

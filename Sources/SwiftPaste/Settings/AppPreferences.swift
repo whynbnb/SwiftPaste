@@ -158,6 +158,41 @@ final class AppPreferences: ObservableObject {
         didSet { AppSettings.panelDensity = panelDensity }
     }
 
+    @Published var useCustomPanelSize: Bool {
+        didSet { AppSettings.useCustomPanelSize = useCustomPanelSize }
+    }
+
+    @Published var panelWidth: Int {
+        didSet {
+            let value = Self.normalizedPanelWidth(panelWidth)
+            if value != panelWidth {
+                panelWidth = value
+                return
+            }
+            AppSettings.panelWidth = value
+        }
+    }
+
+    @Published var panelHeight: Int {
+        didSet {
+            let value = Self.normalizedPanelHeight(panelHeight)
+            if value != panelHeight {
+                panelHeight = value
+                return
+            }
+            AppSettings.panelHeight = value
+        }
+    }
+
+    /// Effective panel size in points, honoring the custom size when enabled.
+    var resolvedPanelWidth: CGFloat {
+        useCustomPanelSize ? CGFloat(panelWidth) : PanelMetrics.width
+    }
+
+    var resolvedPanelHeight: CGFloat {
+        useCustomPanelSize ? CGFloat(panelHeight) : panelDensity.panelHeight
+    }
+
     @Published var rowStyle: RowStyle {
         didSet { AppSettings.rowStyle = rowStyle }
     }
@@ -282,6 +317,9 @@ final class AppPreferences: ObservableObject {
         hoverPreviewEnabled = AppSettings.hoverPreviewEnabled
         promoteOnCopy = AppSettings.promoteOnCopy
         panelDensity = AppSettings.panelDensity
+        useCustomPanelSize = AppSettings.useCustomPanelSize
+        panelWidth = Self.normalizedPanelWidth(AppSettings.panelWidth)
+        panelHeight = Self.normalizedPanelHeight(AppSettings.panelHeight)
         rowStyle = AppSettings.rowStyle
         imageThumbnailStrategy = AppSettings.imageThumbnailStrategy
         menuBarIcon = AppSettings.menuBarIcon
@@ -323,6 +361,9 @@ final class AppPreferences: ObservableObject {
         hoverPreviewEnabled = AppSettings.hoverPreviewEnabled
         promoteOnCopy = AppSettings.promoteOnCopy
         panelDensity = AppSettings.panelDensity
+        useCustomPanelSize = AppSettings.useCustomPanelSize
+        panelWidth = Self.normalizedPanelWidth(AppSettings.panelWidth)
+        panelHeight = Self.normalizedPanelHeight(AppSettings.panelHeight)
         rowStyle = AppSettings.rowStyle
         imageThumbnailStrategy = AppSettings.imageThumbnailStrategy
         menuBarIcon = AppSettings.menuBarIcon
@@ -372,6 +413,14 @@ final class AppPreferences: ObservableObject {
 
     func clearRecentSearches() {
         recentSearches = []
+    }
+
+    static func normalizedPanelWidth(_ value: Int) -> Int {
+        Int(PanelMetrics.clampedWidth(CGFloat(value)))
+    }
+
+    static func normalizedPanelHeight(_ value: Int) -> Int {
+        Int(PanelMetrics.clampedHeight(CGFloat(value)))
     }
 
     static func normalizedLimit(_ value: Int) -> Int {

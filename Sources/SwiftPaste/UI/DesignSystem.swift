@@ -4,6 +4,20 @@ import AppKit
 /// Shared visual constants for the panel and detail popover.
 enum PanelMetrics {
     static let width: CGFloat = 380
+    static let minWidth: CGFloat = 320
+    static let maxWidth: CGFloat = 900
+    static let minHeight: CGFloat = 360
+    static let maxHeight: CGFloat = 1200
+    static let defaultHeight: CGFloat = 620
+
+    static func clampedWidth(_ value: CGFloat) -> CGFloat {
+        min(max(value, minWidth), maxWidth)
+    }
+
+    static func clampedHeight(_ value: CGFloat) -> CGFloat {
+        min(max(value, minHeight), maxHeight)
+    }
+
     /// Fallback system window corner radius (titled windows report their own).
     static let cornerRadius: CGFloat = 16
     static let detailWidth: CGFloat = 320
