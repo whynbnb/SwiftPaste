@@ -1365,6 +1365,7 @@ struct HistoryRootView: View {
     private func filteredItems(_ source: [ClipboardItem]) -> [ClipboardItem] {
         guard prefs.searchEnabled else { return source }
         let parsed = SearchQueryParser.parse(query)
+        if parsed.invalidRegex { return [] }
         var result = source
         if let typeFilter {
             result = result.filter { $0.type == typeFilter }
@@ -1412,7 +1413,7 @@ struct HistoryRootView: View {
     private var matchingSnippets: [Snippet] {
         guard prefs.searchEnabled else { return [] }
         let parsed = SearchQueryParser.parse(query)
-        guard parsed.hasContentQuery else { return [] }
+        guard parsed.hasContentQuery, !parsed.invalidRegex else { return [] }
         // Snippets have no source app or type other than text, so skip them
         // when filters exclude snippets entirely.
         if let type = parsed.type, type != .text { return [] }
@@ -1481,7 +1482,7 @@ struct HistoryRootView: View {
         // Drop stale body matches immediately; they belong to the previous query.
         if !deepSnippets.isEmpty { deepSnippets = [:] }
         if !deepScannedIDs.isEmpty { deepScannedIDs = [] }
-        guard parsed.hasContentQuery else { return }
+        guard parsed.hasContentQuery, !parsed.invalidRegex else { return }
         // Debounce while the user is still typing.
         try? await Task.sleep(for: .milliseconds(180))
         if Task.isCancelled { return }

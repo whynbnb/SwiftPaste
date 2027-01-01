@@ -14,9 +14,12 @@ struct SearchQuery: @unchecked Sendable {
     let after: Date?
     let before: Date?
     let favoriteOnly: Bool
+    /// True when the query contained a regex that failed to compile. Such a
+    /// query must match nothing rather than silently falling back to no filter.
+    let invalidRegex: Bool
 
     var hasContentQuery: Bool {
-        regex != nil || !terms.isEmpty || !excludedTerms.isEmpty
+        invalidRegex || regex != nil || !terms.isEmpty || !excludedTerms.isEmpty
     }
 
     var hasFilters: Bool {
@@ -26,6 +29,7 @@ struct SearchQuery: @unchecked Sendable {
     /// Whether every positive term and regex matches `text`, and no excluded
     /// term does.
     func matches(_ text: String) -> Bool {
+        if invalidRegex { return false }
         if let regex {
             let range = NSRange(text.startIndex..., in: text)
             guard regex.firstMatch(in: text, options: [], range: range) != nil else {
@@ -43,6 +47,7 @@ struct SearchQuery: @unchecked Sendable {
 
     /// Range of the first positive match, used to build a result snippet.
     func firstMatchRange(in text: String) -> Range<String.Index>? {
+        if invalidRegex { return nil }
         if let regex {
             let ns = text as NSString
             if let match = regex.firstMatch(
@@ -85,6 +90,7 @@ enum SearchQueryParser {
         var favoriteOnly = false
         var regexPattern: String?
         var regexFlags = ""
+        var regexInvalid = false
 
         for token in tokenize(trimmed) {
             let (text, quoted) = token
@@ -151,7 +157,8 @@ enum SearchQueryParser {
                 options: regexOptions(from: regexFlags)
             )
         }
-        if compiled == nil {
+        if regexPattern != nil, compiled == nil {
+            regexInvalid = true
             regexPattern = nil
         }
         return SearchQuery(
@@ -164,7 +171,8 @@ enum SearchQueryParser {
             sourceApp: sourceApp,
             after: after,
             before: before,
-            favoriteOnly: favoriteOnly
+            favoriteOnly: favoriteOnly,
+            invalidRegex: regexInvalid
         )
     }
 
@@ -225,7 +233,8 @@ enum SearchQueryParser {
             sourceApp: nil,
             after: nil,
             before: nil,
-            favoriteOnly: false
+            favoriteOnly: false,
+            invalidRegex: false
         )
     }
 

@@ -95,6 +95,7 @@ enum SwiftPasteCLI {
         _ query: SearchQuery,
         storage: DiskStorage
     ) -> Bool {
+        if query.invalidRegex { return false }
         if let type = query.type, item.type != type { return false }
         if let source = query.sourceApp {
             guard let bundleID = item.sourceBundleID,

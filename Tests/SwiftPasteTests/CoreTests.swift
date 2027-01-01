@@ -670,6 +670,11 @@ final class CoreTests: XCTestCase {
         XCTAssertFalse(regex.matches("bar"))
         let invalid = SearchQueryParser.parse("re:[")
         XCTAssertNil(invalid.regex)
+        XCTAssertTrue(invalid.invalidRegex)
+        XCTAssertTrue(invalid.hasContentQuery)
+        XCTAssertFalse(invalid.matches("anything"))
+        XCTAssertTrue(SearchQueryParser.parse("/[/").invalidRegex)
+        XCTAssertFalse(SearchQueryParser.parse("re:[ foo").matches("foo"))
     }
 
     func testDiskStorageRegexSearchFindsInlineBodies() {
