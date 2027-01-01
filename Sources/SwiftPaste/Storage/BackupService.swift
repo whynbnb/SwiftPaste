@@ -731,8 +731,6 @@ enum BackupService {
         }
         let saltStart = encryptedMagicV2.count
         let salt = header.subdata(in: saltStart..<(saltStart + encryptedSaltLength))
-        let nonceStart = saltStart + encryptedSaltLength
-        let noncePrefix = header.subdata(in: nonceStart..<headerLength)
         guard let key = deriveKey(password: password, salt: salt) else {
             throw BackupError.wrongPassword
         }
