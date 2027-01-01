@@ -204,6 +204,7 @@ struct HistoryRootView: View {
     @ObservedObject var store: ClipboardStore
     @ObservedObject var prefs: AppPreferences
     @ObservedObject var router: PanelRouter
+    @ObservedObject private var snippets = SnippetStore.shared
     var onClose: () -> Void
     var onHoverItem: ((ClipboardItem?) -> Void)? = nil
     var onQuickLook: ((ClipboardItem) -> Void)? = nil
@@ -228,6 +229,8 @@ struct HistoryRootView: View {
     /// Text items whose *body* matches `query`, mapped to a snippet around the
     /// match. Filled in asynchronously so search stays memory-light.
     @State private var deepSnippets: [UUID: String] = [:]
+    /// Text items whose body has finished being scanned for the active query.
+    @State private var deepScannedIDs: Set<UUID> = []
     /// Pending file-paste problem shown as an alert.
     @State private var filePasteIssue: FilePasteIssue?
     /// Shown when a text/image payload is missing and nothing could be pasted.
@@ -316,6 +319,7 @@ struct HistoryRootView: View {
             dateFilter = .any
             sourceAppFilter = nil
             deepSnippets = [:]
+            deepScannedIDs = []
             keyboardSelectionID = nil
             hoveredItemID = nil
             hoveredCurrentItemID = nil
@@ -531,6 +535,9 @@ struct HistoryRootView: View {
             if prefs.searchEnabled {
                 searchBar
             }
+            if !matchingSnippets.isEmpty {
+                snippetResultsStrip
+            }
             if prefs.favoritesEnabled {
                 tabBar
             }
@@ -619,6 +626,7 @@ struct HistoryRootView: View {
                 dateFilter = .any
                 sourceAppFilter = nil
                 if !deepSnippets.isEmpty { deepSnippets = [:] }
+                deepScannedIDs = []
                 hoveredItemID = nil
                 hoveredCurrentItemID = nil
                 keyboardSelectionID = nil
@@ -1306,6 +1314,9 @@ struct HistoryRootView: View {
                     sourceAppFilter = nil
                 }
             }
+            Divider()
+            Button(L10n.t("search.syntax_help")) {}
+                .disabled(true)
         } label: {
             Image(systemName: hasActiveFilter
                   ? "line.3.horizontal.decrease.circle.fill"
@@ -1352,9 +1363,13 @@ struct HistoryRootView: View {
 
     private func filteredItems(_ source: [ClipboardItem]) -> [ClipboardItem] {
         guard prefs.searchEnabled else { return source }
+        let parsed = SearchQueryParser.parse(query)
         var result = source
         if let typeFilter {
             result = result.filter { $0.type == typeFilter }
+        }
+        if let parsedType = parsed.type {
+            result = result.filter { $0.type == parsedType }
         }
         if let cutoff = dateFilter.cutoff() {
             result = result.filter { $0.createdAt >= cutoff }
@@ -1362,49 +1377,174 @@ struct HistoryRootView: View {
         if let sourceAppFilter {
             result = result.filter { $0.sourceBundleID == sourceAppFilter }
         }
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return result }
+        if let source = parsed.sourceApp {
+            result = result.filter { matchesSourceApp($0.sourceBundleID, query: source) }
+        }
+        if let after = parsed.after {
+            result = result.filter { $0.createdAt >= after }
+        }
+        if let before = parsed.before {
+            result = result.filter { $0.createdAt < before }
+        }
+        if parsed.favoriteOnly {
+            result = result.filter { store.isFavorite($0) }
+        }
+        guard parsed.hasContentQuery else { return result }
         return result.filter { item in
-            item.preview.localizedCaseInsensitiveContains(q) || deepSnippets[item.id] != nil
+            if item.type != .text {
+                return parsed.matches(item.preview)
+            }
+            if deepSnippets[item.id] != nil { return true }
+            if deepScannedIDs.contains(item.id) { return false }
+            return parsed.matches(item.preview)
         }
     }
 
-    /// Matches text bodies beyond the short preview. Payload reads run off the
-    /// main thread and only a bounded prefix is read, so long clips are
-    /// searchable without loading them into memory.
+    private func matchesSourceApp(_ bundleID: String?, query: String) -> Bool {
+        guard let bundleID else { return false }
+        if bundleID.localizedCaseInsensitiveContains(query) { return true }
+        return AppInfo.name(forBundleID: bundleID)
+            .localizedCaseInsensitiveContains(query)
+    }
+
+    /// Content snippet matches included in the global search results strip.
+    private var matchingSnippets: [Snippet] {
+        guard prefs.searchEnabled else { return [] }
+        let parsed = SearchQueryParser.parse(query)
+        guard parsed.hasContentQuery else { return [] }
+        // Snippets have no source app or type other than text, so skip them
+        // when filters exclude snippets entirely.
+        if let type = parsed.type, type != .text { return [] }
+        if parsed.sourceApp != nil || parsed.after != nil || parsed.before != nil
+            || parsed.favoriteOnly {
+            return []
+        }
+        if let typeFilter, typeFilter != .text { return [] }
+        if dateFilter != .any || sourceAppFilter != nil { return [] }
+        return snippets.snippets.filter {
+            parsed.matches($0.title + "\n" + $0.content)
+        }
+    }
+
+    private var snippetResultsStrip: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                Image(systemName: "bookmark.fill")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .accessibilityHidden(true)
+                Text(L10n.format("search.snippet_results", matchingSnippets.count))
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(matchingSnippets) { snippet in
+                        Button {
+                            useSnippet(snippet)
+                        } label: {
+                            Text(snippet.displayTitle.isEmpty
+                                 ? String(snippet.content.prefix(24))
+                                 : snippet.displayTitle)
+                                .font(.system(size: 10, weight: .medium))
+                                .lineLimit(1)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(Color.accentColor.opacity(0.14), in: Capsule())
+                                .foregroundStyle(Color.primary)
+                        }
+                        .buttonStyle(.plain)
+                        .help(L10n.t("snippets.use_help"))
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .insetSurface(cornerRadius: 9, opacity: 0.05)
+        .padding(.bottom, 6)
+    }
+
+    private func useSnippet(_ snippet: Snippet) {
+        let clipboard = NSPasteboard.general.string(forType: .string)
+        store.copyText(SnippetTemplate.expand(snippet.content, clipboard: clipboard))
+        onClose()
+    }
+
+    /// Matches text bodies beyond the short preview. Inline text uses SQLite
+    /// FTS5/LIKE/regex scans and oversized text reads a bounded prefix; both run
+    /// off the main thread so long clips stay searchable without RAM growth.
     private func updateDeepMatches() async {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parsed = SearchQueryParser.parse(query)
         // Drop stale body matches immediately; they belong to the previous query.
         if !deepSnippets.isEmpty { deepSnippets = [:] }
-        guard !q.isEmpty else { return }
+        if !deepScannedIDs.isEmpty { deepScannedIDs = [] }
+        guard parsed.hasContentQuery else { return }
         // Debounce while the user is still typing.
         try? await Task.sleep(for: .milliseconds(180))
         if Task.isCancelled { return }
 
         let candidates = (store.items + store.favorites).filter { $0.type == .text }
-        // Inline text is searched through SQLite FTS5; only oversized
-        // file-backed text needs the bounded file scan fallback.
+        let inlineCandidates = candidates.filter { $0.payloadRelativePath == nil }
         let fileBackedCandidates = candidates.filter { $0.payloadRelativePath != nil }
         let store = self.store
-        // Detached so the scans run off the main actor; the cancellation handler
-        // stops them when the query changes or the view goes away.
-        let work: Task<[UUID: String], Never> = Task.detached(priority: .utility) {
-            var snippets = DiskStorage.shared.searchText(query: q)
+        let work: Task<([UUID: String], Set<UUID>), Never> = Task.detached(priority: .utility) {
+            var matched: [UUID: String] = [:]
+            var scanned = Set<UUID>()
+
+            if !inlineCandidates.isEmpty {
+                let inlineIDs = Set(inlineCandidates.map(\.id))
+                var base: [UUID: String]?
+                if let pattern = parsed.regexPattern {
+                    let regexResults = DiskStorage.shared.searchTextRegex(
+                        pattern: pattern,
+                        flags: parsed.regexFlags
+                    )
+                    base = regexResults.filter { inlineIDs.contains($0.key) }
+                }
+                for term in parsed.terms {
+                    let termResults = DiskStorage.shared.searchText(query: term)
+                    if let current = base {
+                        base = current.filter { termResults[$0.key] != nil }
+                    } else {
+                        base = termResults.filter { inlineIDs.contains($0.key) }
+                    }
+                    if base?.isEmpty == true { break }
+                }
+                if base == nil {
+                    // Only excluded terms: start from every inline candidate.
+                    base = Dictionary(uniqueKeysWithValues: inlineCandidates.map { ($0.id, "") })
+                }
+                var excludedIDs = Set<UUID>()
+                for term in parsed.excludedTerms {
+                    excludedIDs.formUnion(DiskStorage.shared.searchText(query: term).keys)
+                }
+                if let base {
+                    for (id, snippet) in base
+                    where inlineIDs.contains(id) && !excludedIDs.contains(id) {
+                        matched[id] = snippet
+                    }
+                }
+                for id in inlineIDs { scanned.insert(id) }
+            }
+
             for item in fileBackedCandidates {
-                if Task.isCancelled { break }
-                if snippets[item.id] != nil { continue }
-                if let snippet = store.textSearchSnippet(item, query: q) {
-                    snippets[item.id] = snippet
+                scanned.insert(item.id)
+                if let snippet = store.textSearchSnippet(item: item, query: parsed) {
+                    matched[item.id] = snippet
                 }
             }
-            return snippets
+            for item in candidates { scanned.insert(item.id) }
+            return (matched, scanned)
         }
-        let matched: [UUID: String] = await withTaskCancellationHandler(
+        let result = await withTaskCancellationHandler(
             operation: { await work.value },
             onCancel: { work.cancel() }
         )
         if Task.isCancelled { return }
-        deepSnippets = matched
+        deepSnippets = result.0
+        deepScannedIDs = result.1
     }
 
     // MARK: - Tabs

@@ -550,6 +550,41 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(imagePlan.itemIDs, [imageID])
     }
 
+    func testSearchQueryParserSupportsFieldsPhrasesExclusionAndRegex() {
+        let query = SearchQueryParser.parse("type:text app:Safari \"hello world\" -draft is:favorite after:2026-01-01 before:2026-02-01")
+        XCTAssertEqual(query.type, .text)
+        XCTAssertEqual(query.sourceApp, "Safari")
+        XCTAssertEqual(query.terms, ["hello world"])
+        XCTAssertEqual(query.excludedTerms, ["draft"])
+        XCTAssertTrue(query.favoriteOnly)
+        XCTAssertNotNil(query.after)
+        XCTAssertNotNil(query.before)
+        XCTAssertTrue(query.matches("hello world kept"))
+        XCTAssertFalse(query.matches("hello world draft"))
+        XCTAssertFalse(query.matches("hello"))
+
+        let regex = SearchQueryParser.parse("re:^foo\\d+$")
+        XCTAssertEqual(regex.regexPattern, "^foo\\d+$")
+        XCTAssertTrue(regex.matches("FOO42"))
+        XCTAssertFalse(regex.matches("bar"))
+        let invalid = SearchQueryParser.parse("re:[")
+        XCTAssertNil(invalid.regex)
+    }
+
+    func testDiskStorageRegexSearchFindsInlineBodies() {
+        let root = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storage = DiskStorage(rootURL: root)
+        let id = UUID()
+        let body = "order-12345 shipped"
+        storage.insertItem(makeTextItem(id: id, body: body), textBody: body, in: .history)
+        storage.flushWrites()
+        let matches = storage.searchTextRegex(pattern: "order-\\d+")
+        XCTAssertNotNil(matches[id])
+        XCTAssertTrue(matches[id]?.contains("order-12345") == true)
+        XCTAssertTrue(storage.searchTextRegex(pattern: "^shipped$", flags: "c").isEmpty)
+    }
+
     func testRecentSearchNormalizationDeduplicatesAndTrims() {
         let raw = ["  alpha ", "ALPHA", "", "beta", " gamma ", "beta", "delta", "eps", "zeta", "eta", "theta", "iota"]
         let normalized = AppSettings.normalizedRecentSearches(raw, limit: 4)

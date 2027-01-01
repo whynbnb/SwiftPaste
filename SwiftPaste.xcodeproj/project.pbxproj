@@ -25,6 +25,7 @@
 		97252782D3DDF441C8A2F09A /* AppPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBA117512A3C1F77E255CD12 /* AppPreferences.swift */; };
 		A6AFB9529E219E76D353C893 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE976C584F7717DDCE5358BA /* AppDelegate.swift */; };
 		ABB529AD76FFCCC57D0043EB /* ClipboardStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53EC45CDF434BBD6F2837DE1 /* ClipboardStore.swift */; };
+		C2E22587EEC94A3D918B5B5A /* SearchQuery.swift in Sources */ = {isa = PBXBuildFile; fileRef = F52E664414478A464CE531F9 /* SearchQuery.swift */; };
 		C4C9330E3B43DBE54A6CC119 /* SnippetStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 157737D073DC35C750589196 /* SnippetStore.swift */; };
 		CACAD983177C1A34E94898EA /* DesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51736926F33812E097707CC9 /* DesignSystem.swift */; };
 		CEA928C9E16803E5798EB881 /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = D84A8DF745EF84485CEC65A3 /* AppSettings.swift */; };
@@ -76,6 +77,7 @@
 		E2A096FC682A7EF5F5578134 /* SnippetsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnippetsView.swift; sourceTree = "<group>"; };
 		E4F2CF2B6945E62C6EE21A1A /* PanelRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelRouter.swift; sourceTree = "<group>"; };
 		E9AA203D5E885EA7717B3641 /* LaunchAtLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchAtLogin.swift; sourceTree = "<group>"; };
+		F52E664414478A464CE531F9 /* SearchQuery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchQuery.swift; sourceTree = "<group>"; };
 		F6717E0B5732D999DD10528E /* ClipboardItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardItem.swift; sourceTree = "<group>"; };
 		FD652A309BBB46E33AAF204F /* SwiftPasteTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SwiftPasteTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -135,6 +137,7 @@
 				0F54B59B2AB705962AD3AD40 /* BackupScheduler.swift */,
 				C5D99B4D572C8BC3651B4E97 /* BackupService.swift */,
 				D96E1730FD9F45218110F3DE /* DiskStorage.swift */,
+				F52E664414478A464CE531F9 /* SearchQuery.swift */,
 			);
 			path = Storage;
 			sourceTree = "<group>";
@@ -339,6 +342,7 @@
 				092A4768C2F573F02DDD0C6F /* MenuBarController.swift in Sources */,
 				456640CD382A92A80B346C53 /* PanelRouter.swift in Sources */,
 				92C1E1D858417FB066BCA65A /* QuickLookController.swift in Sources */,
+				C2E22587EEC94A3D918B5B5A /* SearchQuery.swift in Sources */,
 				76C72E975B35812EE7411469 /* SettingsTransfer.swift in Sources */,
 				664753E33C2217E414FD72D3 /* SettingsView.swift in Sources */,
 				C4C9330E3B43DBE54A6CC119 /* SnippetStore.swift in Sources */,

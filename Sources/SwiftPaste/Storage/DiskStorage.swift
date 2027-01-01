@@ -594,6 +594,49 @@ final class DiskStorage: @unchecked Sendable {
         }
     }
 
+    /// Regex search over inline text bodies. Scans rows one at a time so long
+    /// bodies are never all resident together.
+    func searchTextRegex(
+        pattern: String,
+        flags: String = "",
+        limit: Int = 10000
+    ) -> [UUID: String] {
+        var options: NSRegularExpression.Options = [.caseInsensitive]
+        if flags.contains("m") { options.insert(.anchorsMatchLines) }
+        if flags.contains("s") { options.insert(.dotMatchesLineSeparators) }
+        if flags.contains("c") { options.remove(.caseInsensitive) }
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else {
+            return [:]
+        }
+        return ioQueue.sync {
+            guard let db = self.openDatabaseIfNeeded() else { return [:] }
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(
+                db,
+                "SELECT item_id, body FROM texts ORDER BY doc_id DESC LIMIT ?;",
+                -1,
+                &statement,
+                nil
+            ) == SQLITE_OK else { return [:] }
+            defer { sqlite3_finalize(statement) }
+            sqlite3_bind_int64(statement, 1, Int64(max(1, limit)))
+            var matches: [UUID: String] = [:]
+            while sqlite3_step(statement) == SQLITE_ROW {
+                guard let idText = columnText(statement, 0),
+                      let id = UUID(uuidString: idText),
+                      let body = columnText(statement, 1) else { continue }
+                let ns = body as NSString
+                guard let match = regex.firstMatch(
+                    in: body,
+                    options: [],
+                    range: NSRange(location: 0, length: ns.length)
+                ), let range = Range(match.range, in: body) else { continue }
+                matches[id] = Self.snippet(from: body, range: range)
+            }
+            return matches
+        }
+    }
+
     private func likeSearch(_ db: OpaquePointer, query: String, limit: Int) -> [UUID: String] {
         var escaped = query
             .replacingOccurrences(of: "\\", with: "\\\\")
@@ -619,6 +662,24 @@ final class DiskStorage: @unchecked Sendable {
             matches[id] = Self.snippet(from: body, query: query)
         }
         return matches
+    }
+
+    private static func snippet(
+        from text: String,
+        range: Range<String.Index>,
+        radius: Int = 48
+    ) -> String {
+        let lower = text.index(range.lowerBound, offsetBy: -radius, limitedBy: text.startIndex)
+            ?? text.startIndex
+        let upper = text.index(range.upperBound, offsetBy: radius, limitedBy: text.endIndex)
+            ?? text.endIndex
+        var snippet = String(text[lower..<upper])
+            .split(whereSeparator: { $0.isWhitespace })
+            .joined(separator: " ")
+        if snippet.isEmpty { snippet = String(text[range]) }
+        if lower != text.startIndex { snippet = "…" + snippet }
+        if upper != text.endIndex { snippet += "…" }
+        return snippet
     }
 
     private static func snippet(from text: String, query: String, radius: Int = 48) -> String {
