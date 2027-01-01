@@ -11,6 +11,7 @@ struct SnippetsView: View {
     @State private var editing: EditorTarget?
     @State private var pendingDelete: Snippet?
     @State private var query = ""
+    @State private var selectedGroup: String?
 
     private struct EditorTarget {
         let snippet: Snippet?
@@ -22,11 +23,17 @@ struct SnippetsView: View {
                 SnippetEditorView(
                     snippet: target.snippet,
                     onCancel: { editing = nil },
-                    onSave: { title, content in
+                    onSave: { title, content, group, tags in
                         if let existing = target.snippet {
-                            snippets.update(id: existing.id, title: title, content: content)
+                            snippets.update(
+                                id: existing.id,
+                                title: title,
+                                content: content,
+                                group: group,
+                                tags: tags
+                            )
                         } else {
-                            snippets.add(title: title, content: content)
+                            snippets.add(title: title, content: content, group: group, tags: tags)
                         }
                         editing = nil
                     },
@@ -96,12 +103,30 @@ struct SnippetsView: View {
         }
     }
 
+    private var availableGroups: [String] {
+        var seen = Set<String>()
+        var groups: [String] = []
+        for snippet in snippets.snippets {
+            guard let group = snippet.normalizedGroup else { continue }
+            if seen.insert(group.lowercased()).inserted { groups.append(group) }
+        }
+        return groups.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
     private var filteredSnippets: [Snippet] {
+        var result = snippets.snippets
+        if let selectedGroup {
+            result = result.filter {
+                $0.normalizedGroup?.caseInsensitiveCompare(selectedGroup) == .orderedSame
+            }
+        }
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return snippets.snippets }
-        return snippets.snippets.filter {
-            $0.title.localizedCaseInsensitiveContains(q)
-                || $0.content.localizedCaseInsensitiveContains(q)
+        guard !q.isEmpty else { return result }
+        return result.filter { snippet in
+            snippet.title.localizedCaseInsensitiveContains(q)
+                || snippet.content.localizedCaseInsensitiveContains(q)
+                || (snippet.normalizedGroup?.localizedCaseInsensitiveContains(q) ?? false)
+                || snippet.tagList.contains { $0.localizedCaseInsensitiveContains(q) }
         }
     }
 
@@ -126,6 +151,35 @@ struct SnippetsView: View {
                 .buttonStyle(.plain)
                 .help(L10n.t("snippets.search_clear"))
                 .accessibilityLabel(L10n.t("snippets.search_clear"))
+            }
+            if !availableGroups.isEmpty {
+                Menu {
+                    Button(L10n.t("snippets.all_groups")) {
+                        selectedGroup = nil
+                    }
+                    Divider()
+                    ForEach(availableGroups, id: \.self) { group in
+                        Toggle(group, isOn: Binding(
+                            get: { selectedGroup?.caseInsensitiveCompare(group) == .orderedSame },
+                            set: { isOn in
+                                if isOn { selectedGroup = group }
+                            }
+                        ))
+                    }
+                } label: {
+                    Image(systemName: selectedGroup == nil
+                          ? "folder"
+                          : "folder.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(selectedGroup == nil ? Color.secondary : Color.accentColor)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help(L10n.t("snippets.group_filter"))
+                .accessibilityLabel(L10n.t("snippets.group_filter"))
             }
         }
         .padding(.horizontal, 8)
@@ -253,6 +307,22 @@ private struct SnippetRow: View {
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
+                    if snippet.normalizedGroup != nil || !snippet.tagList.isEmpty {
+                        HStack(spacing: 4) {
+                            if let group = snippet.normalizedGroup {
+                                Label(group, systemImage: "folder")
+                                    .font(.system(size: 9, weight: .medium))
+                                    .foregroundStyle(Color.accentColor)
+                                    .lineLimit(1)
+                            }
+                            ForEach(snippet.tagList, id: \.self) { tag in
+                                Text("#\(tag)")
+                                    .font(.system(size: 9, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
                 }
 
                 Spacer(minLength: 0)
@@ -313,17 +383,19 @@ private struct SnippetRow: View {
 private struct SnippetEditorView: View {
     let snippet: Snippet?
     var onCancel: () -> Void
-    var onSave: (String, String) -> Void
+    var onSave: (String, String, String?, [String]?) -> Void
     var onDelete: () -> Void
 
     @State private var title: String
     @State private var content: String
+    @State private var group: String
+    @State private var tagsText: String
     @FocusState private var contentFocused: Bool
 
     init(
         snippet: Snippet?,
         onCancel: @escaping () -> Void,
-        onSave: @escaping (String, String) -> Void,
+        onSave: @escaping (String, String, String?, [String]?) -> Void,
         onDelete: @escaping () -> Void
     ) {
         self.snippet = snippet
@@ -332,6 +404,8 @@ private struct SnippetEditorView: View {
         self.onDelete = onDelete
         _title = State(initialValue: snippet?.title ?? "")
         _content = State(initialValue: snippet?.content ?? "")
+        _group = State(initialValue: snippet?.normalizedGroup ?? "")
+        _tagsText = State(initialValue: (snippet?.tagList ?? []).joined(separator: ", "))
     }
 
     private var canSave: Bool {
@@ -350,6 +424,21 @@ private struct SnippetEditorView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
                     .insetSurface(cornerRadius: 10, opacity: 0.06)
+
+                HStack(spacing: 6) {
+                    TextField(L10n.t("snippets.group_placeholder"), text: $group)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 11))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .insetSurface(cornerRadius: 8, opacity: 0.05)
+                    TextField(L10n.t("snippets.tags_placeholder"), text: $tagsText)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 11))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .insetSurface(cornerRadius: 8, opacity: 0.05)
+                }
 
                 ZStack(alignment: .topLeading) {
                     TextEditor(text: $content)
@@ -436,7 +525,8 @@ private struct SnippetEditorView: View {
             Spacer()
 
             Button {
-                onSave(title, content)
+                let tags = Snippet.parseTags(tagsText)
+                onSave(title, content, group, tags.isEmpty ? nil : tags)
             } label: {
                 Text(L10n.t("snippets.save"))
                     .font(.system(size: 12, weight: .semibold))

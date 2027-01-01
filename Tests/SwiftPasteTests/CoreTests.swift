@@ -177,6 +177,9 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(expanded, "2026-06-15 09:05 2026-06-15 09:05 [copied]")
         XCTAssertEqual(SnippetTemplate.expand("plain", now: now), "plain")
         XCTAssertEqual(SnippetTemplate.expand("{clipboard}", now: now, clipboard: nil), "")
+        let extra = SnippetTemplate.expand("{year}-{month}-{day} {weekday} {timestamp}", now: now)
+        XCTAssertTrue(extra.hasPrefix("2026-06-15 "))
+        XCTAssertTrue(extra.hasSuffix("\(Int(now.timeIntervalSince1970))"))
     }
 
     func testTextTransforms() {
@@ -638,6 +641,28 @@ final class CoreTests: XCTestCase {
         let raw = ["  alpha ", "ALPHA", "", "beta", " gamma ", "beta", "delta", "eps", "zeta", "eta", "theta", "iota"]
         let normalized = AppSettings.normalizedRecentSearches(raw, limit: 4)
         XCTAssertEqual(normalized, ["alpha", "beta", "gamma", "delta"])
+    }
+
+    @MainActor
+    func testSnippetMetadataPersistsAndTagsParse() {
+        let root = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storage = DiskStorage(rootURL: root)
+        let store = SnippetStore(storage: storage)
+        store.bootstrap()
+        let added = store.add(
+            title: "Reply",
+            content: "Hello {year}",
+            group: "Work",
+            tags: Snippet.parseTags("support, vip, Support")
+        )!
+        XCTAssertEqual(added.normalizedGroup, "Work")
+        XCTAssertEqual(added.tagList, ["support", "vip"])
+        store.update(id: added.id, title: "Reply", content: "Hello {year}", group: "Personal", tags: ["a"])
+        let reloaded = DiskStorage(rootURL: root).loadSnippets()
+        XCTAssertEqual(reloaded.count, 1)
+        XCTAssertEqual(reloaded[0].normalizedGroup, "Personal")
+        XCTAssertEqual(reloaded[0].tagList, ["a"])
     }
 
     @MainActor

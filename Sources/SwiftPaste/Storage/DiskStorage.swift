@@ -1225,6 +1225,13 @@ final class DiskStorage: @unchecked Sendable {
 
     // MARK: - Snippet persistence
 
+    private struct SnippetMetadata: Codable {
+        var group: String?
+        var tags: [String]?
+    }
+
+    private static let snippetMetadataKey = "snippet_metadata_v1"
+
     private func readSnippets() -> [Snippet] {
         guard let db = openDatabaseIfNeeded() else { return [] }
         let sql = """
@@ -1251,7 +1258,32 @@ final class DiskStorage: @unchecked Sendable {
                 updatedAt: Date(timeIntervalSinceReferenceDate: sqlite3_column_double(statement, 4))
             ))
         }
+        if let metadata = readSnippetMetadata(db) {
+            for index in snippets.indices {
+                if let meta = metadata[snippets[index].id.uuidString] {
+                    snippets[index].group = meta.group
+                    snippets[index].tags = meta.tags
+                }
+            }
+        }
         return snippets
+    }
+
+    private func readSnippetMetadata(_ db: OpaquePointer) -> [String: SnippetMetadata]? {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            db,
+            "SELECT value FROM meta WHERE key = ?;",
+            -1,
+            &statement,
+            nil
+        ) == SQLITE_OK else { return nil }
+        defer { sqlite3_finalize(statement) }
+        bindText(statement, 1, Self.snippetMetadataKey)
+        guard sqlite3_step(statement) == SQLITE_ROW,
+              let value = columnText(statement, 0),
+              let data = value.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode([String: SnippetMetadata].self, from: data)
     }
 
     private func writeSnippets(_ snippets: [Snippet]) {
@@ -1291,6 +1323,34 @@ final class DiskStorage: @unchecked Sendable {
             sqlite3_bind_double(statement, 5, snippet.createdAt.timeIntervalSinceReferenceDate)
             sqlite3_bind_double(statement, 6, snippet.updatedAt.timeIntervalSinceReferenceDate)
             guard sqlite3_step(statement) == SQLITE_DONE else { throw StorageError.sqlite }
+        }
+        var metadata: [String: SnippetMetadata] = [:]
+        for snippet in snippets where snippet.normalizedGroup != nil || !snippet.tagList.isEmpty {
+            metadata[snippet.id.uuidString] = SnippetMetadata(
+                group: snippet.normalizedGroup,
+                tags: snippet.tagList.isEmpty ? nil : snippet.tagList
+            )
+        }
+        if metadata.isEmpty {
+            guard exec(
+                db,
+                "DELETE FROM meta WHERE key = '\(Self.snippetMetadataKey)';"
+            ) else { throw StorageError.sqlite }
+        } else {
+            let data = try JSONEncoder().encode(metadata)
+            let value = String(decoding: data, as: UTF8.self)
+            var metaStatement: OpaquePointer?
+            guard sqlite3_prepare_v2(
+                db,
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?);",
+                -1,
+                &metaStatement,
+                nil
+            ) == SQLITE_OK else { throw StorageError.sqlite }
+            defer { sqlite3_finalize(metaStatement) }
+            bindText(metaStatement, 1, Self.snippetMetadataKey)
+            bindText(metaStatement, 2, value)
+            guard sqlite3_step(metaStatement) == SQLITE_DONE else { throw StorageError.sqlite }
         }
     }
 

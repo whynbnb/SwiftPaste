@@ -9,6 +9,52 @@ struct Snippet: Identifiable, Codable, Equatable, Sendable {
     var content: String
     var createdAt: Date
     var updatedAt: Date
+    /// Optional folder/group name for organizing snippets.
+    var group: String? = nil
+    /// Optional free-form tags.
+    var tags: [String]? = nil
+
+    init(
+        id: UUID,
+        title: String,
+        content: String,
+        createdAt: Date,
+        updatedAt: Date,
+        group: String? = nil,
+        tags: [String]? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.content = content
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.group = group
+        self.tags = tags
+    }
+
+    var normalizedGroup: String? {
+        let value = group?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return value.isEmpty ? nil : value
+    }
+
+    var tagList: [String] {
+        tags ?? []
+    }
+
+    /// Splits a comma/ideographic-comma separated tag field into normalized,
+    /// deduplicated tags.
+    static func parseTags(_ raw: String) -> [String] {
+        let separators = CharacterSet(charactersIn: ",，")
+        var seen = Set<String>()
+        var result: [String] = []
+        for part in raw.components(separatedBy: separators) {
+            let value = part.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !value.isEmpty else { continue }
+            guard seen.insert(value.lowercased()).inserted else { continue }
+            result.append(value)
+        }
+        return result
+    }
 
     /// Title shown in the list; falls back to the first non-empty content line.
     var displayTitle: String {
@@ -73,6 +119,28 @@ enum SnippetTemplate {
         if result.contains("{clipboard}") {
             result = result.replacingOccurrences(of: "{clipboard}", with: clipboard ?? "")
         }
+        if result.contains("{year}") {
+            formatter.dateFormat = "yyyy"
+            result = result.replacingOccurrences(of: "{year}", with: formatter.string(from: now))
+        }
+        if result.contains("{month}") {
+            formatter.dateFormat = "MM"
+            result = result.replacingOccurrences(of: "{month}", with: formatter.string(from: now))
+        }
+        if result.contains("{day}") {
+            formatter.dateFormat = "dd"
+            result = result.replacingOccurrences(of: "{day}", with: formatter.string(from: now))
+        }
+        if result.contains("{weekday}") {
+            formatter.dateFormat = "EEE"
+            result = result.replacingOccurrences(of: "{weekday}", with: formatter.string(from: now))
+        }
+        if result.contains("{timestamp}") {
+            result = result.replacingOccurrences(
+                of: "{timestamp}",
+                with: String(Int(now.timeIntervalSince1970))
+            )
+        }
         return result
     }
 }
@@ -97,17 +165,25 @@ final class SnippetStore: ObservableObject {
 
     /// Adds a snippet at the top. Empty content is rejected.
     @discardableResult
-    func add(title: String, content: String) -> Snippet? {
+    func add(
+        title: String,
+        content: String,
+        group: String? = nil,
+        tags: [String]? = nil
+    ) -> Snippet? {
         guard !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return nil
         }
         let now = Date()
+        let cleanedGroup = group?.trimmingCharacters(in: .whitespacesAndNewlines)
         let snippet = Snippet(
             id: UUID(),
             title: title.trimmingCharacters(in: .whitespacesAndNewlines),
             content: content,
             createdAt: now,
-            updatedAt: now
+            updatedAt: now,
+            group: (cleanedGroup?.isEmpty ?? true) ? nil : cleanedGroup,
+            tags: (tags?.isEmpty ?? true) ? nil : tags
         )
         snippets.insert(snippet, at: 0)
         persist()
@@ -117,12 +193,21 @@ final class SnippetStore: ObservableObject {
     /// Replaces the title and body of an existing snippet. Returns false when
     /// the snippet no longer exists or the new body is empty.
     @discardableResult
-    func update(id: UUID, title: String, content: String) -> Bool {
+    func update(
+        id: UUID,
+        title: String,
+        content: String,
+        group: String? = nil,
+        tags: [String]? = nil
+    ) -> Bool {
         guard let index = snippets.firstIndex(where: { $0.id == id }),
               !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { return false }
         snippets[index].title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         snippets[index].content = content
+        let cleanedGroup = group?.trimmingCharacters(in: .whitespacesAndNewlines)
+        snippets[index].group = (cleanedGroup?.isEmpty ?? true) ? nil : cleanedGroup
+        snippets[index].tags = (tags?.isEmpty ?? true) ? nil : tags
         snippets[index].updatedAt = Date()
         persist()
         return true
