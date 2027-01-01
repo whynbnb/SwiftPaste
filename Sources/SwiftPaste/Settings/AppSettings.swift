@@ -5,6 +5,8 @@ import Carbon
 enum AppLanguage: String, CaseIterable, Identifiable {
     case system
     case zhHans
+    case zhHant
+    case ja
     case en
 
     var id: String { rawValue }
@@ -13,6 +15,8 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         switch self {
         case .system: return L10n.t("lang.system")
         case .zhHans: return "简体中文"
+        case .zhHant: return "繁體中文"
+        case .ja: return "日本語"
         case .en: return "English"
         }
     }
@@ -21,10 +25,18 @@ enum AppLanguage: String, CaseIterable, Identifiable {
     var resolvedCode: String {
         switch self {
         case .zhHans: return "zh-Hans"
+        case .zhHant: return "zh-Hant"
+        case .ja: return "ja"
         case .en: return "en"
         case .system:
             let preferred = Locale.preferredLanguages.first ?? "en"
-            if preferred.hasPrefix("zh") { return "zh-Hans" }
+            let lower = preferred.lowercased()
+            if lower.hasPrefix("ja") { return "ja" }
+            if lower.hasPrefix("zh-hant") || lower.hasPrefix("zh-tw")
+                || lower.hasPrefix("zh-hk") || lower.hasPrefix("zh-mo") {
+                return "zh-Hant"
+            }
+            if lower.hasPrefix("zh") { return "zh-Hans" }
             return "en"
         }
     }
