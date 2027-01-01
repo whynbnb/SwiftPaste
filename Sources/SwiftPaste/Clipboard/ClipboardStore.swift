@@ -791,6 +791,11 @@ final class ClipboardStore: ObservableObject {
                 return
             }
             currentClipboard = persisted.item
+        } else if !record, let current = currentClipboard,
+                  current.contentHash == draft.contentHash {
+            // A non-recording refresh after a paste (for example a favorite-only
+            // clip) should keep showing the item that was pasted instead of
+            // creating an ephemeral duplicate or re-recording it.
         } else {
             // Show live content without adding to history (ephemeral disk payload).
             currentClipboard = persistDraft(draft, ephemeral: true, sourceBundleID: sourceBundleID)?.item
@@ -1523,8 +1528,9 @@ final class ClipboardStore: ObservableObject {
             let pasteboard = NSPasteboard.general
             guard let own = self.selfWrittenChangeCount,
                   pasteboard.changeCount == own else { return }
-            // Sync current strip without re-recording (hash already known).
-            self.refreshFromPasteboard(pasteboard, force: true)
+            // Sync current strip without re-recording (hash already known or
+            // favorite-only content that should not be added to history).
+            self.refreshFromPasteboard(pasteboard, force: true, record: false)
         }
         return true
     }
