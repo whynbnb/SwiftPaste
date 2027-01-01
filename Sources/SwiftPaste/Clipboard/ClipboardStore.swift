@@ -278,10 +278,40 @@ final class ClipboardStore: ObservableObject {
         }
     }
 
+    private struct PreparedImportedItems: Sendable {
+        let items: [ClipboardItem]
+        let bodies: [UUID: String]
+        let skipped: Int
+    }
+
+    /// Converts imported text payload files into inline SQLite bodies off the
+    /// main actor where possible, returning the prepared items and bodies.
+    private nonisolated static func prepareImportedItems(
+        _ rawItems: [ClipboardItem],
+        storage: DiskStorage
+    ) -> PreparedImportedItems {
+        var items: [ClipboardItem] = []
+        var bodies: [UUID: String] = [:]
+        var skipped = 0
+        items.reserveCapacity(rawItems.count)
+        for raw in rawItems {
+            guard let prepared = prepareImportedItem(raw, storage: storage) else {
+                skipped += 1
+                continue
+            }
+            items.append(prepared.item)
+            if let body = prepared.textBody {
+                bodies[prepared.item.id] = body
+            }
+        }
+        return PreparedImportedItems(items: items, bodies: bodies, skipped: skipped)
+    }
+
     /// Converts an imported text payload file into inline SQLite text when it
     /// fits the inline threshold. Returns the item plus its body for insertion.
-    private func prepareImportedItem(
-        _ item: ClipboardItem
+    private nonisolated static func prepareImportedItem(
+        _ item: ClipboardItem,
+        storage: DiskStorage
     ) -> (item: ClipboardItem, textBody: String?)? {
         guard item.type == .text else { return (item, nil) }
         guard let relativePath = item.payloadRelativePath,
@@ -351,54 +381,47 @@ final class ClipboardStore: ObservableObject {
     /// is removed. History stays capped by the current item limit unless it is
     /// unlimited (0).
     @discardableResult
-    func applyImportedBackup(_ backup: BackupService.ImportedBackup) -> BackupService.ApplyResult {
-        var skipped = backup.invalidCount
+    func applyImportedBackup(_ backup: BackupService.ImportedBackup) async -> BackupService.ApplyResult {
+        let storage = self.storage
+        let preparedHistory = await Task.detached(priority: .utility) {
+            Self.prepareImportedItems(backup.history, storage: storage)
+        }.value
+        let preparedFavorites = await Task.detached(priority: .utility) {
+            Self.prepareImportedItems(backup.favorites, storage: storage)
+        }.value
+        var skipped = backup.invalidCount + preparedHistory.skipped + preparedFavorites.skipped
         var importedHistoryCount = 0
         var importedFavoriteCount = 0
         var trimmedCurrent = false
 
         var seenHistory = knownHashes
         var newHistory: [ClipboardItem] = []
-        var historyBodies: [UUID: String] = [:]
-        for raw in backup.history {
+        let historyBodies: [UUID: String] = preparedHistory.bodies
+        for raw in preparedHistory.items {
             guard seenHistory.insert(raw.contentHash).inserted else {
                 storage.deletePayload(relativePath: raw.payloadRelativePath)
                 if raw.type == .text { storage.deleteRichFormats(itemID: raw.id) }
                 skipped += 1
                 continue
             }
-            guard let prepared = prepareImportedItem(raw) else {
-                skipped += 1
-                continue
-            }
-            newHistory.append(prepared.item)
-            if let body = prepared.textBody {
-                historyBodies[prepared.item.id] = body
-            }
+            newHistory.append(raw)
         }
 
         var seenFavorites = favoriteHashes
         var newFavorites: [ClipboardItem] = []
-        var favoriteBodies: [UUID: String] = [:]
-        for raw in backup.favorites {
+        let favoriteBodies: [UUID: String] = preparedFavorites.bodies
+        for raw in preparedFavorites.items {
             guard seenFavorites.insert(raw.contentHash).inserted else {
                 storage.deletePayload(relativePath: raw.payloadRelativePath)
                 if raw.type == .text { storage.deleteRichFormats(itemID: raw.id) }
                 skipped += 1
                 continue
             }
-            guard let prepared = prepareImportedItem(raw) else {
-                skipped += 1
-                continue
-            }
-            newFavorites.append(prepared.item)
-            if let body = prepared.textBody {
-                favoriteBodies[prepared.item.id] = body
-            }
+            newFavorites.append(raw)
         }
 
         if !newHistory.isEmpty || !newFavorites.isEmpty {
-            createSafetyBackup(reason: "import-backup")
+            await createSafetyBackupAsync(reason: "import-backup")
         }
 
         if !newHistory.isEmpty {
@@ -500,37 +523,56 @@ final class ClipboardStore: ObservableObject {
         )
     }
 
+    /// Asynchronous safety backup used by restore/import so large archives do
+    /// not block the main actor. Retries if the store changed while the backup
+    /// was being written, keeping the archive a faithful pre-mutation snapshot.
+    private func createSafetyBackupAsync(reason: String) async {
+        let storage = self.storage
+        while true {
+            let history = items
+            let favorites = favorites
+            let snippets = SnippetStore.shared.snippets
+            await Task.detached(priority: .utility) {
+                _ = SafetyBackupService.create(
+                    reason: reason,
+                    history: history,
+                    favorites: favorites,
+                    snippets: snippets,
+                    storage: storage
+                )
+            }.value
+            if history == items,
+               favorites == self.favorites,
+               snippets == SnippetStore.shared.snippets {
+                return
+            }
+        }
+    }
+
     /// Replaces all current history and favorites with an imported backup.
     /// Creates a safety backup first and refreshes the live clipboard strip;
     /// snippets are replaced separately by SnippetStore.
     @discardableResult
-    func replaceWithImportedBackup(_ backup: BackupService.ImportedBackup) -> BackupService.ApplyResult {
-        if !items.isEmpty || !favorites.isEmpty || !SnippetStore.shared.snippets.isEmpty {
-            createSafetyBackup(reason: "restore-backup")
-        }
-
+    func replaceWithImportedBackup(_ backup: BackupService.ImportedBackup) async -> BackupService.ApplyResult {
         // Prepare imported items before clearing so a malformed entry can't
-        // leave the store empty.
-        var newHistory: [ClipboardItem] = []
-        var historyBodies: [UUID: String] = [:]
-        var skipped = backup.invalidCount
-        for raw in backup.history.sorted(by: { $0.createdAt > $1.createdAt }) {
-            guard let prepared = prepareImportedItem(raw) else {
-                skipped += 1
-                continue
-            }
-            newHistory.append(prepared.item)
-            if let body = prepared.textBody { historyBodies[prepared.item.id] = body }
-        }
-        var newFavorites: [ClipboardItem] = []
-        var favoriteBodies: [UUID: String] = [:]
-        for raw in backup.favorites.sorted(by: { $0.createdAt > $1.createdAt }) {
-            guard let prepared = prepareImportedItem(raw) else {
-                skipped += 1
-                continue
-            }
-            newFavorites.append(prepared.item)
-            if let body = prepared.textBody { favoriteBodies[prepared.item.id] = body }
+        // leave the store empty. Preparation only touches fresh imported files.
+        let storage = self.storage
+        let sortedHistory = backup.history.sorted(by: { $0.createdAt > $1.createdAt })
+        let sortedFavorites = backup.favorites.sorted(by: { $0.createdAt > $1.createdAt })
+        let preparedHistory = await Task.detached(priority: .utility) {
+            Self.prepareImportedItems(sortedHistory, storage: storage)
+        }.value
+        let preparedFavorites = await Task.detached(priority: .utility) {
+            Self.prepareImportedItems(sortedFavorites, storage: storage)
+        }.value
+        let newHistory = preparedHistory.items
+        let historyBodies = preparedHistory.bodies
+        let newFavorites = preparedFavorites.items
+        let favoriteBodies = preparedFavorites.bodies
+        let skipped = backup.invalidCount + preparedHistory.skipped + preparedFavorites.skipped
+
+        if !items.isEmpty || !favorites.isEmpty || !SnippetStore.shared.snippets.isEmpty {
+            await createSafetyBackupAsync(reason: "restore-backup")
         }
 
         let oldHistory = items

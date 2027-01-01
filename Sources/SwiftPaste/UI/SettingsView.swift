@@ -1833,7 +1833,9 @@ struct SettingsView: View {
             dataRow(
                 title: L10n.t("settings.clear_history"),
                 subtitle: L10n.format("settings.max_items_value", store.items.count),
-                disabled: store.items.isEmpty || maintenance.isCompacting
+                disabled: store.items.isEmpty
+                    || maintenance.isCompacting
+                    || backup.operation != nil
             ) {
                 confirmClearHistory = true
             }
@@ -1844,9 +1846,11 @@ struct SettingsView: View {
                 dataRow(
                     title: L10n.t("settings.clear_favorites"),
                     subtitle: L10n.format("settings.max_items_value", store.favorites.count),
-                    disabled: store.favorites.isEmpty || maintenance.isCompacting
-                ) {
-                    confirmClearFavorites = true
+                    disabled: store.favorites.isEmpty
+                        || maintenance.isCompacting
+                        || backup.operation != nil
+                    ) {
+                        confirmClearFavorites = true
                 }
             }
 
@@ -2166,31 +2170,37 @@ struct SettingsView: View {
 
     private func confirmPendingImport(_ pending: PendingBackupImport) {
         backup.pendingImport = nil
-        if pending.mode == .replace {
-            let result = store.replaceWithImportedBackup(pending.backup)
-            let snippetCount = snippets.replace(imported: pending.backup.snippets)
+        backup.notice = nil
+        backup.error = nil
+        backup.operation = .importBackup
+        Task { @MainActor in
+            defer { backup.operation = nil }
+            if pending.mode == .replace {
+                let result = await store.replaceWithImportedBackup(pending.backup)
+                let snippetCount = snippets.replace(imported: pending.backup.snippets)
+                HotkeyManager.shared.applyFromSettings()
+                backup.notice = L10n.format(
+                    "backup.restore_done",
+                    result.historyCount,
+                    result.favoriteCount,
+                    snippetCount,
+                    result.skippedCount
+                )
+                storageRevision &+= 1
+                return
+            }
+            let result = await store.applyImportedBackup(pending.backup)
+            let snippetResult = snippets.merge(imported: pending.backup.snippets)
             HotkeyManager.shared.applyFromSettings()
             backup.notice = L10n.format(
-                "backup.restore_done",
+                "backup.import_done",
                 result.historyCount,
                 result.favoriteCount,
-                snippetCount,
-                result.skippedCount
+                snippetResult.added + snippetResult.updated,
+                result.skippedCount + snippetResult.skipped
             )
             storageRevision &+= 1
-            return
         }
-        let result = store.applyImportedBackup(pending.backup)
-        let snippetResult = snippets.merge(imported: pending.backup.snippets)
-        HotkeyManager.shared.applyFromSettings()
-        backup.notice = L10n.format(
-            "backup.import_done",
-            result.historyCount,
-            result.favoriteCount,
-            snippetResult.added + snippetResult.updated,
-            result.skippedCount + snippetResult.skipped
-        )
-        storageRevision &+= 1
     }
 
     private func cancelPendingImport() {
