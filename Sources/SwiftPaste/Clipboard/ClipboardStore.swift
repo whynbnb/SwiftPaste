@@ -1551,6 +1551,17 @@ final class ClipboardStore: ObservableObject {
         return addAsNewEntry(result)
     }
 
+    /// Saves edited text as the newest entry (or bumps the existing identical
+    /// entry) and copies it to the system pasteboard.
+    @discardableResult
+    func editAndCopyText(_ item: ClipboardItem, text: String) -> ClipboardItem? {
+        guard item.type == .text,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return addAsNewEntry(text)
+    }
+
     /// Runs on-demand OCR for an image clip. The recognition itself happens off
     /// the main actor; nothing is retained afterwards.
     func recognizeText(in item: ClipboardItem) async -> String? {

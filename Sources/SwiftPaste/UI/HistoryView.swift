@@ -255,6 +255,8 @@ struct HistoryRootView: View {
     @State private var isExportingSelection = false
     @State private var batchNotice: String?
     @State private var batchError: String?
+    /// Text entry currently open in the editor sheet.
+    @State private var editingTextItem: ClipboardItem?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -327,6 +329,7 @@ struct HistoryRootView: View {
             confirmBatchDelete = false
             batchNotice = nil
             batchError = nil
+            editingTextItem = nil
             recognitionNoticeTask?.cancel()
             recognitionNoticeTask = nil
             recognitionNotice = nil
@@ -420,6 +423,23 @@ struct HistoryRootView: View {
             Button(L10n.t("action.ok"), role: .cancel) {}
         } message: {
             Text(batchError ?? "")
+        }
+        .sheet(item: $editingTextItem) { item in
+            TextEditSheet(
+                item: item,
+                store: store,
+                onCancel: { editingTextItem = nil },
+                onCopy: { updated in
+                    editingTextItem = nil
+                    if prefs.favoritesEnabled { selectedTab = .history }
+                    hoveredItemID = nil
+                    hoveredCurrentItemID = nil
+                    onHoverItem?(nil)
+                    if updated != nil {
+                        onClose()
+                    }
+                }
+            )
         }
     }
 
@@ -1059,6 +1079,8 @@ struct HistoryRootView: View {
                     handleQuickAction(action)
                 } onQuickLook: {
                     onQuickLook?(item)
+                } onEdit: {
+                    editingTextItem = item
                 }
                 .appGlass(cornerRadius: 12, tint: Color.accentColor.opacity(0.10))
                 .onGeometryChange(for: CGFloat.self) { proxy in
@@ -1570,6 +1592,8 @@ struct HistoryRootView: View {
                                     handleQuickAction(action)
                                 } onQuickLook: {
                                     onQuickLook?(item)
+                                } onEdit: {
+                                    editingTextItem = item
                                 }
                             )
                             .id(item.id)
@@ -1864,6 +1888,7 @@ struct HistoryRow: View {
     var onTransform: (TextTransform) -> Void = { _ in }
     var onQuickAction: (RowQuickAction) -> Void = { _ in }
     var onQuickLook: () -> Void = {}
+    var onEdit: () -> Void = {}
 
     @State private var thumb: NSImage?
     @State private var swatch: NSColor?
@@ -2018,6 +2043,9 @@ struct HistoryRow: View {
                                 onTransform(transform)
                             }
                         }
+                    }
+                    Button(L10n.t("action.edit_text")) {
+                        onEdit()
                     }
                     Button(L10n.t("action.export_text")) {
                         presentSavePanel(
@@ -2376,6 +2404,64 @@ struct HistoryRow: View {
             return L10n.format("row.image_plain", time)
         case .file:
             return L10n.format("row.file", item.filePaths.count, time)
+        }
+    }
+}
+
+/// Sheet for editing a text clip before copying it. The edited result is added
+/// as the newest entry and copied, so the original stays available.
+private struct TextEditSheet: View {
+    let item: ClipboardItem
+    @ObservedObject var store: ClipboardStore
+    var onCancel: () -> Void
+    var onCopy: (ClipboardItem?) -> Void
+
+    @State private var text = ""
+    @State private var didLoad = false
+    @FocusState private var editorFocused: Bool
+
+    private var canCopy: Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(L10n.t("edit.title"))
+                    .font(.system(size: 13, weight: .semibold))
+                Spacer()
+                Text("\(text.count)")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+            }
+            TextEditor(text: $text)
+                .font(.system(size: 12, design: .monospaced))
+                .focused($editorFocused)
+                .frame(minWidth: 440, minHeight: 280)
+                .padding(4)
+                .insetSurface(cornerRadius: 10, opacity: 0.06)
+                .accessibilityLabel(L10n.t("edit.title"))
+            HStack(spacing: 8) {
+                Text(L10n.t("edit.hint"))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                Spacer()
+                Button(L10n.t("action.cancel"), action: onCancel)
+                    .keyboardShortcut(.cancelAction)
+                Button(L10n.t("edit.copy")) {
+                    onCopy(store.editAndCopyText(item, text: text))
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(!canCopy)
+            }
+        }
+        .padding(14)
+        .frame(width: 480, height: 380)
+        .onAppear {
+            guard !didLoad else { return }
+            didLoad = true
+            text = store.loadFullText(for: item) ?? ""
+            editorFocused = true
         }
     }
 }
