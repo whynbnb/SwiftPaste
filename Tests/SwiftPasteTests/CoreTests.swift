@@ -163,6 +163,13 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(try SettingsTransfer.decode(SettingsTransfer.encode(minimal)).maxItems, 1000)
     }
 
+    func testSettingsImportTrimsIgnoredContentPatterns() {
+        let cleaned = SettingsTransfer.sanitizedIgnoredContentPatterns([
+            "  ^secret  ", "^secret", "[", "   ", "token-\\d+"
+        ])
+        XCTAssertEqual(cleaned, ["^secret", "token-\\d+"])
+    }
+
     func testSnippetTemplateExpansion() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current

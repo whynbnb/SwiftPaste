@@ -161,6 +161,19 @@ enum SettingsTransfer {
         return try decode(data)
     }
 
+    /// Trims, validates, and deduplicates ignored-content regex patterns.
+    static func sanitizedIgnoredContentPatterns(_ patterns: [String]) -> [String] {
+        var seen = Set<String>()
+        var cleaned: [String] = []
+        for pattern in patterns {
+            let value = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard ContentPrivacyFilter.validates(pattern: value),
+                  seen.insert(value).inserted else { continue }
+            cleaned.append(value)
+        }
+        return cleaned
+    }
+
     /// Applies validated fields through AppPreferences so normal side effects
     /// (theme, localization, hotkey registration, cleanup) run immediately.
     @MainActor
@@ -238,12 +251,7 @@ enum SettingsTransfer {
             prefs.ignoreSensitiveContent = value
         }
         if let patterns = settings.ignoredContentPatterns {
-            var seen = Set<String>()
-            prefs.ignoredContentPatterns = patterns.filter { pattern in
-                let value = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
-                return ContentPrivacyFilter.validates(pattern: value)
-                    && seen.insert(value).inserted
-            }
+            prefs.ignoredContentPatterns = Self.sanitizedIgnoredContentPatterns(patterns)
         }
         if let apps = settings.blacklistedApps {
             let current = Bundle.main.bundleIdentifier
