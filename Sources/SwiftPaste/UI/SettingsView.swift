@@ -68,6 +68,11 @@ private struct PendingStorageCleanup: Identifiable {
     let plan: StorageLimitPlanResult
 }
 
+private struct PendingTypeCleanup: Identifiable {
+    let id = UUID()
+    let plan: TypeCleanupPlanResult
+}
+
 private struct StorageStatsKey: Equatable {
     let historyCount: Int
     let favoriteCount: Int
@@ -95,6 +100,8 @@ struct SettingsView: View {
     @State private var pendingCleanup: PendingCleanup?
     @State private var pendingOrphanCleanup: PendingOrphanCleanup?
     @State private var pendingStorageCleanup: PendingStorageCleanup?
+    @State private var pendingTypeCleanup: PendingTypeCleanup?
+    @State private var typeCleanupBusy = false
     @State private var showCustomStorageLimitEditor = false
     @State private var customStorageLimitText = ""
     @State private var storageLimitBusy = false
@@ -354,6 +361,39 @@ struct SettingsView: View {
             Text(L10n.format(
                 "maintenance.storage_limit_confirm_message",
                 pending.plan.itemIDs.count,
+                Self.formatBytes(pending.plan.estimatedBytes)
+            ))
+        }
+        .alert(
+            L10n.t("maintenance.type_cleanup_confirm_title"),
+            isPresented: Binding(
+                get: { pendingTypeCleanup != nil },
+                set: { if !$0 { pendingTypeCleanup = nil } }
+            ),
+            presenting: pendingTypeCleanup
+        ) { pending in
+            Button(L10n.t("action.cancel"), role: .cancel) { pendingTypeCleanup = nil }
+            Button(L10n.t("action.confirm"), role: .destructive) {
+                pendingTypeCleanup = nil
+                let removed = store.applyTypeCleanup(pending.plan)
+                if removed > 0 {
+                    maintenance.notice = L10n.format(
+                        "maintenance.type_cleanup_done",
+                        removed,
+                        Self.typeName(pending.plan.type),
+                        Self.formatBytes(pending.plan.estimatedBytes)
+                    )
+                    storageRevision &+= 1
+                    if prefs.autoCompactAfterCleanup {
+                        beginCompactDatabase()
+                    }
+                }
+            }
+        } message: { pending in
+            Text(L10n.format(
+                "maintenance.type_cleanup_confirm_message",
+                pending.plan.itemIDs.count,
+                Self.typeName(pending.plan.type),
                 Self.formatBytes(pending.plan.estimatedBytes)
             ))
         }
@@ -1160,6 +1200,34 @@ struct SettingsView: View {
                 .foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
 
+            Divider().opacity(0.4)
+
+            dataRow(
+                title: L10n.t("settings.clean_text_history"),
+                subtitle: typeCleanupSubtitle(.text),
+                actionTitle: L10n.t("action.clean_now"),
+                disabled: backup.operation != nil
+                    || maintenance.isCompacting
+                    || typeCleanupBusy
+                    || !store.items.contains { $0.type == .text }
+            ) {
+                requestTypeCleanup(.text)
+            }
+
+            Divider().opacity(0.4)
+
+            dataRow(
+                title: L10n.t("settings.clean_image_history"),
+                subtitle: typeCleanupSubtitle(.image),
+                actionTitle: L10n.t("action.clean_now"),
+                disabled: backup.operation != nil
+                    || maintenance.isCompacting
+                    || typeCleanupBusy
+                    || !store.items.contains { $0.type == .image }
+            ) {
+                requestTypeCleanup(.image)
+            }
+
             if maintenance.isCompacting {
                 Divider().opacity(0.4)
 
@@ -1359,6 +1427,38 @@ struct SettingsView: View {
             Self.formatBytes(breakdown.favoritePayloadBytes),
             Self.formatBytes(storageBytes ?? 0)
         )
+    }
+
+    private var typeCleanupSubtitle: (ClipboardContentType) -> String {
+        { type in
+            let count = store.items.reduce(0) { $0 + ($1.type == type ? 1 : 0) }
+            guard count > 0 else {
+                return L10n.format("maintenance.type_cleanup_none", Self.typeName(type))
+            }
+            return L10n.format("maintenance.type_cleanup_summary", count, Self.typeName(type))
+        }
+    }
+
+    private static func typeName(_ type: ClipboardContentType) -> String {
+        L10n.t("type.\(type.rawValue)")
+    }
+
+    private func requestTypeCleanup(_ type: ClipboardContentType) {
+        guard !typeCleanupBusy else { return }
+        maintenance.notice = nil
+        maintenance.error = nil
+        typeCleanupBusy = true
+        Task { @MainActor in
+            defer { typeCleanupBusy = false }
+            if let plan = await store.planTypeCleanup(type: type) {
+                pendingTypeCleanup = PendingTypeCleanup(plan: plan)
+            } else {
+                maintenance.notice = L10n.format(
+                    "maintenance.type_cleanup_none",
+                    Self.typeName(type)
+                )
+            }
+        }
     }
 
     private func requestOrphanCleanup() {

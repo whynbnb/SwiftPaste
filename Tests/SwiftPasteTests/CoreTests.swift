@@ -514,6 +514,42 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(imported.history[0].preview, item.preview)
     }
 
+    func testTypeCleanupPlanCountsOnlyMatchingHistory() {
+        let root = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storage = DiskStorage(rootURL: root)
+        let textID = UUID()
+        let otherTextID = UUID()
+        let imageID = UUID()
+        let textBody = "inline text for cleanup"
+        storage.insertItem(makeTextItem(id: textID, body: textBody), textBody: textBody, in: .history)
+        storage.insertItem(makeTextItem(id: otherTextID, body: "other"), textBody: "other", in: .history)
+        let imageItem = ClipboardItem(
+            id: imageID,
+            type: .image,
+            createdAt: Date(),
+            preview: "img",
+            payloadRelativePath: "payloads/\(imageID.uuidString).png",
+            filePaths: [],
+            contentHash: "img-hash",
+            textLength: 0,
+            lineCount: nil,
+            sourceBundleID: nil,
+            imagePixelWidth: 10,
+            imagePixelHeight: 10
+        )
+        storage.insertItem(imageItem, textBody: nil, in: .history)
+        storage.flushWrites()
+        let textPlan = storage.planTypeCleanup(
+            items: [makeTextItem(id: textID, body: textBody), makeTextItem(id: otherTextID, body: "other"), imageItem],
+            type: .text
+        )
+        XCTAssertEqual(Set(textPlan.itemIDs), Set([textID, otherTextID]))
+        XCTAssertEqual(textPlan.estimatedBytes, Int64(textBody.utf8.count + "other".utf8.count))
+        let imagePlan = storage.planTypeCleanup(items: [imageItem], type: .image)
+        XCTAssertEqual(imagePlan.itemIDs, [imageID])
+    }
+
     func testRecentSearchNormalizationDeduplicatesAndTrims() {
         let raw = ["  alpha ", "ALPHA", "", "beta", " gamma ", "beta", "delta", "eps", "zeta", "eta", "theta", "iota"]
         let normalized = AppSettings.normalizedRecentSearches(raw, limit: 4)

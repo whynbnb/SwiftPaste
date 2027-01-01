@@ -959,6 +959,31 @@ final class ClipboardStore: ObservableObject {
         )
     }
 
+    /// Estimates removing all history items of one type (favorites stay intact).
+    func planTypeCleanup(type: ClipboardContentType) async -> TypeCleanupPlanResult? {
+        let snapshot = items
+        guard snapshot.contains(where: { $0.type == type }) else { return nil }
+        let storage = self.storage
+        let plan = await Task.detached(priority: .utility) {
+            storage.planTypeCleanup(items: snapshot, type: type)
+        }.value
+        return plan.itemIDs.isEmpty ? nil : plan
+    }
+
+    /// Deletes the planned history items that are still present. Creates a
+    /// safety backup first when more than one item is removed.
+    @discardableResult
+    func applyTypeCleanup(_ plan: TypeCleanupPlanResult) -> Int {
+        let idSet = Set(plan.itemIDs)
+        let targets = items.filter { idSet.contains($0.id) && $0.type == plan.type }
+        guard !targets.isEmpty else { return 0 }
+        let removed = removeHistoryItems(targets)
+        if removed > 0 {
+            AppLog.shared.log("type cleanup removed \(removed) \(plan.type.rawValue) history items")
+        }
+        return removed
+    }
+
     /// Automatic storage-limit enforcement used at launch, hourly, and when the
     /// setting changes. When "don't auto-clean over limit" is on, this only
     /// refreshes the panel warning and leaves history intact.

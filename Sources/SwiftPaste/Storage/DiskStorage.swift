@@ -21,6 +21,13 @@ struct StorageLimitPlanResult: Sendable {
     let limitBytes: Int64
 }
 
+/// Plan for deleting history entries of one content type.
+struct TypeCleanupPlanResult: Sendable {
+    let type: ClipboardContentType
+    let itemIDs: [UUID]
+    let estimatedBytes: Int64
+}
+
 /// Result of a lightweight database integrity check.
 struct DatabaseIntegrityResult: Sendable {
     let ok: Bool
@@ -1519,6 +1526,26 @@ final class DiskStorage: @unchecked Sendable {
 
     /// Total size of the SwiftPaste data directory (database, payloads and
     /// legacy archives) used for the settings storage summary. Runs off-main.
+    /// Estimates deleting every history item of one type. File-backed and
+    /// inline text bytes are both counted; favorites are not part of `items`.
+    func planTypeCleanup(items: [ClipboardItem], type: ClipboardContentType) -> TypeCleanupPlanResult {
+        let matching = items.filter { $0.type == type }
+        var bytes: Int64 = 0
+        for item in matching {
+            if let size = payloadByteSize(relativePath: item.payloadRelativePath) {
+                bytes += size
+            } else if item.type == .text, item.payloadRelativePath == nil,
+                      let size = textByteSize(itemID: item.id) {
+                bytes += size
+            }
+        }
+        return TypeCleanupPlanResult(
+            type: type,
+            itemIDs: matching.map(\.id),
+            estimatedBytes: bytes
+        )
+    }
+
     func storageSizeOnDisk() -> Int64 {
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
         guard let enumerator = fileManager.enumerator(
