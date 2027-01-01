@@ -92,6 +92,11 @@ final class DiskStorage: @unchecked Sendable {
     private var databaseFailed = false
 
     private convenience init() {
+        if let override = ProcessInfo.processInfo.environment["SWIFTPASTE_DATA_DIR"],
+           !override.isEmpty {
+            self.init(rootURL: URL(fileURLWithPath: override, isDirectory: true))
+            return
+        }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         self.init(rootURL: base.appendingPathComponent("SwiftPaste", isDirectory: true))
     }
