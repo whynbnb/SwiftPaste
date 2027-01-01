@@ -599,6 +599,25 @@ final class CoreTests: XCTestCase {
     }
 
     @MainActor
+    func testSnippetReplaceDiscardsOldAndDeduplicates() {
+        let root = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storage = DiskStorage(rootURL: root)
+        let store = SnippetStore(storage: storage)
+        store.bootstrap()
+        let old = store.add(title: "Old", content: "old body")!
+        let imported = [
+            Snippet(id: UUID(), title: "A", content: "same", createdAt: Date(), updatedAt: Date()),
+            Snippet(id: UUID(), title: "A", content: "same", createdAt: Date(), updatedAt: Date()),
+            Snippet(id: UUID(), title: "B", content: "other", createdAt: Date(), updatedAt: Date())
+        ]
+        let count = store.replace(imported: imported)
+        XCTAssertEqual(count, 2)
+        XCTAssertEqual(store.snippets.count, 2)
+        XCTAssertFalse(store.snippets.contains { $0.id == old.id })
+    }
+
+    @MainActor
     func testSnippetMergeDuplicateIDsKeepsNewestForExistingSnippet() {
         let root = makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

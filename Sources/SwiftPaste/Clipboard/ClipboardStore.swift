@@ -482,6 +482,69 @@ final class ClipboardStore: ObservableObject {
         )
     }
 
+    /// Replaces all current history and favorites with an imported backup.
+    /// Creates a safety backup first and refreshes the live clipboard strip;
+    /// snippets are replaced separately by SnippetStore.
+    @discardableResult
+    func replaceWithImportedBackup(_ backup: BackupService.ImportedBackup) -> BackupService.ApplyResult {
+        if !items.isEmpty || !favorites.isEmpty || !SnippetStore.shared.snippets.isEmpty {
+            createSafetyBackup(reason: "restore-backup")
+        }
+
+        // Prepare imported items before clearing so a malformed entry can't
+        // leave the store empty.
+        var newHistory: [ClipboardItem] = []
+        var historyBodies: [UUID: String] = [:]
+        var skipped = backup.invalidCount
+        for raw in backup.history.sorted(by: { $0.createdAt > $1.createdAt }) {
+            guard let prepared = prepareImportedItem(raw) else {
+                skipped += 1
+                continue
+            }
+            newHistory.append(prepared.item)
+            if let body = prepared.textBody { historyBodies[prepared.item.id] = body }
+        }
+        var newFavorites: [ClipboardItem] = []
+        var favoriteBodies: [UUID: String] = [:]
+        for raw in backup.favorites.sorted(by: { $0.createdAt > $1.createdAt }) {
+            guard let prepared = prepareImportedItem(raw) else {
+                skipped += 1
+                continue
+            }
+            newFavorites.append(prepared.item)
+            if let body = prepared.textBody { favoriteBodies[prepared.item.id] = body }
+        }
+
+        let oldHistory = items
+        let oldFavorites = favorites
+        items = newHistory
+        favorites = newFavorites
+        knownHashes = Set(newHistory.map(\.contentHash))
+        favoriteHashes = Set(newFavorites.map(\.contentHash))
+        historyRevision &+= 1
+        favoritesRevision &+= 1
+        Self.thumbnailCache.removeAllObjects()
+        storage.clearItems(in: .history)
+        storage.clearItems(in: .favorites)
+        deletePayloadsOffMain(for: oldHistory + oldFavorites)
+        for item in newHistory {
+            storage.insertItem(item, textBody: historyBodies[item.id], in: .history)
+        }
+        for item in newFavorites {
+            storage.insertItem(item, textBody: favoriteBodies[item.id], in: .favorites)
+        }
+        storage.reorderItems(items, in: .history)
+        storage.reorderItems(favorites, in: .favorites)
+        discardCurrentClipboard()
+        refreshFromPasteboard(NSPasteboard.general, force: true, record: false)
+        AppLog.shared.log("restored backup: \(newHistory.count) history, \(newFavorites.count) favorites")
+        return BackupService.ApplyResult(
+            historyCount: newHistory.count,
+            favoriteCount: newFavorites.count,
+            skippedCount: skipped
+        )
+    }
+
     func setRecordingEnabled(_ enabled: Bool) {
         if enabled {
             resumeRecording()

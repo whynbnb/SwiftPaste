@@ -12,6 +12,7 @@ struct PendingBackupImport: Identifiable {
     let favoriteCount: Int
     let snippetCount: Int
     let skippedCount: Int
+    let mode: BackupImportMode
 }
 
 @MainActor
@@ -116,6 +117,7 @@ struct SettingsView: View {
     @State private var panelHeightText = ""
     @FocusState private var cleanupAmountFocused: Bool
     @State private var backupRange: BackupRangePreset = .all
+    @State private var backupImportMode: BackupImportMode = .merge
     @State private var backupCustomStart = Calendar.current.date(
         byAdding: .month,
         value: -1,
@@ -205,7 +207,9 @@ struct SettingsView: View {
             Text(L10n.t("settings.clear_favorites_confirm_message"))
         }
         .alert(
-            L10n.t("backup.import_confirm_title"),
+            L10n.t(backup.pendingImport?.mode == .replace
+                   ? "backup.replace_confirm_title"
+                   : "backup.import_confirm_title"),
             isPresented: Binding(
                 get: { backup.pendingImport != nil },
                 set: { if !$0, backup.pendingImport != nil { cancelPendingImport() } }
@@ -215,17 +219,32 @@ struct SettingsView: View {
             Button(L10n.t("action.cancel"), role: .cancel) {
                 cancelPendingImport()
             }
-            Button(L10n.t("action.import")) {
-                confirmPendingImport(pending)
+            if pending.mode == .replace {
+                Button(L10n.t("action.replace"), role: .destructive) {
+                    confirmPendingImport(pending)
+                }
+            } else {
+                Button(L10n.t("action.import")) {
+                    confirmPendingImport(pending)
+                }
             }
         } message: { pending in
-            Text(L10n.format(
-                "backup.import_confirm_message",
-                pending.historyCount,
-                pending.favoriteCount,
-                pending.snippetCount,
-                pending.skippedCount
-            ))
+            if pending.mode == .replace {
+                Text(L10n.format(
+                    "backup.replace_confirm_message",
+                    pending.historyCount,
+                    pending.favoriteCount,
+                    pending.snippetCount
+                ))
+            } else {
+                Text(L10n.format(
+                    "backup.import_confirm_message",
+                    pending.historyCount,
+                    pending.favoriteCount,
+                    pending.snippetCount,
+                    pending.skippedCount
+                ))
+            }
         }
         .alert(
             L10n.t("backup.failed"),
@@ -1641,11 +1660,29 @@ struct SettingsView: View {
 
             Divider().opacity(0.4)
 
+            HStack(spacing: 8) {
+                Text(L10n.t("backup.import_mode"))
+                    .font(.system(size: 12))
+                Spacer(minLength: 6)
+                Picker("", selection: $backupImportMode) {
+                    ForEach(BackupImportMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(width: 170, alignment: .trailing)
+            }
+
+            Divider().opacity(0.4)
+
             dataRow(
                 title: L10n.t("backup.import"),
                 subtitle: backup.operation == .importBackup
                     ? L10n.t("backup.importing")
-                    : L10n.t("backup.import_subtitle"),
+                    : L10n.t(backupImportMode == .replace
+                             ? "backup.import_subtitle_replace"
+                             : "backup.import_subtitle"),
                 actionTitle: L10n.t("action.import"),
                 disabled: backup.operation != nil
                     || backup.pendingImport != nil
@@ -1979,15 +2016,30 @@ struct SettingsView: View {
                 let imported = try await Task.detached(priority: .userInitiated) {
                     try BackupService.readBackup(from: url)
                 }.value
-                let preview = store.previewImportedBackup(imported)
-                let snippetPreview = snippets.previewMerge(imported: imported.snippets)
-                backup.pendingImport = PendingBackupImport(
-                    backup: imported,
-                    historyCount: preview.historyCount,
-                    favoriteCount: preview.favoriteCount,
-                    snippetCount: snippetPreview.added + snippetPreview.updated,
-                    skippedCount: preview.skippedCount + snippetPreview.skipped
-                )
+                let mode = backupImportMode
+                if mode == .replace {
+                    backup.pendingImport = PendingBackupImport(
+                        backup: imported,
+                        historyCount: imported.history.count,
+                        favoriteCount: imported.favorites.count,
+                        snippetCount: imported.snippets.filter {
+                            !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        }.count,
+                        skippedCount: imported.invalidCount,
+                        mode: mode
+                    )
+                } else {
+                    let preview = store.previewImportedBackup(imported)
+                    let snippetPreview = snippets.previewMerge(imported: imported.snippets)
+                    backup.pendingImport = PendingBackupImport(
+                        backup: imported,
+                        historyCount: preview.historyCount,
+                        favoriteCount: preview.favoriteCount,
+                        snippetCount: snippetPreview.added + snippetPreview.updated,
+                        skippedCount: preview.skippedCount + snippetPreview.skipped,
+                        mode: mode
+                    )
+                }
             } catch {
                 backup.error = error.localizedDescription
             }
@@ -1996,6 +2048,19 @@ struct SettingsView: View {
 
     private func confirmPendingImport(_ pending: PendingBackupImport) {
         backup.pendingImport = nil
+        if pending.mode == .replace {
+            let result = store.replaceWithImportedBackup(pending.backup)
+            let snippetCount = snippets.replace(imported: pending.backup.snippets)
+            backup.notice = L10n.format(
+                "backup.restore_done",
+                result.historyCount,
+                result.favoriteCount,
+                snippetCount,
+                result.skippedCount
+            )
+            storageRevision &+= 1
+            return
+        }
         let result = store.applyImportedBackup(pending.backup)
         let snippetResult = snippets.merge(imported: pending.backup.snippets)
         backup.notice = L10n.format(
@@ -2005,6 +2070,7 @@ struct SettingsView: View {
             snippetResult.added + snippetResult.updated,
             result.skippedCount + snippetResult.skipped
         )
+        storageRevision &+= 1
     }
 
     private func cancelPendingImport() {

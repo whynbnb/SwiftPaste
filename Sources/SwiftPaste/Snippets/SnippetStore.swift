@@ -180,6 +180,17 @@ final class SnippetStore: ObservableObject {
         )
     }
 
+    /// Replaces all snippets with the archive contents, validating and
+    /// deduplicating the same way as merge. Returns how many were kept.
+    @discardableResult
+    func replace(imported: [Snippet]) -> Int {
+        snippets = []
+        let plan = planMerge(imported)
+        snippets = plan.added
+        persist()
+        return plan.added.count
+    }
+
     /// Non-mutating version used for the pre-import confirmation.
     func previewMerge(imported: [Snippet]) -> MergeResult {
         let plan = planMerge(imported)

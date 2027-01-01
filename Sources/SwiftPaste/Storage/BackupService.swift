@@ -16,6 +16,18 @@ enum BackupRangePreset: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// How an imported backup is applied to current data.
+enum BackupImportMode: String, CaseIterable, Identifiable, Sendable {
+    case merge
+    case replace
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        L10n.t("backup.import_mode.\(rawValue)")
+    }
+}
+
 /// Inclusive date filter for backup exports. `start` is inclusive and
 /// `endExclusive` is exclusive; either can be nil for an open-ended range.
 struct BackupTimeFilter: Sendable {
