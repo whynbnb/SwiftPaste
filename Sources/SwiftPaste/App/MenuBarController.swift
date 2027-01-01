@@ -34,6 +34,8 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     private var hoverPreviewCancellable: AnyCancellable?
     private var localizationCancellable: AnyCancellable?
     private var isAuthenticating = false
+    /// Snapshot used by the status-menu recent-items submenu.
+    private var recentMenuSnapshot: [ClipboardItem] = []
 
     /// Diagnostics routed to the optional file logger.
     private func trace(_ message: String) {
@@ -693,6 +695,43 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         menu.addItem(loginItem)
 
         menu.addItem(.separator())
+
+        let recentItem = NSMenuItem(
+            title: L10n.t("menu.recent"),
+            action: nil,
+            keyEquivalent: ""
+        )
+        let recentMenu = NSMenu()
+        recentMenu.autoenablesItems = false
+        recentMenuSnapshot = Array(store.items.prefix(8))
+        if recentMenuSnapshot.isEmpty {
+            let empty = NSMenuItem(
+                title: L10n.t("menu.recent_empty"),
+                action: nil,
+                keyEquivalent: ""
+            )
+            empty.isEnabled = false
+            recentMenu.addItem(empty)
+        } else {
+            for (index, item) in recentMenuSnapshot.enumerated() {
+                let label = item.preview
+                    .replacingOccurrences(of: "\n", with: " ")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let title = String(label.prefix(42))
+                let entry = NSMenuItem(
+                    title: title.isEmpty ? L10n.t("row.current") : title,
+                    action: #selector(copyRecentItem(_:)),
+                    keyEquivalent: ""
+                )
+                entry.tag = index
+                entry.toolTip = item.preview
+                entry.target = self
+                recentMenu.addItem(entry)
+            }
+        }
+        recentItem.submenu = recentMenu
+        menu.addItem(recentItem)
+
         menu.addItem(NSMenuItem(title: L10n.t("menu.clear"), action: #selector(clearHistory), keyEquivalent: ""))
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: L10n.t("snippets.title"), action: #selector(showSnippets), keyEquivalent: ""))
@@ -723,6 +762,14 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     @objc private func toggleLaunchAtLogin() {
         let prefs = AppPreferences.shared
         prefs.setLaunchAtLogin(!prefs.launchAtLogin.isOn)
+    }
+
+    @objc private func copyRecentItem(_ sender: NSMenuItem) {
+        guard recentMenuSnapshot.indices.contains(sender.tag) else { return }
+        let snapshot = recentMenuSnapshot[sender.tag]
+        let item = store.items.first { $0.id == snapshot.id } ?? snapshot
+        _ = store.paste(item)
+        recentMenuSnapshot = []
     }
 
     @objc private func clearHistory() {
