@@ -380,6 +380,38 @@ final class CoreTests: XCTestCase {
         )
     }
 
+    func testOrphanCleanupIncludesUnreferencedRichSidecars() throws {
+        let root = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storage = DiskStorage(rootURL: root)
+        let richDir = root.appendingPathComponent("rich", isDirectory: true)
+        try FileManager.default.createDirectory(at: richDir, withIntermediateDirectories: true)
+        let keepID = UUID(), orphanID = UUID()
+        let keepURL = richDir.appendingPathComponent("\(keepID.uuidString).json")
+        let orphanURL = richDir.appendingPathComponent("\(orphanID.uuidString).json")
+        let rich = RichClipboardFormats(html: "<b>x</b>", rtf: nil)
+        try JSONEncoder().encode(rich).write(to: keepURL)
+        try JSONEncoder().encode(rich).write(to: orphanURL)
+        let oldDate = Date().addingTimeInterval(-3600)
+        setModificationDate(oldDate, for: keepURL)
+        setModificationDate(oldDate, for: orphanURL)
+        let keepItem = makeTextItem(id: keepID, body: "x")
+        let breakdown = storage.storageBreakdown(
+            items: [keepItem],
+            favorites: [],
+            currentPayloadPath: nil
+        )
+        XCTAssertEqual(breakdown.orphanCount, 1)
+        let cleaned = storage.cleanOrphanPayloads(
+            items: [keepItem],
+            favorites: [],
+            currentPayloadPath: nil
+        )
+        XCTAssertEqual(cleaned.count, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: keepURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: orphanURL.path))
+    }
+
     // MARK: - Backup and snippets
 
     func testBackupRoundTripWithSnippetsAndPayloads() throws {

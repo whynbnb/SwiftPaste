@@ -287,6 +287,7 @@ final class ClipboardStore: ObservableObject {
         guard let relativePath = item.payloadRelativePath,
               let body = storage.readText(relativePath: relativePath) else {
             storage.deletePayload(relativePath: item.payloadRelativePath)
+            storage.deleteRichFormats(itemID: item.id)
             return nil
         }
         guard body.utf8.count <= DiskStorage.maxInlineTextBytes else {
@@ -431,6 +432,7 @@ final class ClipboardStore: ObservableObject {
                 knownHashes.remove(item.contentHash)
                 invalidateThumbnail(for: item)
                 storage.deletePayload(relativePath: item.payloadRelativePath)
+                if item.type == .text { storage.deleteRichFormats(itemID: item.id) }
             }
             if !droppedOld.isEmpty {
                 storage.deleteItems(ids: droppedOld.map(\.id), from: .history)
@@ -446,6 +448,7 @@ final class ClipboardStore: ObservableObject {
             importedHistoryCount = keptNew.count
             skipped += newHistory.count - keptNew.count
             storage.reorderItems(items, in: .history)
+            pruneExpiries()
         }
 
         if !newFavorites.isEmpty {
@@ -1701,11 +1704,13 @@ final class ClipboardStore: ObservableObject {
             knownHashes.remove(item.contentHash)
             invalidateThumbnail(for: item)
             storage.deletePayload(relativePath: item.payloadRelativePath)
+            if item.type == .text { storage.deleteRichFormats(itemID: item.id) }
         }
         for item in invalidFavorites {
             favoriteHashes.remove(item.contentHash)
             invalidateThumbnail(for: item)
             storage.deletePayload(relativePath: item.payloadRelativePath)
+            if item.type == .text { storage.deleteRichFormats(itemID: item.id) }
         }
         if !historyIDs.isEmpty {
             storage.deleteItems(ids: Array(historyIDs), from: .history)

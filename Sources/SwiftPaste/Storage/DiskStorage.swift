@@ -1768,6 +1768,9 @@ final class DiskStorage: @unchecked Sendable {
         var analysis = PayloadAnalysis()
 
         for item in items {
+            if item.type == .text {
+                referenced.insert(richFormatsRelativePath(for: item.id))
+            }
             guard let path = item.payloadRelativePath else { continue }
             referenced.insert(path)
             guard counted.insert(path).inserted, let size = sizes[path] else { continue }
@@ -1777,6 +1780,9 @@ final class DiskStorage: @unchecked Sendable {
             }
         }
         for item in favorites {
+            if item.type == .text {
+                referenced.insert(richFormatsRelativePath(for: item.id))
+            }
             guard let path = item.payloadRelativePath else { continue }
             referenced.insert(path)
             guard counted.insert(path).inserted, let size = sizes[path] else { continue }
@@ -1800,7 +1806,11 @@ final class DiskStorage: @unchecked Sendable {
             .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey
         ]
         var result: [PayloadFile] = []
-        for (dir, prefix) in [(payloadsDir, "payloads/"), (favoritesPayloadsDir, "favorites/")] {
+        for (dir, prefix) in [
+            (payloadsDir, "payloads/"),
+            (favoritesPayloadsDir, "favorites/"),
+            (richDir, "rich/")
+        ] {
             guard let enumerator = fileManager.enumerator(
                 at: dir,
                 includingPropertiesForKeys: keys,
