@@ -397,6 +397,48 @@ final class CoreTests: XCTestCase {
         XCTAssertNotNil(storage.existingPayloadURL(relativePath: imagePath))
     }
 
+    func testEncryptedBackupRoundTripRequiresPassword() throws {
+        let root = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let output = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: output) }
+        let storage = DiskStorage(rootURL: root)
+        let id = UUID()
+        let body = "secret backup text"
+        let item = makeTextItem(id: id, body: body)
+        storage.insertItem(item, textBody: body, in: .history)
+        storage.flushWrites()
+
+        let archive = output.appendingPathComponent("encrypted.spbackup")
+        _ = try BackupService.export(
+            history: [item],
+            favorites: [],
+            storage: storage,
+            password: "correct horse battery staple",
+            to: archive
+        )
+        XCTAssertTrue(BackupService.isEncryptedBackup(at: archive))
+        XCTAssertThrowsError(try BackupService.readBackup(from: archive, storage: storage)) { error in
+            guard case BackupError.passwordRequired = error else {
+                return XCTFail("expected passwordRequired, got \(error)")
+            }
+        }
+        XCTAssertThrowsError(
+            try BackupService.readBackup(from: archive, storage: storage, password: "wrong")
+        ) { error in
+            guard case BackupError.wrongPassword = error else {
+                return XCTFail("expected wrongPassword, got \(error)")
+            }
+        }
+        let imported = try BackupService.readBackup(
+            from: archive,
+            storage: storage,
+            password: "correct horse battery staple"
+        )
+        XCTAssertEqual(imported.history.count, 1)
+        XCTAssertEqual(imported.history[0].preview, item.preview)
+    }
+
     func testAutoBackupPruneKeepsNewestAndIgnoresOtherFiles() throws {
         let dir = makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }

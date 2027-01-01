@@ -118,6 +118,7 @@ struct SettingsView: View {
     @FocusState private var cleanupAmountFocused: Bool
     @State private var backupRange: BackupRangePreset = .all
     @State private var backupImportMode: BackupImportMode = .merge
+    @State private var backupPassword = ""
     @State private var backupCustomStart = Calendar.current.date(
         byAdding: .month,
         value: -1,
@@ -1645,6 +1646,25 @@ struct SettingsView: View {
 
             Divider().opacity(0.4)
 
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(L10n.t("backup.password"))
+                        .font(.system(size: 12))
+                    Spacer(minLength: 6)
+                    SecureField(L10n.t("backup.password_placeholder"), text: $backupPassword)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11))
+                        .frame(width: 170)
+                        .accessibilityLabel(L10n.t("backup.password"))
+                }
+                Text(L10n.t("backup.password_help"))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Divider().opacity(0.4)
+
             dataRow(
                 title: L10n.t("settings.safety_backup"),
                 subtitle: safetyBackupSubtitle,
@@ -1958,11 +1978,18 @@ struct SettingsView: View {
         let snippetSnapshot = snippets.snippets
         guard !history.isEmpty || !favorites.isEmpty || !snippetSnapshot.isEmpty else { return }
 
+        let password = backupPassword.isEmpty ? nil : backupPassword
         let panel = NSSavePanel()
         panel.title = L10n.t("backup.export")
         panel.prompt = L10n.t("action.export")
-        panel.allowedContentTypes = [.zip]
-        panel.nameFieldStringValue = BackupService.suggestedFileName()
+        if password != nil {
+            panel.allowedContentTypes = [
+                UTType(filenameExtension: BackupService.encryptedExtension) ?? .data
+            ]
+        } else {
+            panel.allowedContentTypes = [.zip]
+        }
+        panel.nameFieldStringValue = BackupService.suggestedFileName(encrypted: password != nil)
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -1978,6 +2005,7 @@ struct SettingsView: View {
                         history: history,
                         favorites: favorites,
                         snippets: snippetSnapshot,
+                        password: password,
                         to: url
                     )
                 }.value
@@ -2000,7 +2028,10 @@ struct SettingsView: View {
         let panel = NSOpenPanel()
         panel.title = L10n.t("backup.import")
         panel.prompt = L10n.t("action.import")
-        panel.allowedContentTypes = [.zip]
+        panel.allowedContentTypes = [
+            .zip,
+            UTType(filenameExtension: BackupService.encryptedExtension) ?? .data
+        ]
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
@@ -2009,12 +2040,13 @@ struct SettingsView: View {
         backup.notice = nil
         backup.error = nil
         backup.operation = .importBackup
+        let password = backupPassword.isEmpty ? nil : backupPassword
 
         Task { @MainActor in
             defer { backup.operation = nil }
             do {
                 let imported = try await Task.detached(priority: .userInitiated) {
-                    try BackupService.readBackup(from: url)
+                    try BackupService.readBackup(from: url, password: password)
                 }.value
                 let mode = backupImportMode
                 if mode == .replace {

@@ -1,4 +1,6 @@
 import Foundation
+import CommonCrypto
+import CryptoKit
 
 /// Time-range presets offered before exporting a backup. All presets use a
 /// rolling window from today so a year boundary never drops the previous year.
@@ -121,13 +123,20 @@ enum BackupService {
         }
     }
 
-    /// A default file name such as `SwiftPaste-Backup-2026-11-21.zip`.
-    static func suggestedFileName() -> String {
+    /// A default file name such as `SwiftPaste-Backup-2026-11-21.zip` or
+    /// `SwiftPaste-Backup-2026-11-21.spbackup` when encrypted.
+    static func suggestedFileName(encrypted: Bool = false) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd"
-        return "SwiftPaste-Backup-\(formatter.string(from: Date())).zip"
+        let ext = encrypted ? encryptedExtension : "zip"
+        return "SwiftPaste-Backup-\(formatter.string(from: Date())).\(ext)"
     }
+
+    static let encryptedExtension = "spbackup"
+    private static let encryptedMagic = Data("SPBK1".utf8)
+    private static let encryptedSaltLength = 16
+    private static let pbkdf2Iterations = 120_000
 
     // MARK: - Export
 
@@ -136,8 +145,11 @@ enum BackupService {
         favorites: [ClipboardItem],
         snippets: [Snippet] = [],
         storage: DiskStorage = .shared,
+        password: String? = nil,
         to destination: URL
     ) throws -> ExportResult {
+        let password = password?.isEmpty == true ? nil : password
+        let encrypted = password != nil
         let fm = FileManager.default
         let work = fm.temporaryDirectory
             .appendingPathComponent("SwiftPasteBackup-\(UUID().uuidString)", isDirectory: true)
@@ -191,13 +203,19 @@ enum BackupService {
             options: .atomic
         )
 
-        let target = destination.pathExtension.lowercased() == "zip"
+        let targetExtension = encrypted ? encryptedExtension : "zip"
+        let target = destination.pathExtension.lowercased() == targetExtension
             ? destination
-            : destination.appendingPathExtension("zip")
+            : destination.appendingPathExtension(targetExtension)
         let temporaryTarget = target.deletingLastPathComponent()
             .appendingPathComponent(".\(target.lastPathComponent).\(UUID().uuidString).tmp")
         do {
             try runArchiveTool(["-c", "-k", "--keepParent", root.path, temporaryTarget.path])
+            if let password {
+                let zipData = try Data(contentsOf: temporaryTarget)
+                let sealed = try encryptArchive(zipData, password: password)
+                try sealed.write(to: temporaryTarget, options: .atomic)
+            }
             if fm.fileExists(atPath: target.path) {
                 var isDirectory: ObjCBool = false
                 _ = fm.fileExists(atPath: target.path, isDirectory: &isDirectory)
@@ -307,9 +325,17 @@ enum BackupService {
 
     // MARK: - Import
 
+    static func isEncryptedBackup(at archive: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: archive) else { return false }
+        defer { try? handle.close() }
+        let header = try? handle.read(upToCount: encryptedMagic.count)
+        return header == encryptedMagic
+    }
+
     static func readBackup(
         from archive: URL,
-        storage: DiskStorage = .shared
+        storage: DiskStorage = .shared,
+        password: String? = nil
     ) throws -> ImportedBackup {
         let fm = FileManager.default
         let work = fm.temporaryDirectory
@@ -318,7 +344,20 @@ enum BackupService {
         defer { try? fm.removeItem(at: work) }
 
         try fm.createDirectory(at: extraction, withIntermediateDirectories: true)
-        try runArchiveTool(["-x", "-k", archive.path, extraction.path])
+        let archiveToExtract: URL
+        if isEncryptedBackup(at: archive) {
+            guard let password, !password.isEmpty else {
+                throw BackupError.passwordRequired
+            }
+            let sealed = try Data(contentsOf: archive)
+            let decrypted = try decryptArchive(sealed, password: password)
+            let decryptedURL = work.appendingPathComponent("Decrypted.zip")
+            try decrypted.write(to: decryptedURL, options: .atomic)
+            archiveToExtract = decryptedURL
+        } else {
+            archiveToExtract = archive
+        }
+        try runArchiveTool(["-x", "-k", archiveToExtract.path, extraction.path])
 
         let root = try backupRoot(in: extraction)
         let manifestURL = root.appendingPathComponent("manifest.json")
@@ -519,6 +558,65 @@ enum BackupService {
         return targetPath == rootPath || targetPath.hasPrefix(rootPath + "/")
     }
 
+    // MARK: - Encryption
+
+    private static func encryptArchive(_ data: Data, password: String) throws -> Data {
+        let salt = SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) }
+        guard let key = deriveKey(password: password, salt: salt) else {
+            throw BackupError.encryptionFailed
+        }
+        do {
+            let box = try AES.GCM.seal(data, using: key)
+            guard let combined = box.combined else { throw BackupError.encryptionFailed }
+            return encryptedMagic + salt + combined
+        } catch let error as BackupError {
+            throw error
+        } catch {
+            throw BackupError.encryptionFailed
+        }
+    }
+
+    private static func decryptArchive(_ data: Data, password: String) throws -> Data {
+        let headerLength = encryptedMagic.count + encryptedSaltLength
+        guard data.count > headerLength,
+              data.prefix(encryptedMagic.count) == encryptedMagic else {
+            throw BackupError.invalidArchive
+        }
+        let salt = data.subdata(in: encryptedMagic.count..<headerLength)
+        let combined = data.subdata(in: headerLength..<data.count)
+        guard let key = deriveKey(password: password, salt: salt),
+              let box = try? AES.GCM.SealedBox(combined: combined) else {
+            throw BackupError.wrongPassword
+        }
+        do {
+            return try AES.GCM.open(box, using: key)
+        } catch {
+            throw BackupError.wrongPassword
+        }
+    }
+
+    private static func deriveKey(password: String, salt: Data) -> SymmetricKey? {
+        let passwordData = Data(password.utf8)
+        var derived = [UInt8](repeating: 0, count: 32)
+        let status = passwordData.withUnsafeBytes { passwordPtr in
+            salt.withUnsafeBytes { saltPtr in
+                CCKeyDerivationPBKDF(
+                    CCPBKDFAlgorithm(kCCPBKDF2),
+                    passwordPtr.baseAddress?.assumingMemoryBound(to: Int8.self),
+                    passwordData.count,
+                    saltPtr.baseAddress?.assumingMemoryBound(to: UInt8.self),
+                    salt.count,
+                    CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256),
+                    UInt32(pbkdf2Iterations),
+                    &derived,
+                    derived.count
+                )
+            }
+        }
+        guard status == kCCSuccess else { return nil }
+        return SymmetricKey(data: Data(derived))
+    }
+
     private static func runArchiveTool(_ arguments: [String]) throws {
         let process = Process()
         process.executableURL = archiveTool
@@ -635,6 +733,9 @@ enum BackupError: LocalizedError {
     case unsupportedVersion
     case empty
     case archiveToolFailed
+    case passwordRequired
+    case wrongPassword
+    case encryptionFailed
 
     var errorDescription: String? {
         switch self {
@@ -646,6 +747,12 @@ enum BackupError: LocalizedError {
             return L10n.t("backup.error.empty")
         case .archiveToolFailed:
             return L10n.t("backup.error.archive")
+        case .passwordRequired:
+            return L10n.t("backup.error.password_required")
+        case .wrongPassword:
+            return L10n.t("backup.error.wrong_password")
+        case .encryptionFailed:
+            return L10n.t("backup.error.encryption")
         }
     }
 }
