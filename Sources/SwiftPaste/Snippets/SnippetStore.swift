@@ -318,12 +318,21 @@ final class SnippetStore: ObservableObject {
                 continue
             }
             snippet.title = snippet.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            func replaceContentKey(old: String, new: String) -> Bool {
+                if old == new { return true }
+                guard contentKeys.insert(new).inserted else { return false }
+                contentKeys.remove(old)
+                return true
+            }
             if let index = indexByID[snippet.id] {
                 let current = updatedByIndex[index] ?? snippets[index]
                 if snippet.updatedAt > current.updatedAt {
-                    contentKeys.remove(Self.contentKey(current))
+                    let newKey = Self.contentKey(snippet)
+                    guard replaceContentKey(old: Self.contentKey(current), new: newKey) else {
+                        plan.skipped += 1
+                        continue
+                    }
                     updatedByIndex[index] = snippet
-                    contentKeys.insert(Self.contentKey(snippet))
                 } else {
                     plan.skipped += 1
                 }
@@ -333,9 +342,12 @@ final class SnippetStore: ObservableObject {
                 // Duplicate IDs inside the archive: keep the newer copy.
                 let previous = plan.added[pendingIndex]
                 if snippet.updatedAt > previous.updatedAt {
-                    contentKeys.remove(Self.contentKey(previous))
+                    let newKey = Self.contentKey(snippet)
+                    guard replaceContentKey(old: Self.contentKey(previous), new: newKey) else {
+                        plan.skipped += 1
+                        continue
+                    }
                     plan.added[pendingIndex] = snippet
-                    contentKeys.insert(Self.contentKey(snippet))
                 } else {
                     plan.skipped += 1
                 }

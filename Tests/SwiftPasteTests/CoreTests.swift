@@ -936,6 +936,29 @@ final class CoreTests: XCTestCase {
     }
 
     @MainActor
+    func testSnippetMergeDoesNotCreateDuplicateContent() {
+        let root = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storage = DiskStorage(rootURL: root)
+        let store = SnippetStore(storage: storage)
+        store.bootstrap()
+        let first = store.add(title: "A", content: "one")!
+        _ = store.add(title: "B", content: "two")!
+        let duplicateContent = Snippet(
+            id: first.id,
+            title: "B",
+            content: "two",
+            createdAt: first.createdAt,
+            updatedAt: first.updatedAt.addingTimeInterval(30)
+        )
+        let result = store.merge(imported: [duplicateContent])
+        XCTAssertEqual(result.updated, 0)
+        XCTAssertEqual(result.skipped, 1)
+        XCTAssertEqual(store.snippets.first { $0.id == first.id }?.content, "one")
+        XCTAssertEqual(store.snippets.count, 2)
+    }
+
+    @MainActor
     func testSnippetMergeDuplicateIDsKeepsNewestForExistingSnippet() {
         let root = makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
