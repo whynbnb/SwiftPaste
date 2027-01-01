@@ -136,8 +136,13 @@ enum BackupService {
     }
 
     static let encryptedExtension = "spbackup"
+    /// Legacy one-shot encrypted format (whole archive sealed in memory).
     private static let encryptedMagic = Data("SPBK1".utf8)
+    /// Chunked streaming format used for new encrypted exports.
+    private static let encryptedMagicV2 = Data("SPBK2".utf8)
     private static let encryptedSaltLength = 16
+    private static let encryptedNoncePrefixLength = 8
+    private static let encryptedChunkSize = 1024 * 1024
     private static let pbkdf2Iterations = 120_000
 
     // MARK: - Export
@@ -219,11 +224,14 @@ enum BackupService {
         let temporaryTarget = target.deletingLastPathComponent()
             .appendingPathComponent(".\(target.lastPathComponent).\(UUID().uuidString).tmp")
         do {
-            try runArchiveTool(["-c", "-k", "--keepParent", root.path, temporaryTarget.path])
             if let password {
-                let zipData = try Data(contentsOf: temporaryTarget)
-                let sealed = try encryptArchive(zipData, password: password)
-                try sealed.write(to: temporaryTarget, options: .atomic)
+                let stagingZip = temporaryTarget.deletingLastPathComponent()
+                    .appendingPathComponent(".swiftpaste-\(UUID().uuidString).zip")
+                defer { try? fm.removeItem(at: stagingZip) }
+                try runArchiveTool(["-c", "-k", "--keepParent", root.path, stagingZip.path])
+                try encryptArchiveFile(from: stagingZip, to: temporaryTarget, password: password)
+            } else {
+                try runArchiveTool(["-c", "-k", "--keepParent", root.path, temporaryTarget.path])
             }
             if fm.fileExists(atPath: target.path) {
                 var isDirectory: ObjCBool = false
@@ -359,10 +367,16 @@ enum BackupService {
     // MARK: - Import
 
     static func isEncryptedBackup(at archive: URL) -> Bool {
-        guard let handle = try? FileHandle(forReadingFrom: archive) else { return false }
+        encryptionMagic(at: archive) != nil
+    }
+
+    private static func encryptionMagic(at archive: URL) -> Data? {
+        guard let handle = try? FileHandle(forReadingFrom: archive) else { return nil }
         defer { try? handle.close() }
         let header = try? handle.read(upToCount: encryptedMagic.count)
-        return header == encryptedMagic
+        if header == encryptedMagic { return encryptedMagic }
+        if header == encryptedMagicV2 { return encryptedMagicV2 }
+        return nil
     }
 
     static func readBackup(
@@ -378,14 +392,18 @@ enum BackupService {
 
         try fm.createDirectory(at: extraction, withIntermediateDirectories: true)
         let archiveToExtract: URL
-        if isEncryptedBackup(at: archive) {
+        if let magic = encryptionMagic(at: archive) {
             guard let password, !password.isEmpty else {
                 throw BackupError.passwordRequired
             }
-            let sealed = try Data(contentsOf: archive)
-            let decrypted = try decryptArchive(sealed, password: password)
             let decryptedURL = work.appendingPathComponent("Decrypted.zip")
-            try decrypted.write(to: decryptedURL, options: .atomic)
+            if magic == encryptedMagicV2 {
+                try decryptArchiveFile(from: archive, to: decryptedURL, password: password)
+            } else {
+                let sealed = try Data(contentsOf: archive)
+                let decrypted = try decryptArchive(sealed, password: password)
+                try decrypted.write(to: decryptedURL, options: .atomic)
+            }
             archiveToExtract = decryptedURL
         } else {
             archiveToExtract = archive
@@ -603,19 +621,173 @@ enum BackupService {
 
     // MARK: - Encryption
 
-    private static func encryptArchive(_ data: Data, password: String) throws -> Data {
+    private static func chunkAAD(index: UInt32, final: Bool) -> Data {
+        var data = encryptedMagicV2
+        var bigEndian = index.bigEndian
+        withUnsafeBytes(of: &bigEndian) { data.append(contentsOf: $0) }
+        data.append(final ? 1 : 0)
+        return data
+    }
+
+    private static func chunkNonce(prefix: Data, index: UInt32) -> AES.GCM.Nonce? {
+        var bytes = prefix
+        var bigEndian = index.bigEndian
+        withUnsafeBytes(of: &bigEndian) { bytes.append(contentsOf: $0) }
+        return try? AES.GCM.Nonce(data: bytes)
+    }
+
+    private static func writeChunkLength(_ length: UInt32, to handle: FileHandle) throws {
+        var bigEndian = length.bigEndian
+        let data = withUnsafeBytes(of: &bigEndian) { Data($0) }
+        try handle.write(contentsOf: data)
+    }
+
+    private static func encryptArchiveFile(
+        from zipURL: URL,
+        to destination: URL,
+        password: String
+    ) throws {
         let salt = SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) }
+        let noncePrefix = SymmetricKey(size: .bits128).withUnsafeBytes {
+            Data($0.prefix(encryptedNoncePrefixLength))
+        }
         guard let key = deriveKey(password: password, salt: salt) else {
             throw BackupError.encryptionFailed
         }
-        do {
-            let box = try AES.GCM.seal(data, using: key)
-            guard let combined = box.combined else { throw BackupError.encryptionFailed }
-            return encryptedMagic + salt + combined
-        } catch let error as BackupError {
-            throw error
-        } catch {
+        let fm = FileManager.default
+        let header = encryptedMagicV2 + salt + noncePrefix
+        guard let input = try? FileHandle(forReadingFrom: zipURL) else {
+            throw BackupError.archiveToolFailed
+        }
+        defer { try? input.close() }
+        if fm.fileExists(atPath: destination.path) {
+            try? fm.removeItem(at: destination)
+        }
+        guard fm.createFile(atPath: destination.path, contents: Data()),
+              let output = try? FileHandle(forWritingTo: destination) else {
             throw BackupError.encryptionFailed
+        }
+        do {
+            try output.write(contentsOf: header)
+            var index: UInt32 = 0
+            while true {
+                let chunk = try input.read(upToCount: encryptedChunkSize) ?? Data()
+                if chunk.isEmpty { break }
+                guard let nonce = chunkNonce(prefix: noncePrefix, index: index) else {
+                    throw BackupError.encryptionFailed
+                }
+                let box = try AES.GCM.seal(
+                    chunk,
+                    using: key,
+                    nonce: nonce,
+                    authenticating: chunkAAD(index: index, final: false)
+                )
+                guard let combined = box.combined else { throw BackupError.encryptionFailed }
+                try writeChunkLength(UInt32(combined.count), to: output)
+                try output.write(contentsOf: combined)
+                index &+= 1
+            }
+            guard let finalNonce = chunkNonce(prefix: noncePrefix, index: index) else {
+                throw BackupError.encryptionFailed
+            }
+            let finalBox = try AES.GCM.seal(
+                Data(),
+                using: key,
+                nonce: finalNonce,
+                authenticating: chunkAAD(index: index, final: true)
+            )
+            guard let finalCombined = finalBox.combined else {
+                throw BackupError.encryptionFailed
+            }
+            try writeChunkLength(UInt32(finalCombined.count), to: output)
+            try output.write(contentsOf: finalCombined)
+            try output.synchronize()
+            try? output.close()
+        } catch {
+            try? output.close()
+            try? fm.removeItem(at: destination)
+            if let error = error as? BackupError { throw error }
+            throw BackupError.encryptionFailed
+        }
+    }
+
+    private static func decryptArchiveFile(
+        from archive: URL,
+        to destination: URL,
+        password: String
+    ) throws {
+        let fm = FileManager.default
+        guard let input = try? FileHandle(forReadingFrom: archive) else {
+            throw BackupError.invalidArchive
+        }
+        defer { try? input.close() }
+        let headerLength = encryptedMagicV2.count
+            + encryptedSaltLength
+            + encryptedNoncePrefixLength
+        guard let header = try? input.read(upToCount: headerLength),
+              header.count == headerLength,
+              header.prefix(encryptedMagicV2.count) == encryptedMagicV2 else {
+            throw BackupError.invalidArchive
+        }
+        let saltStart = encryptedMagicV2.count
+        let salt = header.subdata(in: saltStart..<(saltStart + encryptedSaltLength))
+        let nonceStart = saltStart + encryptedSaltLength
+        let noncePrefix = header.subdata(in: nonceStart..<headerLength)
+        guard let key = deriveKey(password: password, salt: salt) else {
+            throw BackupError.wrongPassword
+        }
+        if fm.fileExists(atPath: destination.path) {
+            try? fm.removeItem(at: destination)
+        }
+        guard fm.createFile(atPath: destination.path, contents: Data()),
+              let output = try? FileHandle(forWritingTo: destination) else {
+            throw BackupError.invalidArchive
+        }
+        do {
+            var index: UInt32 = 0
+            while true {
+                guard let lengthData = try input.read(upToCount: 4),
+                      lengthData.count == 4 else {
+                    throw BackupError.wrongPassword
+                }
+                var length = 0
+                for byte in lengthData { length = (length << 8) | Int(byte) }
+                let maxCombined = encryptedChunkSize + 64
+                guard length >= 28, length <= maxCombined,
+                      let combined = try input.read(upToCount: length),
+                      combined.count == length,
+                      let box = try? AES.GCM.SealedBox(combined: combined) else {
+                    throw BackupError.wrongPassword
+                }
+                if let plaintext = try? AES.GCM.open(
+                    box,
+                    using: key,
+                    authenticating: chunkAAD(index: index, final: false)
+                ) {
+                    try output.write(contentsOf: plaintext)
+                    index &+= 1
+                    continue
+                }
+                if let plaintext = try? AES.GCM.open(
+                    box,
+                    using: key,
+                    authenticating: chunkAAD(index: index, final: true)
+                ) {
+                    guard plaintext.isEmpty else { throw BackupError.wrongPassword }
+                    if let extra = try? input.read(upToCount: 1), !extra.isEmpty {
+                        throw BackupError.wrongPassword
+                    }
+                    try output.synchronize()
+                    try? output.close()
+                    return
+                }
+                throw BackupError.wrongPassword
+            }
+        } catch {
+            try? output.close()
+            try? fm.removeItem(at: destination)
+            if let error = error as? BackupError { throw error }
+            throw BackupError.wrongPassword
         }
     }
 

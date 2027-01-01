@@ -523,6 +523,43 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(imported.history[0].preview, item.preview)
     }
 
+    func testEncryptedBackupStreamsMultipleChunks() throws {
+        let root = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let output = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: output) }
+        let storage = DiskStorage(rootURL: root)
+        let id = UUID()
+        var random = SystemRandomNumberGenerator()
+        var bytes = Data(count: 2_200_000)
+        bytes.withUnsafeMutableBytes { buffer in
+            for index in buffer.indices {
+                buffer[index] = UInt8.random(in: 0...255, using: &random)
+            }
+        }
+        let relativePath = "payloads/\(id.uuidString).bin"
+        try bytes.write(to: root.appendingPathComponent(relativePath))
+        let item = makeImageItem(id: id, payloadPath: relativePath)
+        let archive = output.appendingPathComponent("large.spbackup")
+        _ = try BackupService.export(
+            history: [item],
+            favorites: [],
+            storage: storage,
+            password: "multi chunk password",
+            to: archive
+        )
+        let header = try FileHandle(forReadingFrom: archive).read(upToCount: 5)
+        XCTAssertEqual(header, Data("SPBK2".utf8))
+        let imported = try BackupService.readBackup(
+            from: archive,
+            storage: storage,
+            password: "multi chunk password"
+        )
+        XCTAssertEqual(imported.history.count, 1)
+        let importedPath = try XCTUnwrap(imported.history.first?.payloadRelativePath)
+        XCTAssertEqual(storage.readData(relativePath: importedPath)?.count, bytes.count)
+    }
+
     func testAutoBackupPruneKeepsNewestAndIgnoresOtherFiles() throws {
         let dir = makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
