@@ -10,8 +10,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
         AppLog.shared.log("launched v\(version) pid=\(ProcessInfo.processInfo.processIdentifier)")
         let store = ClipboardStore.shared
-        store.bootstrap()
+        // Snippets load first so safety backups created by launch cleanup or
+        // expiry handling include the current snippet list.
         SnippetStore.shared.bootstrap()
+        store.bootstrap()
         AppPreferences.shared.bootstrap()
         BackupScheduler.shared.start()
         menuBar = MenuBarController(store: store)
