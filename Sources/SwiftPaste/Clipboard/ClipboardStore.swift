@@ -759,9 +759,10 @@ final class ClipboardStore: ObservableObject {
         sourceBundleID: String?
     ) {
         if let existing = items.first(where: { $0.contentHash == draft.contentHash }) {
-            // A real re-copy can bump the known entry to the top with a fresh
-            // time; forced refreshes (launch, our own paste) leave order alone.
-            if !force {
+            // A real recorded copy can bump the known entry to the top with a
+            // fresh time; forced refreshes (launch, our own paste) and paused
+            // recording leave history order and timestamps untouched.
+            if !force, record, recordingEnabled {
                 currentClipboard = touchExisting(existing, sourceBundleID: sourceBundleID)
             } else {
                 currentClipboard = existing
