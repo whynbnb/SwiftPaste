@@ -299,6 +299,7 @@ struct HistoryRootView: View {
         .onChange(of: router.presentationCount) { _, _ in
             // Fresh session: reset transient UI even if the panel was last
             // closed from Settings/Snippets and mainContent wasn't mounted.
+            prefs.recordRecentSearch(query)
             if !query.isEmpty { query = "" }
             typeFilter = nil
             dateFilter = .any
@@ -382,6 +383,9 @@ struct HistoryRootView: View {
 
     /// Pastes an entry, but asks first when a file clip is missing originals.
     private func requestPaste(_ item: ClipboardItem) {
+        if prefs.searchEnabled {
+            prefs.recordRecentSearch(query)
+        }
         if item.type == .file {
             let missing = store.missingFilePaths(for: item)
             if !missing.isEmpty {
@@ -1032,12 +1036,43 @@ struct HistoryRootView: View {
                 .help(L10n.t("search.clear"))
                 .accessibilityLabel(L10n.t("search.clear"))
             }
+            recentSearchMenu
             typeFilterMenu
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
         .insetSurface(cornerRadius: 10, opacity: 0.06)
         .padding(.bottom, 6)
+    }
+
+    private var recentSearchMenu: some View {
+        Menu {
+            if prefs.recentSearches.isEmpty {
+                Button(L10n.t("search.recent_empty")) {}
+                    .disabled(true)
+            } else {
+                ForEach(prefs.recentSearches, id: \.self) { term in
+                    Button(term) {
+                        query = term
+                    }
+                }
+                Divider()
+                Button(L10n.t("search.recent_clear"), role: .destructive) {
+                    prefs.clearRecentSearches()
+                }
+            }
+        } label: {
+            Image(systemName: "clock.arrow.circlepath")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 20, height: 20)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(L10n.t("search.recent"))
+        .accessibilityLabel(L10n.t("search.recent"))
     }
 
     private var sourceAppsKey: SourceAppsKey {

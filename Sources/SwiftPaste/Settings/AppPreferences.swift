@@ -223,6 +223,11 @@ final class AppPreferences: ObservableObject {
         didSet { AppSettings.searchEnabled = searchEnabled }
     }
 
+    /// Recent history search queries, newest first. Not part of settings export.
+    @Published var recentSearches: [String] {
+        didSet { AppSettings.recentSearches = recentSearches }
+    }
+
     /// Global shortcut; persisted and re-registered on change.
     @Published var hotkey: Hotkey {
         didSet {
@@ -292,6 +297,7 @@ final class AppPreferences: ObservableObject {
         blacklistedApps = AppSettings.blacklistedApps
         recordSourceApp = AppSettings.recordSourceApp
         searchEnabled = AppSettings.searchEnabled
+        recentSearches = AppSettings.normalizedRecentSearches(AppSettings.recentSearches)
         hotkey = Hotkey(keyCode: UInt32(AppSettings.hotkeyKeyCode), modifiers: AppSettings.hotkeyModifiers)
     }
 
@@ -332,6 +338,7 @@ final class AppPreferences: ObservableObject {
         blacklistedApps = AppSettings.blacklistedApps
         recordSourceApp = AppSettings.recordSourceApp
         searchEnabled = AppSettings.searchEnabled
+        recentSearches = AppSettings.normalizedRecentSearches(AppSettings.recentSearches)
         hotkey = Hotkey(keyCode: UInt32(AppSettings.hotkeyKeyCode), modifiers: AppSettings.hotkeyModifiers)
         AppLog.shared.setEnabled(loggingEnabled)
         theme.apply()
@@ -352,6 +359,19 @@ final class AppPreferences: ObservableObject {
 
     func removeBlacklistedApp(_ bundleID: String) {
         blacklistedApps.removeAll { $0 == bundleID }
+    }
+
+    func recordRecentSearch(_ query: String) {
+        let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return }
+        var values = recentSearches
+        values.removeAll { $0.caseInsensitiveCompare(value) == .orderedSame }
+        values.insert(value, at: 0)
+        recentSearches = AppSettings.normalizedRecentSearches(values)
+    }
+
+    func clearRecentSearches() {
+        recentSearches = []
     }
 
     static func normalizedLimit(_ value: Int) -> Int {

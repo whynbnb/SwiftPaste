@@ -101,6 +101,7 @@ enum AppSettings {
         static let blacklistedApps = "blacklistedApps"
         static let recordSourceApp = "recordSourceApp"
         static let searchEnabled = "searchEnabled"
+        static let recentSearches = "recentSearches"
         static let hotkeyKeyCode = "hotkeyKeyCode"
         static let hotkeyModifiers = "hotkeyModifiers"
     }
@@ -406,6 +407,42 @@ enum AppSettings {
             return defaults.bool(forKey: Key.searchEnabled)
         }
         set { defaults.set(newValue, forKey: Key.searchEnabled) }
+    }
+
+    /// Most recent history searches, newest first.
+    static let recentSearchLimit = 8
+    static var recentSearches: [String] {
+        get { defaults.stringArray(forKey: Key.recentSearches) ?? [] }
+        set { defaults.set(newValue, forKey: Key.recentSearches) }
+    }
+
+    static func normalizedRecentSearches(_ values: [String], limit: Int = recentSearchLimit) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for raw in values {
+            let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !value.isEmpty else { continue }
+            let key = value.lowercased()
+            guard seen.insert(key).inserted else { continue }
+            result.append(value)
+            if result.count >= limit { break }
+        }
+        return result
+    }
+
+    /// Adds a search query to the front of the recents list (deduplicated,
+    /// case-insensitively) and trims it to the maximum length.
+    static func recordRecentSearch(_ query: String) {
+        let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return }
+        var values = recentSearches
+        values.removeAll { $0.caseInsensitiveCompare(value) == .orderedSame }
+        values.insert(value, at: 0)
+        recentSearches = normalizedRecentSearches(values)
+    }
+
+    static func clearRecentSearches() {
+        defaults.removeObject(forKey: Key.recentSearches)
     }
 
     /// Default global shortcut: ⌘⇧C.

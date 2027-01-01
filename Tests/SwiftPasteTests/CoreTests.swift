@@ -468,6 +468,12 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(storage.loadSnippets().count, 3)
     }
 
+    func testRecentSearchNormalizationDeduplicatesAndTrims() {
+        let raw = ["  alpha ", "ALPHA", "", "beta", " gamma ", "beta", "delta", "eps", "zeta", "eta", "theta", "iota"]
+        let normalized = AppSettings.normalizedRecentSearches(raw, limit: 4)
+        XCTAssertEqual(normalized, ["alpha", "beta", "gamma", "delta"])
+    }
+
     @MainActor
     func testSnippetMergeDuplicateIDsKeepsNewestForExistingSnippet() {
         let root = makeTempDirectory()
