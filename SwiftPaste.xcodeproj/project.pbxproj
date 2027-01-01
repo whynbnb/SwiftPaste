@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		092A4768C2F573F02DDD0C6F /* MenuBarController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E4183B1026A89045E7F8713 /* MenuBarController.swift */; };
+		12E947950179BCB471620CB0 /* CLI.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4747D1202D6AA4F2E7E2DA1 /* CLI.swift */; };
 		13882D0F82045C3E8DE48376 /* SnippetsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2A096FC682A7EF5F5578134 /* SnippetsView.swift */; };
 		16C93E2145A428A78D55C39A /* ContentPrivacyFilter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70B3695CB871B141FB6E4E8E /* ContentPrivacyFilter.swift */; };
 		19D461203DEB8AFE0C9B0AB4 /* CoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD7D5C9D5D8FDB3AA2F8C02A /* CoreTests.swift */; };
@@ -65,6 +66,7 @@
 		82AA0CF24FFB68275EB47582 /* L10n.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = L10n.swift; sourceTree = "<group>"; };
 		92F82FE28755D908280CB6EF /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		94ED188706083189194392CF /* AppIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppIntents.swift; sourceTree = "<group>"; };
+		A4747D1202D6AA4F2E7E2DA1 /* CLI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CLI.swift; sourceTree = "<group>"; };
 		A8F5A52BB1F24FA261BB1746 /* ImageTextRecognizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageTextRecognizer.swift; sourceTree = "<group>"; };
 		AB1148769EE9059B7B6A9650 /* HistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryView.swift; sourceTree = "<group>"; };
 		BBA117512A3C1F77E255CD12 /* AppPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppPreferences.swift; sourceTree = "<group>"; };
@@ -193,6 +195,7 @@
 				CE976C584F7717DDCE5358BA /* AppDelegate.swift */,
 				94ED188706083189194392CF /* AppIntents.swift */,
 				CF99BADFD405C5FD66101E97 /* AppLog.swift */,
+				A4747D1202D6AA4F2E7E2DA1 /* CLI.swift */,
 				E9AA203D5E885EA7717B3641 /* LaunchAtLogin.swift */,
 				0E4183B1026A89045E7F8713 /* MenuBarController.swift */,
 				2E2D7F333E11CF2DD83CD3E3 /* QuickLookController.swift */,
@@ -335,6 +338,7 @@
 				CEA928C9E16803E5798EB881 /* AppSettings.swift in Sources */,
 				69D99D5BDCCF4E203CDE6840 /* BackupScheduler.swift in Sources */,
 				F82212EB95A0B41164418266 /* BackupService.swift in Sources */,
+				12E947950179BCB471620CB0 /* CLI.swift in Sources */,
 				E98E9402387DC657244A4517 /* ClipboardItem.swift in Sources */,
 				865C5F519E69034ECBB1E8E6 /* ClipboardMonitor.swift in Sources */,
 				ABB529AD76FFCCC57D0043EB /* ClipboardStore.swift in Sources */,

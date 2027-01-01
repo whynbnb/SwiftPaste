@@ -1,4 +1,9 @@
 import AppKit
+import Foundation
+
+if let exitCode = SwiftPasteCLI.run(arguments: Array(CommandLine.arguments.dropFirst())) {
+    exit(exitCode)
+}
 
 let app = NSApplication.shared
 let delegate = AppDelegate()
