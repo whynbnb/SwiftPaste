@@ -2088,7 +2088,11 @@ struct SettingsView: View {
         backup.operation = .export
 
         Task { @MainActor in
-            defer { backup.operation = nil }
+            BackupActivity.begin()
+            defer {
+                BackupActivity.end()
+                backup.operation = nil
+            }
             do {
                 let result = try await Task.detached(priority: .userInitiated) {
                     try BackupService.export(
@@ -2133,7 +2137,11 @@ struct SettingsView: View {
         let password = backupPassword.isEmpty ? nil : backupPassword
 
         Task { @MainActor in
-            defer { backup.operation = nil }
+            BackupActivity.begin()
+            defer {
+                BackupActivity.end()
+                backup.operation = nil
+            }
             do {
                 let imported = try await Task.detached(priority: .userInitiated) {
                     try BackupService.readBackup(from: url, password: password)
@@ -2174,7 +2182,11 @@ struct SettingsView: View {
         backup.error = nil
         backup.operation = .importBackup
         Task { @MainActor in
-            defer { backup.operation = nil }
+            BackupActivity.begin()
+            defer {
+                BackupActivity.end()
+                backup.operation = nil
+            }
             if pending.mode == .replace {
                 let result = await store.replaceWithImportedBackup(pending.backup)
                 let snippetCount = snippets.replace(imported: pending.backup.snippets)

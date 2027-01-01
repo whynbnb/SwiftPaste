@@ -73,6 +73,8 @@ final class BackupScheduler: ObservableObject {
         let target = directory.appendingPathComponent(
             "\(Self.autoBackupPrefix)\(formatter.string(from: now)).zip"
         )
+        BackupActivity.begin()
+        defer { BackupActivity.end() }
         do {
             _ = try await Task.detached(priority: .utility) {
                 try BackupService.export(

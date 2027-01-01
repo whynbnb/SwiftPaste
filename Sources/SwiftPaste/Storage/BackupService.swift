@@ -2,6 +2,19 @@ import Foundation
 import CommonCrypto
 import CryptoKit
 
+/// Tracks active backup exports/imports on the main actor so destructive
+/// clipboard-store operations can wait instead of racing with payload reads.
+@MainActor
+enum BackupActivity {
+    private static var activeCount = 0
+
+    static var isActive: Bool { activeCount > 0 }
+
+    static func begin() { activeCount += 1 }
+
+    static func end() { activeCount = max(0, activeCount - 1) }
+}
+
 /// Time-range presets offered before exporting a backup. All presets use a
 /// rolling window from today so a year boundary never drops the previous year.
 enum BackupRangePreset: String, CaseIterable, Identifiable, Sendable {

@@ -162,6 +162,9 @@ final class ClipboardStore: ObservableObject {
     /// Toggle favorite. Stores a disk-backed metadata copy; heavy body never stays in RAM.
     @discardableResult
     func toggleFavorite(_ item: ClipboardItem) -> Bool {
+        if BackupActivity.isActive {
+            return favoriteHashes.contains(item.contentHash)
+        }
         if favoriteHashes.contains(item.contentHash) {
             removeFavorite(hash: item.contentHash)
             return false
@@ -228,6 +231,7 @@ final class ClipboardStore: ObservableObject {
     }
 
     private func removeFavorite(hash: String) {
+        guard !BackupActivity.isActive else { return }
         let removed = favorites.filter { $0.contentHash == hash }
         let removedIDs = Set(removed.map(\.id))
         favorites.removeAll { $0.contentHash == hash }
@@ -262,6 +266,7 @@ final class ClipboardStore: ObservableObject {
     }
 
     func clearFavorites() {
+        guard !BackupActivity.isActive else { return }
         let removed = favorites
         guard !removed.isEmpty else { return }
         createSafetyBackup(reason: "clear-favorites")
@@ -905,6 +910,7 @@ final class ClipboardStore: ObservableObject {
 
     @discardableResult
     private func trimIfNeeded() -> Int {
+        guard !BackupActivity.isActive else { return 0 }
         let max = AppSettings.maxItems
         guard max > 0, items.count > max else { return 0 }
         let removed = Array(items.suffix(from: max))
@@ -950,7 +956,7 @@ final class ClipboardStore: ObservableObject {
     /// live current-clipboard strip consistent. Favorites are untouched.
     @discardableResult
     private func removeHistoryItems(_ removed: [ClipboardItem]) -> Int {
-        guard !removed.isEmpty else { return 0 }
+        guard !BackupActivity.isActive, !removed.isEmpty else { return 0 }
         if removed.count > 1 {
             createSafetyBackup(reason: "cleanup-history")
         }
@@ -1099,6 +1105,9 @@ final class ClipboardStore: ObservableObject {
     /// database in the background so inline text space is actually reclaimed.
     @discardableResult
     func applyStorageLimitPlan(_ plan: StorageLimitPlanResult) -> StorageLimitCleanupResult {
+        guard !BackupActivity.isActive else {
+            return StorageLimitCleanupResult(removedCount: 0, estimatedBytes: 0)
+        }
         let idSet = Set(plan.itemIDs)
         let targets = items.filter { idSet.contains($0.id) }
         guard !targets.isEmpty else {
@@ -1581,6 +1590,7 @@ final class ClipboardStore: ObservableObject {
     }
 
     func delete(_ item: ClipboardItem) {
+        guard !BackupActivity.isActive else { return }
         let wasCurrent = currentClipboard?.id == item.id
         items.removeAll { $0.id == item.id }
         historyRevision &+= 1
@@ -1601,6 +1611,7 @@ final class ClipboardStore: ObservableObject {
     }
 
     func clearAll() {
+        guard !BackupActivity.isActive else { return }
         let removed = items
         guard !removed.isEmpty else { return }
         createSafetyBackup(reason: "clear-history")
@@ -1667,6 +1678,7 @@ final class ClipboardStore: ObservableObject {
     /// Deletes expired history entries (favorites are left untouched).
     @discardableResult
     func purgeExpiredItems(now: Date = Date()) -> Int {
+        guard !BackupActivity.isActive else { return 0 }
         let expiredIDs = Set(itemExpiries.filter { $0.value <= now }.map(\.key))
         guard !expiredIDs.isEmpty else { return 0 }
         let targets = items.filter { expiredIDs.contains($0.id) }
@@ -1740,6 +1752,7 @@ final class ClipboardStore: ObservableObject {
     /// still on disk. Returns how many were removed.
     @discardableResult
     func purgeInvalidItems() -> Int {
+        guard !BackupActivity.isActive else { return 0 }
         let invalidHistory = items.filter { isInvalid($0) }
         let invalidFavorites = favorites.filter { isInvalid($0) }
         guard !invalidHistory.isEmpty || !invalidFavorites.isEmpty else { return 0 }
