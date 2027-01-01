@@ -41,8 +41,9 @@ final class BackupScheduler: ObservableObject {
     }
 
     /// Exports a full backup when enabled, configured, and the configured
-    /// interval has passed since the last attempt. Attempts are throttled so an
-    /// unavailable folder doesn't retry every hour.
+    /// interval has passed since the last attempt. Failed attempts retry the
+    /// next time the hourly scheduler runs after a short cooldown instead of
+    /// waiting the entire configured interval (which can be a week).
     func runIfDue(now: Date = Date()) async {
         guard !isRunning else { return }
         isRunning = true
@@ -54,12 +55,12 @@ final class BackupScheduler: ObservableObject {
            now.timeIntervalSince(lastAttempt) < minBackupInterval {
             return
         }
-        AppSettings.autoBackupLastAttempt = now
         let directory = URL(fileURLWithPath: directoryPath, isDirectory: true)
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDirectory),
               isDirectory.boolValue else {
             lastError = L10n.t("auto_backup.error.missing")
+            markFailedAttempt(at: now)
             return
         }
 
@@ -84,10 +85,20 @@ final class BackupScheduler: ObservableObject {
             lastError = nil
             lastBackupDate = now
             AppSettings.autoBackupLastBackup = now
+            AppSettings.autoBackupLastAttempt = now
             Self.pruneAutoBackups(in: directory, keeping: AppSettings.autoBackupKeepCount)
         } catch {
             lastError = error.localizedDescription
+            markFailedAttempt(at: now)
         }
+    }
+
+    /// Stores an adjusted "last attempt" timestamp so the normal due check
+    /// retries after at most six hours (and still respects a shorter interval).
+    private func markFailedAttempt(at now: Date) {
+        let interval = minBackupInterval
+        let retryDelay = min(interval, 6 * 3600)
+        AppSettings.autoBackupLastAttempt = now.addingTimeInterval(-(interval - retryDelay))
     }
 
     /// Keeps the newest `keeping` auto-backup zip files in `directory` and
