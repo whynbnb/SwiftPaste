@@ -589,7 +589,7 @@ final class DiskStorage: @unchecked Sendable {
     /// Full-body search over inline text using FTS5 trigram; short queries
     /// (below the trigram minimum) fall back to a bounded LIKE scan. Returns
     /// item IDs with a short whitespace-normalized snippet around the match.
-    func searchText(query: String, limit: Int = 10000) -> [UUID: String] {
+    func searchText(query: String, limit: Int = .max) -> [UUID: String] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return [:] }
         return ioQueue.sync {
@@ -633,12 +633,136 @@ final class DiskStorage: @unchecked Sendable {
         }
     }
 
+    /// Streams a file-backed text payload in bounded UTF-8 chunks, returning a
+    /// snippet around the first match when the full query matches. This keeps
+    /// search correct for oversized clips without loading the whole body at once.
+    func searchTextFile(
+        relativePath: String,
+        query: SearchQuery,
+        radius: Int = 48
+    ) -> String? {
+        guard query.hasContentQuery, !query.invalidRegex else { return nil }
+        guard let url = containedPayloadURL(for: relativePath),
+              let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+
+        let terms = query.terms
+        var found = [Bool](repeating: false, count: terms.count)
+        var regexMatched = query.regex == nil
+        var firstSnippet: String?
+        var excludedFound = false
+        let overlapLimit = 16_384
+        let chunkBytes = 256 * 1024
+
+        func complete() -> Bool {
+            regexMatched && found.allSatisfy { $0 }
+        }
+
+        func consider(_ window: String) -> Bool {
+            if firstSnippet == nil,
+               let range = query.firstMatchRange(in: window) {
+                firstSnippet = Self.snippet(from: window, range: range, radius: radius)
+            }
+            if let regex = query.regex {
+                let ns = window as NSString
+                if let match = regex.firstMatch(
+                    in: window,
+                    options: [],
+                    range: NSRange(location: 0, length: ns.length)
+                ) {
+                    regexMatched = true
+                    if firstSnippet == nil, let range = Range(match.range, in: window) {
+                        firstSnippet = Self.snippet(from: window, range: range, radius: radius)
+                    }
+                }
+            }
+            for (index, term) in terms.enumerated() where !found[index] {
+                if window.localizedCaseInsensitiveContains(term) {
+                    found[index] = true
+                    if firstSnippet == nil,
+                       let range = window.range(
+                           of: term,
+                           options: [.caseInsensitive, .diacriticInsensitive]
+                       ) {
+                        firstSnippet = Self.snippet(from: window, range: range, radius: radius)
+                    }
+                }
+            }
+            for term in query.excludedTerms where window.localizedCaseInsensitiveContains(term) {
+                excludedFound = true
+                return true
+            }
+            return false
+        }
+
+        var tail = ""
+        var buffer = Data()
+        while true {
+            let read: Data
+            do {
+                read = try handle.read(upToCount: chunkBytes) ?? Data()
+            } catch {
+                return nil
+            }
+            if read.isEmpty {
+                if !buffer.isEmpty {
+                    let window = tail + String(decoding: buffer, as: UTF8.self)
+                    if !window.isEmpty, consider(window) { return nil }
+                }
+                break
+            }
+            buffer.append(read)
+            let cut = Self.utf8SafePrefixLength(buffer)
+            guard cut > 0 else { continue }
+            let chunk = String(decoding: buffer.prefix(cut), as: UTF8.self)
+            buffer.removeSubrange(0..<cut)
+            let window = tail + chunk
+            if !window.isEmpty {
+                if consider(window) { return nil }
+                if complete(), query.excludedTerms.isEmpty {
+                    if let firstSnippet { return firstSnippet }
+                    return Self.snippet(
+                        from: window,
+                        range: window.startIndex..<window.startIndex,
+                        radius: radius
+                    )
+                }
+            }
+            tail = String(window.suffix(overlapLimit))
+        }
+        guard complete(), !excludedFound else { return nil }
+        return firstSnippet
+    }
+
+    private static func utf8SafePrefixLength(_ data: Data) -> Int {
+        guard !data.isEmpty else { return 0 }
+        let start = data.startIndex
+        var index = data.count - 1
+        var continuationCount = 0
+        while index >= 0, continuationCount <= 3,
+              (data[start + index] & 0xC0) == 0x80 {
+            index -= 1
+            continuationCount += 1
+        }
+        if index < 0 { return data.count }
+        let lead = data[start + index]
+        let expected: Int
+        switch lead {
+        case 0x00...0x7F: expected = 1
+        case 0xC0...0xDF: expected = 2
+        case 0xE0...0xEF: expected = 3
+        case 0xF0...0xF7: expected = 4
+        default: expected = 1
+        }
+        return data.count - index >= expected ? data.count : index
+    }
+
     /// Regex search over inline text bodies. Scans rows one at a time so long
     /// bodies are never all resident together.
     func searchTextRegex(
         pattern: String,
         flags: String = "",
-        limit: Int = 10000
+        limit: Int = .max
     ) -> [UUID: String] {
         var options: NSRegularExpression.Options = [.caseInsensitive]
         if flags.contains("m") { options.insert(.anchorsMatchLines) }

@@ -723,6 +723,32 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(storage.searchTextRegex(pattern: "^shipped$", flags: "c").isEmpty)
     }
 
+    func testFileBackedSearchStreamsBeyondTwentyThousandCharacters() throws {
+        let root = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storage = DiskStorage(rootURL: root)
+        let id = UUID()
+        let filler = String(repeating: "a", count: 300_000)
+        let body = "alpha " + filler + " omega ENDTOKEN42"
+        let path = try XCTUnwrap(storage.writeText(body, id: id))
+        let item = makeTextItem(id: id, body: body, payloadPath: path)
+
+        let both = SearchQueryParser.parse("alpha omega")
+        let snippet = storage.searchTextFile(relativePath: path, query: both)
+        XCTAssertNotNil(snippet)
+
+        let missing = SearchQueryParser.parse("alpha missing")
+        XCTAssertNil(storage.searchTextFile(relativePath: path, query: missing))
+
+        let excluded = SearchQueryParser.parse("alpha -omega")
+        XCTAssertNil(storage.searchTextFile(relativePath: path, query: excluded))
+
+        let regex = SearchQueryParser.parse("re:ENDTOKEN\\d+")
+        let regexSnippet = storage.searchTextFile(relativePath: path, query: regex)
+        XCTAssertTrue(regexSnippet?.contains("ENDTOKEN42") == true)
+        XCTAssertNotNil(item.payloadRelativePath)
+    }
+
     func testSensitiveContentDetectorAndPatternValidation() {
         XCTAssertTrue(SensitiveContentDetector.containsSensitiveContent("password = hunter2secret"))
         XCTAssertTrue(SensitiveContentDetector.containsSensitiveContent("AKIAABCDEFGHIJKLMNOP"))

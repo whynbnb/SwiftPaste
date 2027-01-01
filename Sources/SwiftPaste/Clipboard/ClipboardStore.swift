@@ -1922,29 +1922,14 @@ final class ClipboardStore: ObservableObject {
 
     /// Checks a file-backed oversized text clip against a parsed query and
     /// returns a snippet around the first match. Inline text is searched in
-    /// SQLite by `DiskStorage`.
+    /// SQLite by `DiskStorage`; oversized files are streamed in chunks.
     nonisolated func textSearchSnippet(
         item: ClipboardItem,
         query: SearchQuery,
-        maxChars: Int = 20_000,
         radius: Int = 48
     ) -> String? {
-        guard item.type == .text,
-              let rel = item.payloadRelativePath,
-              let text = storage.readTextPrefix(relativePath: rel, maxChars: maxChars + 1),
-              query.matches(text),
-              let range = query.firstMatchRange(in: text) else { return nil }
-        let lower = text.index(range.lowerBound, offsetBy: -radius, limitedBy: text.startIndex)
-            ?? text.startIndex
-        let upper = text.index(range.upperBound, offsetBy: radius, limitedBy: text.endIndex)
-            ?? text.endIndex
-        var snippet = String(text[lower..<upper])
-            .split(whereSeparator: { $0.isWhitespace })
-            .joined(separator: " ")
-        if snippet.isEmpty { snippet = String(text[range]) }
-        if lower != text.startIndex { snippet = "…" + snippet }
-        if upper != text.endIndex { snippet += "…" }
-        return snippet
+        guard item.type == .text, let rel = item.payloadRelativePath else { return nil }
+        return storage.searchTextFile(relativePath: rel, query: query, radius: radius)
     }
 
     func loadThumbnail(for item: ClipboardItem, maxPixel: CGFloat = 64) -> NSImage? {
