@@ -29,7 +29,14 @@ enum SwiftPasteCLI {
         case "--copy-latest":
             return copyLatest()
         default:
-            if command.hasPrefix("-") && !command.hasPrefix("-psn") {
+            // LaunchServices / XCTest pass system flags (for example
+            // -NSTreatUnknownArgumentsAsOpen) when launching the app bundle;
+            // ignore those and let the normal menu bar app start.
+            if command.hasPrefix("-NS") || command.hasPrefix("-Apple")
+                || command.hasPrefix("-psn") {
+                return nil
+            }
+            if command.hasPrefix("-") {
                 fputs("Unknown option: \(command)\n\(usage)\n", stderr)
                 return 2
             }
