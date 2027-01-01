@@ -234,6 +234,21 @@ final class ClipboardStore: ObservableObject {
         removeFavorite(hash: item.contentHash)
     }
 
+    /// Adds several history entries to favorites, skipping ones already saved.
+    func addFavorites(_ items: [ClipboardItem]) {
+        for item in items where !isFavorite(item) {
+            addFavorite(from: item)
+        }
+    }
+
+    /// Removes several favorites by content hash.
+    func removeFavorites(_ items: [ClipboardItem]) {
+        let hashes = Set(items.map(\.contentHash))
+        for hash in hashes {
+            removeFavorite(hash: hash)
+        }
+    }
+
     func clearFavorites() {
         let removed = favorites
         guard !removed.isEmpty else { return }
@@ -783,6 +798,12 @@ final class ClipboardStore: ObservableObject {
                 DiskStorage.shared.deletePayload(relativePath: path)
             }
         }
+    }
+
+    /// Deletes several history entries at once, with one safety backup.
+    @discardableResult
+    func deleteHistoryItems(_ targets: [ClipboardItem]) -> Int {
+        removeHistoryItems(targets)
     }
 
     /// Removes the given history entries from memory and SQLite, keeping the

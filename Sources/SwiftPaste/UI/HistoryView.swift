@@ -248,6 +248,13 @@ struct HistoryRootView: View {
     /// Last measured height of the current-clipboard row, so the empty state
     /// keeps the section the same size after clearing.
     @State private var currentCardHeight: CGFloat = 0
+    /// Multi-select mode for batch favorite/delete/export actions.
+    @State private var isSelecting = false
+    @State private var selectedIDs: Set<UUID> = []
+    @State private var confirmBatchDelete = false
+    @State private var isExportingSelection = false
+    @State private var batchNotice: String?
+    @State private var batchError: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -289,6 +296,8 @@ struct HistoryRootView: View {
                 hoveredItemID = nil
                 hoveredCurrentItemID = nil
                 onHoverItem?(nil)
+                isSelecting = false
+                selectedIDs = []
             }
         }
         .onChange(of: selectedTab) { _, _ in
@@ -313,6 +322,11 @@ struct HistoryRootView: View {
             pasteFailure = false
             confirmClearHistory = false
             confirmClearFavorites = false
+            isSelecting = false
+            selectedIDs = []
+            confirmBatchDelete = false
+            batchNotice = nil
+            batchError = nil
             recognitionNoticeTask?.cancel()
             recognitionNoticeTask = nil
             recognitionNotice = nil
@@ -379,6 +393,92 @@ struct HistoryRootView: View {
         } message: {
             Text(L10n.t("settings.clear_favorites_confirm_message"))
         }
+        .alert(
+            L10n.t("batch.delete_confirm_title"),
+            isPresented: $confirmBatchDelete
+        ) {
+            Button(L10n.t("action.cancel"), role: .cancel) {}
+            Button(L10n.t("action.confirm"), role: .destructive) {
+                let targets = listSourceItems.filter { selectedIDs.contains($0.id) }
+                store.deleteHistoryItems(targets)
+                selectedIDs.subtract(targets.map(\.id))
+                if selectedIDs.isEmpty { isSelecting = false }
+            }
+        } message: {
+            Text(L10n.format(
+                "batch.delete_confirm_message",
+                listSourceItems.filter { selectedIDs.contains($0.id) }.count
+            ))
+        }
+        .alert(
+            L10n.t("batch.export_failed"),
+            isPresented: Binding(
+                get: { batchError != nil },
+                set: { if !$0 { batchError = nil } }
+            )
+        ) {
+            Button(L10n.t("action.ok"), role: .cancel) {}
+        } message: {
+            Text(batchError ?? "")
+        }
+    }
+
+    private var listSourceItems: [ClipboardItem] {
+        let tab = prefs.favoritesEnabled ? selectedTab : .history
+        return tab == .history ? store.items : store.favorites
+    }
+
+    private func toggleSelectionMode() {
+        isSelecting.toggle()
+        selectedIDs = []
+        if isSelecting {
+            keyboardSelectionID = nil
+            hoveredItemID = nil
+            hoveredCurrentItemID = nil
+            onHoverItem?(nil)
+            batchNotice = nil
+        }
+    }
+
+    private func toggleSelection(_ id: UUID) {
+        if selectedIDs.contains(id) {
+            selectedIDs.remove(id)
+        } else {
+            selectedIDs.insert(id)
+        }
+    }
+
+    private func exportSelectedItems(_ items: [ClipboardItem], asFavorites: Bool) {
+        guard !items.isEmpty, !isExportingSelection else { return }
+        let panel = NSSavePanel()
+        panel.title = L10n.t("batch.export")
+        panel.prompt = L10n.t("action.export")
+        panel.allowedContentTypes = [.zip]
+        panel.nameFieldStringValue = BackupService.suggestedFileName()
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        isExportingSelection = true
+        batchError = nil
+        let history = asFavorites ? [] : items
+        let favorites = asFavorites ? items : []
+        Task { @MainActor in
+            defer { isExportingSelection = false }
+            do {
+                _ = try await Task.detached(priority: .userInitiated) {
+                    try BackupService.export(
+                        history: history,
+                        favorites: favorites,
+                        to: url
+                    )
+                }.value
+                batchNotice = L10n.format("batch.export_done", items.count)
+                isSelecting = false
+                selectedIDs = []
+            } catch {
+                batchError = error.localizedDescription
+            }
+        }
     }
 
     /// Pastes an entry, but asks first when a file clip is missing originals.
@@ -437,6 +537,8 @@ struct HistoryRootView: View {
         }
         .onChange(of: selectedTab) { _, _ in
             keyboardSelectionID = nil
+            isSelecting = false
+            selectedIDs = []
         }
         .onChange(of: router.command) { _, command in
             guard let command else { return }
@@ -515,6 +617,26 @@ struct HistoryRootView: View {
     }
 
     private func handleKeyboardCommand(_ kind: PanelRouter.KeyboardCommand.Kind) {
+        if isSelecting {
+            switch kind {
+            case .moveUp:
+                moveSelection(by: -1)
+            case .moveDown:
+                moveSelection(by: 1)
+            case .commit:
+                let items = visibleItems
+                if let id = keyboardSelectionID ?? hoveredItemID {
+                    toggleSelection(id)
+                } else if let first = items.first {
+                    toggleSelection(first.id)
+                }
+            case .quickLook:
+                previewSelection()
+            case .quickSelect:
+                break
+            }
+            return
+        }
         switch kind {
         case .moveUp:
             moveSelection(by: -1)
@@ -766,6 +888,21 @@ struct HistoryRootView: View {
             }
 
             Spacer()
+
+            Button {
+                toggleSelectionMode()
+            } label: {
+                Image(systemName: isSelecting ? "checkmark.circle.fill" : "checkmark.circle")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(isSelecting ? Color.accentColor : Color.primary)
+                    .frame(width: 28, height: 28)
+                    .background(Color.primary.opacity(0.06), in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help(L10n.t(isSelecting ? "batch.done" : "batch.select"))
+            .accessibilityLabel(L10n.t(isSelecting ? "batch.done" : "batch.select"))
+            .disabled(!isSelecting && store.items.isEmpty && store.favorites.isEmpty)
 
             Button {
                 router.route = .snippets
@@ -1403,9 +1540,17 @@ struct HistoryRootView: View {
                                     showsSourceApp: prefs.recordSourceApp,
                                     isCurrentClipboard: store.currentClipboard?.id == item.id,
                                     fileCheckRevision: router.presentationCount,
-                                    imageReleaseRevision: store.imageReleaseRevision
+                                    imageReleaseRevision: store.imageReleaseRevision,
+                                    isSelecting: isSelecting,
+                                    isSelected: selectedIDs.contains(item.id)
                                 ) {
-                                    requestPaste(item)
+                                    if isSelecting {
+                                        toggleSelection(item.id)
+                                    } else {
+                                        requestPaste(item)
+                                    }
+                                } onToggleSelection: {
+                                    toggleSelection(item.id)
                                 } onDelete: {
                                     if hoveredItemID == item.id {
                                         hoveredItemID = nil
@@ -1494,6 +1639,94 @@ struct HistoryRootView: View {
     // MARK: - Footer
 
     private var footer: some View {
+        Group {
+            if isSelecting {
+                selectionFooter
+            } else {
+                normalFooter
+            }
+        }
+    }
+
+    private var selectionFooter: some View {
+        let activeItems = listSourceItems
+        let selectedItems = activeItems.filter { selectedIDs.contains($0.id) }
+        let allSelected = !activeItems.isEmpty && selectedItems.count == activeItems.count
+        let allFavorites = !selectedItems.isEmpty && selectedItems.allSatisfy { store.isFavorite($0) }
+        let isFavoritesTab = prefs.favoritesEnabled && selectedTab == .favorites
+        return HStack(spacing: 8) {
+            Button(allSelected ? L10n.t("batch.deselect_all") : L10n.t("batch.select_all")) {
+                if allSelected {
+                    selectedIDs = []
+                } else {
+                    selectedIDs = Set(visibleItems.map(\.id))
+                }
+            }
+            .font(.system(size: 10))
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+
+            Text(L10n.format("batch.selected_count", selectedItems.count))
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+
+            Spacer(minLength: 2)
+
+            if isFavoritesTab {
+                Button(L10n.t("batch.remove_favorites")) {
+                    store.removeFavorites(selectedItems)
+                    selectedIDs.subtract(selectedItems.map(\.id))
+                }
+                .font(.system(size: 10))
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .disabled(selectedItems.isEmpty)
+            } else {
+                Button(allFavorites ? L10n.t("batch.unfavorite") : L10n.t("batch.favorite")) {
+                    if allFavorites {
+                        store.removeFavorites(selectedItems)
+                    } else {
+                        store.addFavorites(selectedItems)
+                    }
+                }
+                .font(.system(size: 10))
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .disabled(selectedItems.isEmpty)
+
+                Button(L10n.t("batch.export")) {
+                    exportSelectedItems(selectedItems, asFavorites: false)
+                }
+                .font(.system(size: 10))
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .disabled(selectedItems.isEmpty || isExportingSelection)
+
+                Button(L10n.t("action.delete")) {
+                    confirmBatchDelete = true
+                }
+                .font(.system(size: 10))
+                .buttonStyle(.plain)
+                .foregroundStyle(.red)
+                .disabled(selectedItems.isEmpty)
+            }
+
+            if isFavoritesTab {
+                Button(L10n.t("batch.export")) {
+                    exportSelectedItems(selectedItems, asFavorites: true)
+                }
+                .font(.system(size: 10))
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .disabled(selectedItems.isEmpty || isExportingSelection)
+            }
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 8)
+    }
+
+    private var normalFooter: some View {
         HStack(spacing: 12) {
             Toggle(isOn: $store.hotkeyEnabled) {
                 Text(L10n.format("hotkey.toggle", HotkeyDisplay.string(prefs.hotkey)))
@@ -1514,6 +1747,11 @@ struct HistoryRootView: View {
                 .help(progressText)
             } else if let recognitionNotice {
                 Text(recognitionNotice)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            } else if let batchNotice {
+                Text(batchNotice)
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -1615,7 +1853,11 @@ struct HistoryRow: View {
     var fileCheckRevision: UInt = 0
     /// Bumped when image caches are released after hiding the panel.
     var imageReleaseRevision: UInt64 = 0
+    /// Multi-select mode: tapping the row toggles selection instead of pasting.
+    var isSelecting: Bool = false
+    var isSelected: Bool = false
     var onPaste: () -> Void
+    var onToggleSelection: () -> Void = {}
     var onDelete: () -> Void
     var onFavorite: () -> Void
     var onHover: () -> Void
@@ -1666,6 +1908,12 @@ struct HistoryRow: View {
 
     var body: some View {
         HStack(spacing: horizontalSpacing) {
+            if isSelecting {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary.opacity(0.6))
+                    .accessibilityHidden(true)
+            }
             leading
 
             if isSingleLine {
@@ -1708,7 +1956,13 @@ struct HistoryRow: View {
         .padding(.vertical, verticalPadding)
         .background(rowBackground)
         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .onTapGesture(perform: onPaste)
+        .onTapGesture {
+            if isSelecting {
+                onToggleSelection()
+            } else {
+                onPaste()
+            }
+        }
         .onHover { isHovering in
             if isHovering {
                 guard !hovering else { return }
@@ -2089,7 +2343,9 @@ struct HistoryRow: View {
     @ViewBuilder
     private var rowBackground: some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        if isHighlighted {
+        if isSelected && isSelecting {
+            shape.fill(Color.accentColor.opacity(0.18))
+        } else if isHighlighted {
             shape.fill(Color.accentColor.opacity(0.14))
         } else if hovering {
             shape.fill(Color.primary.opacity(0.05))
