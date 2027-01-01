@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="Support/Assets.xcassets/AppIcon.appiconset/appicon-mac-256@2x.png" width="128" alt="SwiftPaste 图标">
+</p>
+
 # SwiftPaste
 
 [English](README.md) · **简体中文**
@@ -12,10 +16,6 @@
 > **提示**：本项目由 Vibe Coding 而成（DeepSeek V4.1 Flash 1214 / OpenCode / HITL）。
 
 低内存的 macOS 菜单栏剪切板历史。复制文字、图片、文件即被记录；大体积内容一律落盘，内存中只保留轻量元数据。基于 Swift 6 + SwiftUI，仅 Apple 芯片，macOS 15+。
-
-<p align="center">
-  <img src="Support/Assets.xcassets/AppIcon.appiconset/appicon-mac-256@2x.png" width="128" alt="SwiftPaste 图标">
-</p>
 
 <p align="center">
   <img src="docs/preview-cn.png" width="720" alt="SwiftPaste 面板与悬浮预览">

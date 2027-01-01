@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="Support/Assets.xcassets/AppIcon.appiconset/appicon-mac-256@2x.png" width="128" alt="SwiftPaste icon">
+</p>
+
 # SwiftPaste
 
 **English** · [简体中文](README.zh-CN.md)
@@ -15,10 +19,6 @@ A low-memory clipboard history for the macOS menu bar. Text, images, and files
 are captured as you copy; heavy payloads stay on disk while only lightweight
 metadata is kept in RAM. Built with Swift 6 + SwiftUI, Apple silicon only,
 macOS 15+.
-
-<p align="center">
-  <img src="Support/Assets.xcassets/AppIcon.appiconset/appicon-mac-256@2x.png" width="128" alt="SwiftPaste icon">
-</p>
 
 <p align="center">
   <img src="docs/preview-en.png" width="720" alt="SwiftPaste panel with hover preview">
