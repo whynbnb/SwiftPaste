@@ -25,8 +25,18 @@ final class AppLog: @unchecked Sendable {
     }()
 
     private init() {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let dir = base.appendingPathComponent("SwiftPaste/Logs", isDirectory: true)
+        let root: URL
+        if let override = ProcessInfo.processInfo.environment["SWIFTPASTE_DATA_DIR"],
+           !override.isEmpty {
+            root = URL(fileURLWithPath: override, isDirectory: true)
+        } else {
+            let base = FileManager.default.urls(
+                for: .applicationSupportDirectory,
+                in: .userDomainMask
+            ).first!
+            root = base.appendingPathComponent("SwiftPaste", isDirectory: true)
+        }
+        let dir = root.appendingPathComponent("Logs", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         fileURL = dir.appendingPathComponent("SwiftPaste.log")
         enabled = AppSettings.loggingEnabled
