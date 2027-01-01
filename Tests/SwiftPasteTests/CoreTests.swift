@@ -647,6 +647,21 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(ContentPrivacyFilter.matches(text: "Secret-123", pattern: "^secret-"))
     }
 
+    func testItemExpiryMetadataRoundTrips() {
+        let root = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storage = DiskStorage(rootURL: root)
+        let id = UUID()
+        let date = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        storage.saveItemExpiries([id: date])
+        storage.flushWrites()
+        let reloaded = DiskStorage(rootURL: root).loadItemExpiries()
+        XCTAssertEqual(reloaded[id]?.timeIntervalSinceReferenceDate ?? 0, date.timeIntervalSinceReferenceDate, accuracy: 0.001)
+        storage.saveItemExpiries([:])
+        storage.flushWrites()
+        XCTAssertTrue(DiskStorage(rootURL: root).loadItemExpiries().isEmpty)
+    }
+
     func testRecentSearchNormalizationDeduplicatesAndTrims() {
         let raw = ["  alpha ", "ALPHA", "", "beta", " gamma ", "beta", "delta", "eps", "zeta", "eta", "theta", "iota"]
         let normalized = AppSettings.normalizedRecentSearches(raw, limit: 4)

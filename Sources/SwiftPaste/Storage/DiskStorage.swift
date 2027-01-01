@@ -1354,6 +1354,68 @@ final class DiskStorage: @unchecked Sendable {
         }
     }
 
+    // MARK: - Per-item expiry metadata
+
+    private static let itemExpiryMetaKey = "item_expiry_v1"
+
+    func loadItemExpiries() -> [UUID: Date] {
+        ioQueue.sync {
+            guard let db = self.openDatabaseIfNeeded() else { return [:] }
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(
+                db,
+                "SELECT value FROM meta WHERE key = ?;",
+                -1,
+                &statement,
+                nil
+            ) == SQLITE_OK else { return [:] }
+            defer { sqlite3_finalize(statement) }
+            self.bindText(statement, 1, Self.itemExpiryMetaKey)
+            guard sqlite3_step(statement) == SQLITE_ROW,
+                  let value = self.columnText(statement, 0),
+                  let data = value.data(using: .utf8),
+                  let raw = try? JSONDecoder().decode([String: Double].self, from: data) else {
+                return [:]
+            }
+            var result: [UUID: Date] = [:]
+            for (key, interval) in raw {
+                guard let id = UUID(uuidString: key) else { continue }
+                result[id] = Date(timeIntervalSinceReferenceDate: interval)
+            }
+            return result
+        }
+    }
+
+    func saveItemExpiries(_ expiries: [UUID: Date]) {
+        ioQueue.async {
+            guard let db = self.openDatabaseIfNeeded() else { return }
+            if expiries.isEmpty {
+                _ = self.exec(
+                    db,
+                    "DELETE FROM meta WHERE key = '\(Self.itemExpiryMetaKey)';"
+                )
+                return
+            }
+            let raw = Dictionary(uniqueKeysWithValues: expiries.map {
+                ($0.key.uuidString, $0.value.timeIntervalSinceReferenceDate)
+            })
+            guard let data = try? JSONEncoder().encode(raw) else { return }
+            let value = String(decoding: data, as: UTF8.self)
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(
+                db,
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?);",
+                -1,
+                &statement,
+                nil
+            ) == SQLITE_OK else { return }
+            defer { sqlite3_finalize(statement) }
+            self.bindText(statement, 1, Self.itemExpiryMetaKey)
+            self.bindText(statement, 2, value)
+            _ = sqlite3_step(statement)
+        }
+    }
+
     // MARK: - Payload files
 
     /// Copy payload into favorites/ so history trim/delete cannot remove it.

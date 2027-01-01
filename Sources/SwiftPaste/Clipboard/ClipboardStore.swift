@@ -24,6 +24,8 @@ final class ClipboardStore: ObservableObject {
     @Published private(set) var favoritesRevision: UInt64 = 0
     /// Bumped when cached image previews are dropped (e.g. panel hides).
     @Published private(set) var imageReleaseRevision: UInt64 = 0
+    /// Bumped when per-item expiration deadlines change.
+    @Published private(set) var expiryRevision: UInt64 = 0
     /// Live system pasteboard snapshot (metadata only).
     @Published private(set) var currentClipboard: ClipboardItem?
     /// True when current content already exists in history (not re-recorded).
@@ -81,6 +83,9 @@ final class ClipboardStore: ObservableObject {
     /// Monotonic token used to discard captures that finish after a newer
     /// change or a forced refresh.
     private var captureGeneration: UInt = 0
+    /// Optional per-item expiration deadlines, persisted in metadata.
+    private var itemExpiries: [UUID: Date] = [:]
+    private var expiryTask: Task<Void, Never>?
 
     private init() {}
 
@@ -94,10 +99,13 @@ final class ClipboardStore: ObservableObject {
         recordingEnabled = AppSettings.recordingEnabled
         hotkeyEnabled = AppSettings.hotkeyEnabled
         restoreRecordingPause()
+        itemExpiries = storage.loadItemExpiries()
         refreshFromPasteboard(NSPasteboard.general, force: true)
         // A clipboard that survived a relaunch should still respect auto-clear.
         updateClipboardClearSchedule()
         runAutomaticCleanup()
+        purgeExpiredItems()
+        scheduleExpiryTimer()
         startMaintenanceTimer()
         observeSystemEvents()
         Task { @MainActor [weak self] in
@@ -526,6 +534,11 @@ final class ClipboardStore: ObservableObject {
         Self.thumbnailCache.removeAllObjects()
         storage.clearItems(in: .history)
         storage.clearItems(in: .favorites)
+        itemExpiries.removeAll()
+        storage.saveItemExpiries(itemExpiries)
+        expiryRevision &+= 1
+        expiryTask?.cancel()
+        expiryTask = nil
         deletePayloadsOffMain(for: oldHistory + oldFavorites)
         for item in newHistory {
             storage.insertItem(item, textBody: historyBodies[item.id], in: .history)
@@ -848,6 +861,7 @@ final class ClipboardStore: ObservableObject {
         }
         storage.deleteItems(ids: removed.map(\.id), from: .history)
         deletePayloadsOffMain(for: removed)
+        pruneExpiries()
         return removed.count
     }
 
@@ -893,6 +907,7 @@ final class ClipboardStore: ObservableObject {
         } else if let current = currentClipboard {
             currentExistsInHistory = knownHashes.contains(current.contentHash)
         }
+        pruneExpiries()
         return removed.count
     }
 
@@ -921,6 +936,7 @@ final class ClipboardStore: ObservableObject {
             removed += cleanupHistory(olderThan: cutoff)
         }
         removed += trimIfNeeded()
+        removed += purgeExpiredItems(now: now)
         if currentWasInHistory,
            let currentID,
            currentClipboard?.id == currentID,
@@ -1486,6 +1502,7 @@ final class ClipboardStore: ObservableObject {
         } else if let current = currentClipboard {
             currentExistsInHistory = knownHashes.contains(current.contentHash)
         }
+        pruneExpiries()
     }
 
     func clearAll() {
@@ -1499,6 +1516,11 @@ final class ClipboardStore: ObservableObject {
         discardCurrentClipboard()
         storage.clearItems(in: .history)
         deletePayloadsOffMain(for: removed)
+        itemExpiries.removeAll()
+        storage.saveItemExpiries(itemExpiries)
+        expiryRevision &+= 1
+        expiryTask?.cancel()
+        expiryTask = nil
         // Favorites untouched. Re-sync the live strip without re-recording the
         // clipboard; otherwise clearing history immediately adds the current
         // clipboard right back as a new entry.
@@ -1518,6 +1540,8 @@ final class ClipboardStore: ObservableObject {
         pauseResumeTask = nil
         clipboardClearTask?.cancel()
         clipboardClearTask = nil
+        expiryTask?.cancel()
+        expiryTask = nil
         for token in systemObservers {
             NSWorkspace.shared.notificationCenter.removeObserver(token)
         }
@@ -1525,6 +1549,67 @@ final class ClipboardStore: ObservableObject {
         storageLimitCheckGeneration &+= 1
         clearEphemeralCurrent()
         storage.flushWrites()
+    }
+
+    // MARK: - Per-item expiry
+
+    func expiryDate(for item: ClipboardItem) -> Date? {
+        itemExpiries[item.id]
+    }
+
+    /// Sets (or clears, with nil) an expiration deadline for one history item.
+    func setItemExpiry(_ item: ClipboardItem, seconds: TimeInterval?) {
+        if let seconds, seconds > 0 {
+            itemExpiries[item.id] = Date().addingTimeInterval(seconds)
+        } else {
+            itemExpiries.removeValue(forKey: item.id)
+        }
+        storage.saveItemExpiries(itemExpiries)
+        expiryRevision &+= 1
+        scheduleExpiryTimer()
+    }
+
+    /// Deletes expired history entries (favorites are left untouched).
+    @discardableResult
+    func purgeExpiredItems(now: Date = Date()) -> Int {
+        let expiredIDs = Set(itemExpiries.filter { $0.value <= now }.map(\.key))
+        guard !expiredIDs.isEmpty else { return 0 }
+        let targets = items.filter { expiredIDs.contains($0.id) }
+        for id in expiredIDs { itemExpiries.removeValue(forKey: id) }
+        storage.saveItemExpiries(itemExpiries)
+        expiryRevision &+= 1
+        scheduleExpiryTimer()
+        guard !targets.isEmpty else { return 0 }
+        AppLog.shared.log("expired \(targets.count) history items")
+        return removeHistoryItems(targets)
+    }
+
+    private func scheduleExpiryTimer() {
+        expiryTask?.cancel()
+        expiryTask = nil
+        guard let next = itemExpiries.values.min() else { return }
+        let delay = max(0, next.timeIntervalSinceNow)
+        expiryTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(delay))
+            } catch {
+                return
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.purgeExpiredItems()
+        }
+    }
+
+    private func pruneExpiries() {
+        guard !itemExpiries.isEmpty else { return }
+        let valid = Set(items.map(\.id))
+        let filtered = itemExpiries.filter { valid.contains($0.key) }
+        if filtered.count != itemExpiries.count {
+            itemExpiries = filtered
+            storage.saveItemExpiries(itemExpiries)
+            expiryRevision &+= 1
+            scheduleExpiryTimer()
+        }
     }
 
     // MARK: - Invalid entries
@@ -1600,6 +1685,7 @@ final class ClipboardStore: ObservableObject {
         }
 
         let count = invalidHistory.count + invalidFavorites.count
+        pruneExpiries()
         AppLog.shared.log("purged \(count) invalid items")
         return count
     }

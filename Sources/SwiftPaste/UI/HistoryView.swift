@@ -1068,7 +1068,8 @@ struct HistoryRootView: View {
                     style: prefs.rowStyle,
                     imageStrategy: prefs.imageThumbnailStrategy,
                     showsSourceApp: prefs.recordSourceApp,
-                    fileCheckRevision: router.presentationCount
+                    fileCheckRevision: router.presentationCount,
+                    expiryDate: store.expiryDate(for: item)
                 ) {
                     requestPaste(item)
                 } onDelete: {
@@ -1704,7 +1705,8 @@ struct HistoryRootView: View {
                                     fileCheckRevision: router.presentationCount,
                                     imageReleaseRevision: store.imageReleaseRevision,
                                     isSelecting: isSelecting,
-                                    isSelected: selectedIDs.contains(item.id)
+                                    isSelected: selectedIDs.contains(item.id),
+                                    expiryDate: store.expiryDate(for: item)
                                 ) {
                                     if isSelecting {
                                         toggleSelection(item.id)
@@ -2020,6 +2022,7 @@ struct HistoryRow: View {
     /// Multi-select mode: tapping the row toggles selection instead of pasting.
     var isSelecting: Bool = false
     var isSelected: Bool = false
+    var expiryDate: Date? = nil
     var onPaste: () -> Void
     var onToggleSelection: () -> Void = {}
     var onDelete: () -> Void
@@ -2088,6 +2091,7 @@ struct HistoryRow: View {
                 sourceBadge
                 if hasMissingFiles { missingFileBadge }
                 if isCurrentClipboard { currentMarker }
+                if let expiryDate { expiryBadge(expiryDate) }
                 Spacer(minLength: 4)
                 Text(shortTime)
                     .font(.system(size: metaFontSize))
@@ -2103,6 +2107,7 @@ struct HistoryRow: View {
                         sourceBadge
                         if hasMissingFiles { missingFileBadge }
                         if isCurrentClipboard { currentMarker }
+                        if let expiryDate { expiryBadge(expiryDate) }
                         Text(subtitle)
                             .font(.system(size: 10))
                             .foregroundStyle(hasMissingFiles ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.tertiary))
@@ -2208,6 +2213,27 @@ struct HistoryRow: View {
                 let ext = imageURL.pathExtension.isEmpty ? "png" : imageURL.pathExtension
                 Button(L10n.t("action.export_image")) {
                     onQuickAction(.saveFile(source: imageURL, suggestedName: "Image.\(ext)"))
+                }
+            }
+            if showsDelete {
+                Menu(expiryDate == nil
+                     ? L10n.t("action.expire")
+                     : L10n.format("action.expires_at", expiryDate?.formatted(date: .omitted, time: .shortened) ?? "")) {
+                    Button(L10n.format("action.expire_minutes", 5)) {
+                        store.setItemExpiry(item, seconds: 5 * 60)
+                    }
+                    Button(L10n.format("action.expire_minutes", 60)) {
+                        store.setItemExpiry(item, seconds: 60 * 60)
+                    }
+                    Button(L10n.format("action.expire_minutes", 1440)) {
+                        store.setItemExpiry(item, seconds: 24 * 60 * 60)
+                    }
+                    if expiryDate != nil {
+                        Divider()
+                        Button(L10n.t("action.clear_expiry")) {
+                            store.setItemExpiry(item, seconds: nil)
+                        }
+                    }
                 }
             }
             if showsFavorite {
@@ -2317,6 +2343,14 @@ struct HistoryRow: View {
         }
     }
     private var accessorySpacing: CGFloat { style == .dense ? 3 : 5 }
+
+    private func expiryBadge(_ date: Date) -> some View {
+        Image(systemName: "hourglass")
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(.orange)
+            .help(L10n.format("action.expires_at", date.formatted(date: .omitted, time: .shortened)))
+            .accessibilityLabel(L10n.format("action.expires_at", date.formatted(date: .omitted, time: .shortened)))
+    }
 
     private var missingFileBadge: some View {
         Image(systemName: "exclamationmark.triangle.fill")
