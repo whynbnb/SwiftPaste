@@ -78,6 +78,7 @@ enum AppSettings {
         static let autoBackupEnabled = "autoBackupEnabled"
         static let autoBackupDirectoryPath = "autoBackupDirectoryPath"
         static let autoBackupKeepCount = "autoBackupKeepCount"
+        static let autoBackupIntervalHours = "autoBackupIntervalHours"
         static let autoBackupLastAttempt = "autoBackupLastAttempt"
         static let autoBackupLastBackup = "autoBackupLastBackup"
         static let cleanupAmount = "cleanupAmount"
@@ -216,7 +217,8 @@ enum AppSettings {
         set { defaults.set(newValue, forKey: Key.autoBackupDirectoryPath) }
     }
 
-    static let autoBackupKeepOptions = [3, 5, 10]
+    static let autoBackupKeepOptions = [3, 5, 10, 20, 30]
+    static let autoBackupIntervalOptions = [6, 12, 24, 72, 168]
 
     static var autoBackupKeepCount: Int {
         get {
@@ -224,6 +226,14 @@ enum AppSettings {
             return autoBackupKeepOptions.contains(value) ? value : 5
         }
         set { defaults.set(newValue, forKey: Key.autoBackupKeepCount) }
+    }
+
+    static var autoBackupIntervalHours: Int {
+        get {
+            let value = defaults.integer(forKey: Key.autoBackupIntervalHours)
+            return autoBackupIntervalOptions.contains(value) ? value : 24
+        }
+        set { defaults.set(newValue, forKey: Key.autoBackupIntervalHours) }
     }
 
     static var autoBackupLastAttempt: Date? {

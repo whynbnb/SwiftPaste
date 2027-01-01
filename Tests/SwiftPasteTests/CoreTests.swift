@@ -469,6 +469,13 @@ final class CoreTests: XCTestCase {
     }
 
     @MainActor
+    func testAutoBackupIntervalNormalization() {
+        XCTAssertEqual(AppPreferences.normalizedInterval(6), 6)
+        XCTAssertEqual(AppPreferences.normalizedInterval(24), 24)
+        XCTAssertEqual(AppPreferences.normalizedInterval(7), 24)
+    }
+
+    @MainActor
     func testPanelDimensionNormalizationClampsToRange() {
         XCTAssertEqual(AppPreferences.normalizedPanelWidth(100), Int(PanelMetrics.minWidth))
         XCTAssertEqual(AppPreferences.normalizedPanelWidth(5000), Int(PanelMetrics.maxWidth))

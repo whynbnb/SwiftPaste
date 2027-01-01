@@ -82,6 +82,21 @@ final class AppPreferences: ObservableObject {
         }
     }
 
+    @Published var autoBackupIntervalHours: Int {
+        didSet {
+            let value = Self.normalizedInterval(autoBackupIntervalHours)
+            if value != autoBackupIntervalHours {
+                autoBackupIntervalHours = value
+                return
+            }
+            AppSettings.autoBackupIntervalHours = value
+            if autoBackupEnabled, value != oldValue {
+                AppSettings.autoBackupLastAttempt = nil
+                Task { @MainActor in await BackupScheduler.shared.runIfDue() }
+            }
+        }
+    }
+
     /// Rolling age window for history cleanup. Always persisted; manual
     /// cleanup uses it even when automatic cleanup is off.
     @Published var cleanupAmount: Int {
@@ -287,9 +302,22 @@ final class AppPreferences: ObservableObject {
     static let trimConfirmationThreshold = 50
     /// Presets for auto-backup retention.
     static let autoBackupKeepOptions = AppSettings.autoBackupKeepOptions
+    static let autoBackupIntervalOptions = AppSettings.autoBackupIntervalOptions
 
     static func normalizedKeepCount(_ value: Int) -> Int {
         autoBackupKeepOptions.contains(value) ? value : 5
+    }
+
+    static func normalizedInterval(_ value: Int) -> Int {
+        autoBackupIntervalOptions.contains(value) ? value : 24
+    }
+
+    static func autoBackupIntervalLabel(_ hours: Int) -> String {
+        switch hours {
+        case 24: return L10n.t("auto_backup.interval.daily")
+        case 168: return L10n.t("auto_backup.interval.weekly")
+        default: return L10n.format("auto_backup.interval.hours", hours)
+        }
     }
 
     /// Incremented when language changes so SwiftUI re-reads L10n strings.
@@ -304,6 +332,7 @@ final class AppPreferences: ObservableObject {
         autoBackupEnabled = AppSettings.autoBackupEnabled
         autoBackupDirectoryPath = AppSettings.autoBackupDirectoryPath ?? ""
         autoBackupKeepCount = Self.normalizedKeepCount(AppSettings.autoBackupKeepCount)
+        autoBackupIntervalHours = Self.normalizedInterval(AppSettings.autoBackupIntervalHours)
         let loadedUnit = AppSettings.cleanupUnit
         cleanupUnit = loadedUnit
         cleanupAmount = Self.normalizedCleanupAmount(
@@ -348,6 +377,7 @@ final class AppPreferences: ObservableObject {
         autoBackupEnabled = AppSettings.autoBackupEnabled
         autoBackupDirectoryPath = AppSettings.autoBackupDirectoryPath ?? ""
         autoBackupKeepCount = Self.normalizedKeepCount(AppSettings.autoBackupKeepCount)
+        autoBackupIntervalHours = Self.normalizedInterval(AppSettings.autoBackupIntervalHours)
         let loadedUnit = AppSettings.cleanupUnit
         cleanupUnit = loadedUnit
         cleanupAmount = Self.normalizedCleanupAmount(

@@ -1,9 +1,9 @@
 import Foundation
 import Combine
 
-/// Daily automatic backup writer. Checks on launch and hourly without keeping
-/// any timer resources beyond a sleeping Task; the actual zip export runs off
-/// the main actor.
+/// Automatic backup writer. Checks on launch and hourly without keeping any
+/// timer resources beyond a sleeping Task; the actual zip export runs off the
+/// main actor at the configured interval.
 @MainActor
 final class BackupScheduler: ObservableObject {
     static let shared = BackupScheduler()
@@ -16,7 +16,9 @@ final class BackupScheduler: ObservableObject {
     private var task: Task<Void, Never>?
     private var isRunning = false
     private let checkInterval: TimeInterval = 3600
-    private let minBackupInterval: TimeInterval = 24 * 3600
+    private var minBackupInterval: TimeInterval {
+        TimeInterval(max(1, AppSettings.autoBackupIntervalHours)) * 3600
+    }
 
     private init() {
         lastBackupDate = AppSettings.autoBackupLastBackup
@@ -38,9 +40,9 @@ final class BackupScheduler: ObservableObject {
         }
     }
 
-    /// Exports a full backup when enabled, configured, and at least one day has
-    /// passed since the last attempt. Attempts are throttled so an unavailable
-    /// folder doesn't retry every hour.
+    /// Exports a full backup when enabled, configured, and the configured
+    /// interval has passed since the last attempt. Attempts are throttled so an
+    /// unavailable folder doesn't retry every hour.
     func runIfDue(now: Date = Date()) async {
         guard !isRunning else { return }
         isRunning = true

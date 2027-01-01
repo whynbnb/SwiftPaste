@@ -1561,6 +1561,22 @@ struct SettingsView: View {
             Divider().opacity(0.4)
 
             HStack(spacing: 8) {
+                Text(L10n.t("settings.auto_backup_interval"))
+                    .font(.system(size: 12))
+                Spacer(minLength: 6)
+                Picker("", selection: $prefs.autoBackupIntervalHours) {
+                    ForEach(AppPreferences.autoBackupIntervalOptions, id: \.self) { hours in
+                        Text(AppPreferences.autoBackupIntervalLabel(hours)).tag(hours)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .frame(maxWidth: 140, alignment: .trailing)
+            }
+
+            Divider().opacity(0.4)
+
+            HStack(spacing: 8) {
                 Text(L10n.t("settings.auto_backup_keep"))
                     .font(.system(size: 12))
                 Spacer(minLength: 6)
