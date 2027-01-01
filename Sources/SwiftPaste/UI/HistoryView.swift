@@ -534,6 +534,9 @@ struct HistoryRootView: View {
             }
             if prefs.searchEnabled {
                 searchBar
+                if hasActiveFilter {
+                    activeFilterChips
+                }
             }
             if !matchingSnippets.isEmpty {
                 snippetResultsStrip
@@ -916,65 +919,69 @@ struct HistoryRootView: View {
                 timedPauseMenu
             }
 
-            Spacer()
+            Spacer(minLength: 4)
 
-            Button {
-                toggleSelectionMode()
-            } label: {
-                Image(systemName: isSelecting ? "checkmark.circle.fill" : "checkmark.circle")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(isSelecting ? Color.accentColor : Color.primary)
-                    .frame(width: 28, height: 28)
-                    .background(Color.primary.opacity(0.06), in: Circle())
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .help(L10n.t(isSelecting ? "batch.done" : "batch.select"))
-            .accessibilityLabel(L10n.t(isSelecting ? "batch.done" : "batch.select"))
-            .disabled(!isSelecting && store.items.isEmpty && store.favorites.isEmpty)
+            HStack(spacing: 1) {
+                headerActionButton(
+                    systemName: isSelecting ? "checkmark.circle.fill" : "checkmark.circle",
+                    isActive: isSelecting,
+                    help: L10n.t(isSelecting ? "batch.done" : "batch.select")
+                ) {
+                    toggleSelectionMode()
+                }
+                .disabled(!isSelecting && store.items.isEmpty && store.favorites.isEmpty)
 
-            Button {
-                router.route = .snippets
-            } label: {
-                Image(systemName: "bookmark")
-                    .font(.system(size: 13, weight: .medium))
-                    .frame(width: 28, height: 28)
-                    .background(Color.primary.opacity(0.06), in: Circle())
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .help(L10n.t("snippets.title"))
-            .accessibilityLabel(L10n.t("snippets.title"))
+                headerActionButton(
+                    systemName: "bookmark",
+                    help: L10n.t("snippets.title")
+                ) {
+                    router.route = .snippets
+                }
 
-            Button {
-                prefs.hoverPreviewEnabled.toggle()
-            } label: {
-                Image(systemName: prefs.hoverPreviewEnabled ? "rectangle.on.rectangle" : "rectangle.on.rectangle.slash")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(prefs.hoverPreviewEnabled ? Color.primary : Color.secondary)
-                    .frame(width: 28, height: 28)
-                    .background(Color.primary.opacity(0.06), in: Circle())
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .help(L10n.t("settings.hover_preview"))
-            .accessibilityLabel(L10n.t("settings.hover_preview"))
+                headerActionButton(
+                    systemName: prefs.hoverPreviewEnabled
+                        ? "rectangle.on.rectangle"
+                        : "rectangle.on.rectangle.slash",
+                    isActive: prefs.hoverPreviewEnabled,
+                    help: L10n.t("settings.hover_preview")
+                ) {
+                    prefs.hoverPreviewEnabled.toggle()
+                }
 
-            Button {
-                router.route = .settings
-            } label: {
-                Image(systemName: "gearshape")
-                    .font(.system(size: 13, weight: .medium))
-                    .frame(width: 28, height: 28)
-                    .background(Color.primary.opacity(0.06), in: Circle())
-                    .contentShape(Circle())
+                headerActionButton(
+                    systemName: "gearshape",
+                    help: L10n.t("action.settings")
+                ) {
+                    router.route = .settings
+                }
             }
-            .buttonStyle(.plain)
-            .help(L10n.t("action.settings"))
-            .accessibilityLabel(L10n.t("action.settings"))
+            .padding(3)
+            .insetSurface(cornerRadius: 999, opacity: 0.05)
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 8)
+    }
+
+    private func headerActionButton(
+        systemName: String,
+        isActive: Bool = false,
+        help: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(isActive ? Color.accentColor : Color.primary)
+                .frame(width: 26, height: 26)
+                .background(
+                    isActive ? Color.accentColor.opacity(0.16) : Color.clear,
+                    in: Circle()
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(help)
     }
 
     private var recordingStatus: some View {
@@ -1242,6 +1249,74 @@ struct HistoryRootView: View {
         .fixedSize()
         .help(L10n.t("search.recent"))
         .accessibilityLabel(L10n.t("search.recent"))
+    }
+
+    private var activeFilterChips: some View {
+        HStack(spacing: 5) {
+            if let typeFilter {
+                filterChip(
+                    icon: Palette.symbol(for: typeFilter),
+                    title: L10n.t("type.\(typeFilter.rawValue)")
+                ) {
+                    self.typeFilter = nil
+                }
+            }
+            if dateFilter != .any {
+                filterChip(
+                    icon: "calendar",
+                    title: L10n.t(dateFilter.titleKey)
+                ) {
+                    dateFilter = .any
+                }
+            }
+            if let sourceAppFilter {
+                filterChip(
+                    icon: "app",
+                    title: AppInfo.name(forBundleID: sourceAppFilter)
+                ) {
+                    self.sourceAppFilter = nil
+                }
+            }
+            Spacer(minLength: 2)
+            Button(L10n.t("filter.clear")) {
+                typeFilter = nil
+                dateFilter = .any
+                sourceAppFilter = nil
+            }
+            .font(.system(size: 10, weight: .medium))
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.accentColor)
+            .help(L10n.t("filter.clear"))
+        }
+        .padding(.horizontal, 4)
+        .padding(.bottom, 6)
+    }
+
+    private func filterChip(
+        icon: String,
+        title: String,
+        onRemove: @escaping () -> Void
+    ) -> some View {
+        Button(action: onRemove) {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 8, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 10, weight: .medium))
+                    .lineLimit(1)
+                Image(systemName: "xmark")
+                    .font(.system(size: 7, weight: .bold))
+                    .foregroundStyle(.secondary)
+            }
+            .foregroundStyle(Color.accentColor)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(Color.accentColor.opacity(0.12), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(title)
+        .accessibilityLabel("\(title) — \(L10n.t("filter.clear"))")
     }
 
     private var sourceAppsKey: SourceAppsKey {
@@ -1662,8 +1737,18 @@ struct HistoryRootView: View {
     private func emptyState(icon: String, title: String, hint: String, subhint: String?) -> some View {
         VStack(spacing: 10) {
             Image(systemName: icon)
-                .font(.system(size: 34, weight: .light))
-                .foregroundStyle(.tertiary)
+                .font(.system(size: 22, weight: .medium))
+                .foregroundStyle(Color.accentColor.opacity(0.85))
+                .frame(width: 54, height: 54)
+                .background(
+                    Color.accentColor.opacity(0.10),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(Color.accentColor.opacity(0.14), lineWidth: 0.5)
+                )
+                .accessibilityHidden(true)
             Text(title)
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.secondary)
@@ -1679,6 +1764,7 @@ struct HistoryRootView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.vertical, 16)
     }
 
     private func itemList(_ items: [ClipboardItem], allowsDelete: Bool) -> some View {

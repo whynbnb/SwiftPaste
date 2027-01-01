@@ -214,16 +214,51 @@ struct IconTile: View {
     }
 }
 
-/// Grouped settings section with a title and translucent background.
+/// Grouped settings section with an optional icon for faster visual scanning.
 struct SettingsCard<Content: View>: View {
     let title: String
-    @ViewBuilder var content: Content
+    let systemImage: String?
+    let tint: Color
+    let subtitle: String?
+    let content: Content
+
+    init(
+        title: String,
+        systemImage: String? = nil,
+        tint: Color = .accentColor,
+        subtitle: String? = nil,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.title = title
+        self.systemImage = systemImage
+        self.tint = tint
+        self.subtitle = subtitle
+        self.content = content()
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
+            HStack(alignment: .center, spacing: 7) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(tint)
+                        .frame(width: 18, height: 18)
+                        .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
             content
         }
         .padding(12)

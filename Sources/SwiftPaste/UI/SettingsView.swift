@@ -126,6 +126,8 @@ struct SettingsView: View {
         to: Date()
     ) ?? Date()
     @State private var backupCustomEnd = Date()
+    @AppStorage("settingsAdvancedMode") private var showAdvanced = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var snippets = SnippetStore.shared
     @ObservedObject private var backup = BackupCoordinator.shared
     @ObservedObject private var backupScheduler = BackupScheduler.shared
@@ -137,16 +139,27 @@ struct SettingsView: View {
             Divider().opacity(0.5)
             ThinScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    overviewCard
                     appearanceSection
                     generalSection
-                    maintenanceSection
                     privacySection
-                    searchSection
+                    maintenanceSection
+                    if showAdvanced {
+                        searchSection
+                    }
                     dataSection
-                    diagnosticsSection
+                    if showAdvanced {
+                        diagnosticsSection
+                    } else {
+                        advancedHintCard
+                    }
                     aboutRow
                 }
                 .padding(14)
+                .animation(
+                    reduceMotion ? nil : .easeInOut(duration: 0.18),
+                    value: showAdvanced
+                )
             }
         }
         .id(prefs.localizationRevision)
@@ -498,33 +511,207 @@ struct SettingsView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
-            Button(action: onBack) {
-                HStack(spacing: 4) {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 11, weight: .semibold))
-                    Text(L10n.t("action.back"))
-                        .font(.system(size: 12, weight: .medium))
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .contentShape(Capsule())
+        ZStack {
+            VStack(spacing: 1) {
+                Text(L10n.t("settings.title"))
+                    .font(.system(size: 14, weight: .semibold))
+                Text(L10n.t(
+                    showAdvanced
+                        ? "settings.mode.advanced_mode"
+                        : "settings.mode.simple"
+                ))
+                .font(.system(size: 9, weight: .medium))
+                .foregroundStyle(.tertiary)
             }
-            .buttonStyle(.plain)
-            .insetSurface(cornerRadius: 999, opacity: 0.06)
 
-            Spacer()
-            Text(L10n.t("settings.title"))
-                .font(.system(size: 14, weight: .semibold))
-            Spacer()
-            Color.clear.frame(width: 62, height: 1)
+            HStack(spacing: 8) {
+                Button(action: onBack) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(L10n.t("action.back"))
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .insetSurface(cornerRadius: 999, opacity: 0.06)
+
+                Spacer()
+
+                Button {
+                    setAdvanced(!showAdvanced)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(L10n.t("settings.mode.advanced"))
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .foregroundStyle(showAdvanced ? Color.accentColor : Color.secondary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(
+                        (showAdvanced ? Color.accentColor : Color.primary)
+                            .opacity(showAdvanced ? 0.15 : 0.06),
+                        in: Capsule()
+                    )
+                    .overlay(
+                        Capsule().strokeBorder(
+                            showAdvanced
+                                ? Color.accentColor.opacity(0.45)
+                                : Color.primary.opacity(0.08),
+                            lineWidth: 0.5
+                        )
+                    )
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help(L10n.t(
+                    showAdvanced
+                        ? "settings.mode.show_simple"
+                        : "settings.mode.show_advanced"
+                ))
+                .accessibilityLabel(L10n.t(
+                    showAdvanced
+                        ? "settings.mode.show_simple"
+                        : "settings.mode.show_advanced"
+                ))
+            }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.vertical, 9)
+    }
+
+    private func setAdvanced(_ enabled: Bool) {
+        if !enabled {
+            // Hidden advanced controls must not silently affect simple-mode actions.
+            backupImportMode = .merge
+            backupRange = .all
+            backupPassword = ""
+        }
+        if reduceMotion {
+            showAdvanced = enabled
+        } else {
+            withAnimation(.easeInOut(duration: 0.18)) {
+                showAdvanced = enabled
+            }
+        }
+    }
+
+    private var overviewCard: some View {
+        HStack(spacing: 8) {
+            overviewMetric(
+                icon: "clock.arrow.circlepath",
+                tint: .blue,
+                value: "\(store.items.count)",
+                label: L10n.t("tab.history")
+            )
+            overviewMetric(
+                icon: "star.fill",
+                tint: .orange,
+                value: "\(store.favorites.count)",
+                label: L10n.t("tab.favorites")
+            )
+            overviewMetric(
+                icon: "bookmark.fill",
+                tint: .purple,
+                value: "\(snippets.snippets.count)",
+                label: L10n.t("snippets.title")
+            )
+            overviewMetric(
+                icon: "internaldrive.fill",
+                tint: .green,
+                value: storageBytes.map(Self.formatBytes) ?? "…",
+                label: L10n.t("settings.overview.storage")
+            )
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity)
+        .insetSurface(cornerRadius: 14, opacity: 0.05)
+    }
+
+    private func overviewMetric(
+        icon: String,
+        tint: Color,
+        value: String,
+        label: String
+    ) -> some View {
+        VStack(spacing: 3) {
+            Image(systemName: icon)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 22, height: 22)
+                .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .accessibilityHidden(true)
+            Text(value)
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text(label)
+                .font(.system(size: 9))
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(label) \(value)")
+    }
+
+    private var advancedHintCard: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .top, spacing: 9) {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 24, height: 24)
+                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.t("settings.advanced_hint_title"))
+                        .font(.system(size: 12, weight: .medium))
+                    Text(L10n.t("settings.advanced_hint_body"))
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Button {
+                setAdvanced(true)
+            } label: {
+                HStack(spacing: 4) {
+                    Text(L10n.t("settings.advanced_show"))
+                        .font(.system(size: 11, weight: .medium))
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                }
+                .foregroundStyle(Color.accentColor)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(
+                    Color.accentColor.opacity(0.10),
+                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.t("settings.advanced_show"))
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .insetSurface(cornerRadius: 14, opacity: 0.05)
     }
 
     private var appearanceSection: some View {
-        SettingsCard(title: L10n.t("settings.appearance")) {
+        SettingsCard(
+            title: L10n.t("settings.appearance"),
+            systemImage: "paintbrush.fill",
+            tint: .pink
+        ) {
             labeledRow(L10n.t("settings.language")) {
                 Picker("", selection: $prefs.language) {
                     ForEach(AppLanguage.allCases) { lang in
@@ -564,32 +751,6 @@ struct SettingsView: View {
 
             Divider().opacity(0.4)
 
-            VStack(alignment: .leading, spacing: 6) {
-                toggleRow(
-                    L10n.t("settings.custom_panel_size"),
-                    help: L10n.t("settings.custom_panel_size_help"),
-                    isOn: $prefs.useCustomPanelSize
-                )
-                if prefs.useCustomPanelSize {
-                    HStack(spacing: 10) {
-                        panelDimensionField(
-                            title: L10n.t("settings.panel_width"),
-                            text: $panelWidthText,
-                            range: Int(PanelMetrics.minWidth)...Int(PanelMetrics.maxWidth),
-                            commit: commitPanelDimensions
-                        )
-                        panelDimensionField(
-                            title: L10n.t("settings.panel_height"),
-                            text: $panelHeightText,
-                            range: Int(PanelMetrics.minHeight)...Int(PanelMetrics.maxHeight),
-                            commit: commitPanelDimensions
-                        )
-                    }
-                }
-            }
-
-            Divider().opacity(0.4)
-
             labeledRow(L10n.t("settings.row_style")) {
                 Picker("", selection: $prefs.rowStyle) {
                     ForEach(RowStyle.allCases) { style in
@@ -601,41 +762,69 @@ struct SettingsView: View {
                 .frame(maxWidth: 230, alignment: .trailing)
             }
 
-            Divider().opacity(0.4)
+            if showAdvanced {
+                Divider().opacity(0.4)
 
-            VStack(alignment: .leading, spacing: 6) {
-                labeledRow(L10n.t("settings.image_thumbnail")) {
-                    Picker("", selection: $prefs.imageThumbnailStrategy) {
-                        ForEach(ImageThumbnailStrategy.allCases) { strategy in
-                            Text(strategy.displayName).tag(strategy)
+                VStack(alignment: .leading, spacing: 6) {
+                    toggleRow(
+                        L10n.t("settings.custom_panel_size"),
+                        help: L10n.t("settings.custom_panel_size_help"),
+                        isOn: $prefs.useCustomPanelSize
+                    )
+                    if prefs.useCustomPanelSize {
+                        HStack(spacing: 10) {
+                            panelDimensionField(
+                                title: L10n.t("settings.panel_width"),
+                                text: $panelWidthText,
+                                range: Int(PanelMetrics.minWidth)...Int(PanelMetrics.maxWidth),
+                                commit: commitPanelDimensions
+                            )
+                            panelDimensionField(
+                                title: L10n.t("settings.panel_height"),
+                                text: $panelHeightText,
+                                range: Int(PanelMetrics.minHeight)...Int(PanelMetrics.maxHeight),
+                                commit: commitPanelDimensions
+                            )
+                        }
+                    }
+                }
+
+                Divider().opacity(0.4)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    labeledRow(L10n.t("settings.image_thumbnail")) {
+                        Picker("", selection: $prefs.imageThumbnailStrategy) {
+                            ForEach(ImageThumbnailStrategy.allCases) { strategy in
+                                Text(strategy.displayName).tag(strategy)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .frame(maxWidth: 230, alignment: .trailing)
+                    }
+                    Text(L10n.t("settings.image_thumbnail_help"))
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Divider().opacity(0.4)
+
+                labeledRow(L10n.t("settings.history_layout")) {
+                    Picker("", selection: $prefs.historyListLayout) {
+                        ForEach(HistoryListLayout.allCases) { layout in
+                            Text(layout.displayName).tag(layout)
                         }
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
                     .frame(maxWidth: 230, alignment: .trailing)
                 }
-                Text(L10n.t("settings.image_thumbnail_help"))
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
+
+                Divider().opacity(0.4)
+
+                menuBarIconRow
             }
-
-            Divider().opacity(0.4)
-
-            labeledRow(L10n.t("settings.history_layout")) {
-                Picker("", selection: $prefs.historyListLayout) {
-                    ForEach(HistoryListLayout.allCases) { layout in
-                        Text(layout.displayName).tag(layout)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 230, alignment: .trailing)
-            }
-
-            Divider().opacity(0.4)
-
-            menuBarIconRow
         }
     }
 
@@ -711,7 +900,11 @@ struct SettingsView: View {
     }
 
     private var generalSection: some View {
-        SettingsCard(title: L10n.t("settings.general")) {
+        SettingsCard(
+            title: L10n.t("settings.general"),
+            systemImage: "gearshape.fill",
+            tint: .gray
+        ) {
             toggleRow(L10n.t("settings.recording"), isOn: Binding(
                 get: { store.recordingEnabled },
                 set: { store.setRecordingEnabled($0) }
@@ -761,97 +954,52 @@ struct SettingsView: View {
                 isOn: $prefs.hoverPreviewEnabled
             )
 
-            Divider().opacity(0.4)
+            if showAdvanced {
+                Divider().opacity(0.4)
 
-            toggleRow(
-                L10n.t("settings.record_source_app"),
-                help: L10n.t("settings.record_source_app_help"),
-                isOn: $prefs.recordSourceApp
-            )
+                toggleRow(
+                    L10n.t("settings.record_source_app"),
+                    help: L10n.t("settings.record_source_app_help"),
+                    isOn: $prefs.recordSourceApp
+                )
 
-            Divider().opacity(0.4)
+                Divider().opacity(0.4)
 
-            toggleRow(
-                L10n.t("settings.promote_on_copy"),
-                help: L10n.t("settings.promote_on_copy_help"),
-                isOn: $prefs.promoteOnCopy
-            )
+                toggleRow(
+                    L10n.t("settings.promote_on_copy"),
+                    help: L10n.t("settings.promote_on_copy_help"),
+                    isOn: $prefs.promoteOnCopy
+                )
 
-            Divider().opacity(0.4)
+                Divider().opacity(0.4)
 
-            toggleRow(
-                L10n.t("settings.favorites_enabled"),
-                help: L10n.t("settings.favorites_enabled_help"),
-                isOn: $prefs.favoritesEnabled
-            )
+                toggleRow(
+                    L10n.t("settings.favorites_enabled"),
+                    help: L10n.t("settings.favorites_enabled_help"),
+                    isOn: $prefs.favoritesEnabled
+                )
 
-            Divider().opacity(0.4)
+                Divider().opacity(0.4)
 
-            toggleRow(
-                L10n.t("settings.search_enabled"),
-                help: L10n.t("settings.search_enabled_help"),
-                isOn: $prefs.searchEnabled
-            )
-
-            Divider().opacity(0.4)
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(L10n.t("settings.max_items"))
-                        .font(.system(size: 12))
-                    Spacer()
-                    Picker("", selection: Binding(
-                        get: { prefs.maxItems },
-                        set: { newValue in
-                            if newValue == AppPreferences.customLimitTag {
-                                customLimitText = prefs.maxItems > 0
-                                    ? String(prefs.maxItems)
-                                    : ""
-                                showCustomLimitEditor = true
-                            } else {
-                                requestLimitChange(newValue)
-                            }
-                        }
-                    )) {
-                        ForEach(AppPreferences.maxItemOptions, id: \.self) { count in
-                            Text(L10n.format("settings.max_items_value", count)).tag(count)
-                        }
-                        Text(L10n.t("settings.max_items_unlimited"))
-                            .tag(AppPreferences.unlimitedLimit)
-                        if prefs.maxItems > 0,
-                           !AppPreferences.maxItemOptions.contains(prefs.maxItems) {
-                            Text(L10n.format("settings.max_items_value", prefs.maxItems))
-                                .tag(prefs.maxItems)
-                        }
-                        Divider()
-                        Text(L10n.t("settings.max_items_custom"))
-                            .tag(AppPreferences.customLimitTag)
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .frame(maxWidth: 140, alignment: .trailing)
-                }
-                Text(storageUsageText)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
+                toggleRow(
+                    L10n.t("settings.search_enabled"),
+                    help: L10n.t("settings.search_enabled_help"),
+                    isOn: $prefs.searchEnabled
+                )
             }
         }
     }
 
     private var privacySection: some View {
-        SettingsCard(title: L10n.t("settings.privacy")) {
+        SettingsCard(
+            title: L10n.t("settings.privacy"),
+            systemImage: "hand.raised.fill",
+            tint: .blue
+        ) {
             toggleRow(
                 L10n.t("settings.lock_panel"),
                 help: L10n.t("settings.lock_panel_help"),
                 isOn: $prefs.lockPanel
-            )
-
-            Divider().opacity(0.4)
-
-            toggleRow(
-                L10n.t("settings.ignore_concealed"),
-                help: L10n.t("settings.ignore_concealed_help"),
-                isOn: $prefs.ignoreConcealed
             )
 
             Divider().opacity(0.4)
@@ -864,31 +1012,41 @@ struct SettingsView: View {
 
             Divider().opacity(0.4)
 
-            contentPatternRow
-
-            Divider().opacity(0.4)
-
             clearClipboardRow
 
-            Divider().opacity(0.4)
+            if showAdvanced {
+                Divider().opacity(0.4)
 
-            toggleRow(
-                L10n.t("settings.clear_clipboard_sleep"),
-                help: L10n.t("settings.clear_clipboard_sleep_help"),
-                isOn: $prefs.clearClipboardOnSleep
-            )
+                toggleRow(
+                    L10n.t("settings.ignore_concealed"),
+                    help: L10n.t("settings.ignore_concealed_help"),
+                    isOn: $prefs.ignoreConcealed
+                )
 
-            Divider().opacity(0.4)
+                Divider().opacity(0.4)
 
-            toggleRow(
-                L10n.t("settings.clear_clipboard_quit"),
-                help: L10n.t("settings.clear_clipboard_quit_help"),
-                isOn: $prefs.clearClipboardOnQuit
-            )
+                contentPatternRow
 
-            Divider().opacity(0.4)
+                Divider().opacity(0.4)
 
-            appBlacklistRow
+                toggleRow(
+                    L10n.t("settings.clear_clipboard_sleep"),
+                    help: L10n.t("settings.clear_clipboard_sleep_help"),
+                    isOn: $prefs.clearClipboardOnSleep
+                )
+
+                Divider().opacity(0.4)
+
+                toggleRow(
+                    L10n.t("settings.clear_clipboard_quit"),
+                    help: L10n.t("settings.clear_clipboard_quit_help"),
+                    isOn: $prefs.clearClipboardOnQuit
+                )
+
+                Divider().opacity(0.4)
+
+                appBlacklistRow
+            }
         }
     }
 
@@ -1122,7 +1280,11 @@ struct SettingsView: View {
     }
 
     private var searchSection: some View {
-        SettingsCard(title: L10n.t("settings.search")) {
+        SettingsCard(
+            title: L10n.t("settings.search"),
+            systemImage: "magnifyingglass",
+            tint: .blue
+        ) {
             labeledRow(L10n.t("settings.search_engine")) {
                 Picker("", selection: $prefs.searchEngine) {
                     ForEach(SearchEngine.allCases) { engine in
@@ -1159,7 +1321,54 @@ struct SettingsView: View {
     }
 
     private var maintenanceSection: some View {
-        SettingsCard(title: L10n.t("settings.maintenance")) {
+        SettingsCard(
+            title: L10n.t("settings.maintenance"),
+            systemImage: "internaldrive.fill",
+            tint: .green
+        ) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(L10n.t("settings.max_items"))
+                        .font(.system(size: 12))
+                    Spacer()
+                    Picker("", selection: Binding(
+                        get: { prefs.maxItems },
+                        set: { newValue in
+                            if newValue == AppPreferences.customLimitTag {
+                                customLimitText = prefs.maxItems > 0
+                                    ? String(prefs.maxItems)
+                                    : ""
+                                showCustomLimitEditor = true
+                            } else {
+                                requestLimitChange(newValue)
+                            }
+                        }
+                    )) {
+                        ForEach(AppPreferences.maxItemOptions, id: \.self) { count in
+                            Text(L10n.format("settings.max_items_value", count)).tag(count)
+                        }
+                        Text(L10n.t("settings.max_items_unlimited"))
+                            .tag(AppPreferences.unlimitedLimit)
+                        if prefs.maxItems > 0,
+                           !AppPreferences.maxItemOptions.contains(prefs.maxItems) {
+                            Text(L10n.format("settings.max_items_value", prefs.maxItems))
+                                .tag(prefs.maxItems)
+                        }
+                        Divider()
+                        Text(L10n.t("settings.max_items_custom"))
+                            .tag(AppPreferences.customLimitTag)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(maxWidth: 140, alignment: .trailing)
+                }
+                Text(storageUsageText)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+            }
+
+            Divider().opacity(0.4)
+
             toggleRow(
                 L10n.t("settings.auto_cleanup"),
                 help: L10n.t("settings.auto_cleanup_help"),
@@ -1198,15 +1407,17 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            Divider().opacity(0.4)
+            if showAdvanced || expiredHistoryCount > 0 {
+                Divider().opacity(0.4)
 
-            dataRow(
-                title: L10n.t("settings.manual_cleanup"),
-                subtitle: cleanupExpiredSubtitle,
-                actionTitle: L10n.t("action.clean_now"),
-                disabled: backup.operation != nil || maintenance.isCompacting || expiredHistoryCount == 0
-            ) {
-                requestManualCleanup()
+                dataRow(
+                    title: L10n.t("settings.manual_cleanup"),
+                    subtitle: cleanupExpiredSubtitle,
+                    actionTitle: L10n.t("action.clean_now"),
+                    disabled: backup.operation != nil || maintenance.isCompacting || expiredHistoryCount == 0
+                ) {
+                    requestManualCleanup()
+                }
             }
 
             Divider().opacity(0.4)
@@ -1245,93 +1456,97 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            Divider().opacity(0.4)
+            if showAdvanced || storageLimitExceeded {
+                Divider().opacity(0.4)
 
-            toggleRow(
-                L10n.t("settings.storage_limit_no_auto_cleanup"),
-                help: L10n.t("settings.storage_limit_no_auto_cleanup_help"),
-                isOn: $prefs.storageLimitAutoCleanupDisabled
-            )
-
-            Divider().opacity(0.4)
-
-            dataRow(
-                title: L10n.t("maintenance.storage_limit_cleanup"),
-                subtitle: storageLimitCleanupSubtitle,
-                actionTitle: L10n.t("action.clean_now"),
-                disabled: backup.operation != nil
-                    || maintenance.isCompacting
-                    || storageLimitBusy
-                    || !storageLimitExceeded
-            ) {
-                requestStorageLimitCleanup()
+                dataRow(
+                    title: L10n.t("maintenance.storage_limit_cleanup"),
+                    subtitle: storageLimitCleanupSubtitle,
+                    actionTitle: L10n.t("action.clean_now"),
+                    disabled: backup.operation != nil
+                        || maintenance.isCompacting
+                        || storageLimitBusy
+                        || !storageLimitExceeded
+                ) {
+                    requestStorageLimitCleanup()
+                }
             }
 
-            Divider().opacity(0.4)
+            if showAdvanced {
+                Divider().opacity(0.4)
 
-            toggleRow(
-                L10n.t("settings.auto_compact"),
-                help: L10n.t("settings.auto_compact_help"),
-                isOn: $prefs.autoCompactAfterCleanup
-            )
+                toggleRow(
+                    L10n.t("settings.storage_limit_no_auto_cleanup"),
+                    help: L10n.t("settings.storage_limit_no_auto_cleanup_help"),
+                    isOn: $prefs.storageLimitAutoCleanupDisabled
+                )
 
-            Divider().opacity(0.4)
+                Divider().opacity(0.4)
 
-            dataRow(
-                title: L10n.t("settings.compact_database"),
-                subtitle: databaseSubtitle,
-                actionTitle: L10n.t("action.compact"),
-                disabled: backup.operation != nil || maintenance.isCompacting
-            ) {
-                beginCompactDatabase()
-            }
+                toggleRow(
+                    L10n.t("settings.auto_compact"),
+                    help: L10n.t("settings.auto_compact_help"),
+                    isOn: $prefs.autoCompactAfterCleanup
+                )
 
-            Divider().opacity(0.4)
+                Divider().opacity(0.4)
 
-            dataRow(
-                title: L10n.t("settings.orphan_cleanup"),
-                subtitle: orphanSubtitle,
-                actionTitle: L10n.t("action.clean_orphans"),
-                disabled: backup.operation != nil
-                    || maintenance.isCompacting
-                    || (payloadBreakdown?.orphanCount ?? 0) == 0
-            ) {
-                requestOrphanCleanup()
-            }
+                dataRow(
+                    title: L10n.t("settings.compact_database"),
+                    subtitle: databaseSubtitle,
+                    actionTitle: L10n.t("action.compact"),
+                    disabled: backup.operation != nil || maintenance.isCompacting
+                ) {
+                    beginCompactDatabase()
+                }
 
-            Divider().opacity(0.4)
+                Divider().opacity(0.4)
 
-            Text(storageBreakdownText)
-                .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
-                .fixedSize(horizontal: false, vertical: true)
+                dataRow(
+                    title: L10n.t("settings.orphan_cleanup"),
+                    subtitle: orphanSubtitle,
+                    actionTitle: L10n.t("action.clean_orphans"),
+                    disabled: backup.operation != nil
+                        || maintenance.isCompacting
+                        || (payloadBreakdown?.orphanCount ?? 0) == 0
+                ) {
+                    requestOrphanCleanup()
+                }
 
-            Divider().opacity(0.4)
+                Divider().opacity(0.4)
 
-            dataRow(
-                title: L10n.t("settings.clean_text_history"),
-                subtitle: typeCleanupSubtitle(.text),
-                actionTitle: L10n.t("action.clean_now"),
-                disabled: backup.operation != nil
-                    || maintenance.isCompacting
-                    || typeCleanupBusy
-                    || !store.items.contains { $0.type == .text }
-            ) {
-                requestTypeCleanup(.text)
-            }
+                Text(storageBreakdownText)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
 
-            Divider().opacity(0.4)
+                Divider().opacity(0.4)
 
-            dataRow(
-                title: L10n.t("settings.clean_image_history"),
-                subtitle: typeCleanupSubtitle(.image),
-                actionTitle: L10n.t("action.clean_now"),
-                disabled: backup.operation != nil
-                    || maintenance.isCompacting
-                    || typeCleanupBusy
-                    || !store.items.contains { $0.type == .image }
-            ) {
-                requestTypeCleanup(.image)
+                dataRow(
+                    title: L10n.t("settings.clean_text_history"),
+                    subtitle: typeCleanupSubtitle(.text),
+                    actionTitle: L10n.t("action.clean_now"),
+                    disabled: backup.operation != nil
+                        || maintenance.isCompacting
+                        || typeCleanupBusy
+                        || !store.items.contains { $0.type == .text }
+                ) {
+                    requestTypeCleanup(.text)
+                }
+
+                Divider().opacity(0.4)
+
+                dataRow(
+                    title: L10n.t("settings.clean_image_history"),
+                    subtitle: typeCleanupSubtitle(.image),
+                    actionTitle: L10n.t("action.clean_now"),
+                    disabled: backup.operation != nil
+                        || maintenance.isCompacting
+                        || typeCleanupBusy
+                        || !store.items.contains { $0.type == .image }
+                ) {
+                    requestTypeCleanup(.image)
+                }
             }
 
             if maintenance.isCompacting {
@@ -1646,64 +1861,70 @@ struct SettingsView: View {
     }
 
     private var dataSection: some View {
-        SettingsCard(title: L10n.t("settings.data")) {
-            toggleRow(
-                L10n.t("settings.auto_backup"),
-                help: L10n.t("settings.auto_backup_help"),
-                isOn: $prefs.autoBackupEnabled
-            )
+        SettingsCard(
+            title: L10n.t("settings.data"),
+            systemImage: "tray.and.arrow.down.fill",
+            tint: .teal
+        ) {
+            if showAdvanced {
+                toggleRow(
+                    L10n.t("settings.auto_backup"),
+                    help: L10n.t("settings.auto_backup_help"),
+                    isOn: $prefs.autoBackupEnabled
+                )
 
-            Divider().opacity(0.4)
+                Divider().opacity(0.4)
 
-            dataRow(
-                title: L10n.t("settings.auto_backup_folder"),
-                subtitle: autoBackupFolderSubtitle,
-                actionTitle: L10n.t("settings.auto_backup_choose"),
-                disabled: false
-            ) {
-                chooseAutoBackupDirectory()
-            }
-
-            Divider().opacity(0.4)
-
-            HStack(spacing: 8) {
-                Text(L10n.t("settings.auto_backup_interval"))
-                    .font(.system(size: 12))
-                Spacer(minLength: 6)
-                Picker("", selection: $prefs.autoBackupIntervalHours) {
-                    ForEach(AppPreferences.autoBackupIntervalOptions, id: \.self) { hours in
-                        Text(AppPreferences.autoBackupIntervalLabel(hours)).tag(hours)
-                    }
+                dataRow(
+                    title: L10n.t("settings.auto_backup_folder"),
+                    subtitle: autoBackupFolderSubtitle,
+                    actionTitle: L10n.t("settings.auto_backup_choose"),
+                    disabled: false
+                ) {
+                    chooseAutoBackupDirectory()
                 }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .frame(maxWidth: 140, alignment: .trailing)
-            }
 
-            Divider().opacity(0.4)
+                Divider().opacity(0.4)
 
-            HStack(spacing: 8) {
-                Text(L10n.t("settings.auto_backup_keep"))
-                    .font(.system(size: 12))
-                Spacer(minLength: 6)
-                Picker("", selection: $prefs.autoBackupKeepCount) {
-                    ForEach(AppPreferences.autoBackupKeepOptions, id: \.self) { count in
-                        Text(L10n.format("auto_backup.keep_count", count)).tag(count)
+                HStack(spacing: 8) {
+                    Text(L10n.t("settings.auto_backup_interval"))
+                        .font(.system(size: 12))
+                    Spacer(minLength: 6)
+                    Picker("", selection: $prefs.autoBackupIntervalHours) {
+                        ForEach(AppPreferences.autoBackupIntervalOptions, id: \.self) { hours in
+                            Text(AppPreferences.autoBackupIntervalLabel(hours)).tag(hours)
+                        }
                     }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(maxWidth: 140, alignment: .trailing)
                 }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .frame(maxWidth: 140, alignment: .trailing)
+
+                Divider().opacity(0.4)
+
+                HStack(spacing: 8) {
+                    Text(L10n.t("settings.auto_backup_keep"))
+                        .font(.system(size: 12))
+                    Spacer(minLength: 6)
+                    Picker("", selection: $prefs.autoBackupKeepCount) {
+                        ForEach(AppPreferences.autoBackupKeepOptions, id: \.self) { count in
+                            Text(L10n.format("auto_backup.keep_count", count)).tag(count)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(maxWidth: 140, alignment: .trailing)
+                }
+
+                Divider().opacity(0.4)
+
+                Text(autoBackupStatusText)
+                    .font(.system(size: 10))
+                    .foregroundStyle(backupScheduler.lastError == nil ? Color.secondary : Color.red)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Divider().opacity(0.4)
             }
-
-            Divider().opacity(0.4)
-
-            Text(autoBackupStatusText)
-                .font(.system(size: 10))
-                .foregroundStyle(backupScheduler.lastError == nil ? Color.secondary : Color.red)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Divider().opacity(0.4)
 
             dataRow(
                 title: L10n.t("backup.export"),
@@ -1726,58 +1947,60 @@ struct SettingsView: View {
                 beginExportBackup()
             }
 
-            Divider().opacity(0.4)
+            if showAdvanced {
+                Divider().opacity(0.4)
 
-            backupRangeControls
+                backupRangeControls
 
-            Divider().opacity(0.4)
+                Divider().opacity(0.4)
 
-            VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text(L10n.t("backup.password"))
+                            .font(.system(size: 12))
+                        Spacer(minLength: 6)
+                        SecureField(L10n.t("backup.password_placeholder"), text: $backupPassword)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 11))
+                            .frame(width: 170)
+                            .accessibilityLabel(L10n.t("backup.password"))
+                    }
+                    Text(L10n.t("backup.password_help"))
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Divider().opacity(0.4)
+
+                dataRow(
+                    title: L10n.t("settings.safety_backup"),
+                    subtitle: safetyBackupSubtitle,
+                    actionTitle: L10n.t("action.show_in_folder"),
+                    disabled: SafetyBackupService.latest() == nil
+                ) {
+                    let folder = SafetyBackupService.directory()
+                    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    NSWorkspace.shared.activateFileViewerSelecting(
+                        SafetyBackupService.latest().map { [$0] } ?? [folder]
+                    )
+                }
+
+                Divider().opacity(0.4)
+
                 HStack(spacing: 8) {
-                    Text(L10n.t("backup.password"))
+                    Text(L10n.t("backup.import_mode"))
                         .font(.system(size: 12))
                     Spacer(minLength: 6)
-                    SecureField(L10n.t("backup.password_placeholder"), text: $backupPassword)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 11))
-                        .frame(width: 170)
-                        .accessibilityLabel(L10n.t("backup.password"))
-                }
-                Text(L10n.t("backup.password_help"))
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Divider().opacity(0.4)
-
-            dataRow(
-                title: L10n.t("settings.safety_backup"),
-                subtitle: safetyBackupSubtitle,
-                actionTitle: L10n.t("action.show_in_folder"),
-                disabled: SafetyBackupService.latest() == nil
-            ) {
-                let folder = SafetyBackupService.directory()
-                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                NSWorkspace.shared.activateFileViewerSelecting(
-                    SafetyBackupService.latest().map { [$0] } ?? [folder]
-                )
-            }
-
-            Divider().opacity(0.4)
-
-            HStack(spacing: 8) {
-                Text(L10n.t("backup.import_mode"))
-                    .font(.system(size: 12))
-                Spacer(minLength: 6)
-                Picker("", selection: $backupImportMode) {
-                    ForEach(BackupImportMode.allCases) { mode in
-                        Text(mode.displayName).tag(mode)
+                    Picker("", selection: $backupImportMode) {
+                        ForEach(BackupImportMode.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
                     }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(width: 170, alignment: .trailing)
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(width: 170, alignment: .trailing)
             }
 
             Divider().opacity(0.4)
@@ -1797,35 +2020,37 @@ struct SettingsView: View {
                 beginImportBackup()
             }
 
-            Divider().opacity(0.4)
-
-            dataRow(
-                title: L10n.t("settings.export_settings"),
-                subtitle: L10n.t("settings.export_settings_subtitle"),
-                actionTitle: L10n.t("action.export"),
-                disabled: maintenance.isCompacting || backup.operation != nil
-            ) {
-                beginExportSettings()
-            }
-
-            Divider().opacity(0.4)
-
-            dataRow(
-                title: L10n.t("settings.import_settings"),
-                subtitle: L10n.t("settings.import_settings_subtitle"),
-                actionTitle: L10n.t("action.import"),
-                disabled: maintenance.isCompacting || backup.operation != nil
-            ) {
-                beginImportSettings()
-            }
-
-            if let notice = settingsNotice {
+            if showAdvanced {
                 Divider().opacity(0.4)
 
-                Text(notice)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                dataRow(
+                    title: L10n.t("settings.export_settings"),
+                    subtitle: L10n.t("settings.export_settings_subtitle"),
+                    actionTitle: L10n.t("action.export"),
+                    disabled: maintenance.isCompacting || backup.operation != nil
+                ) {
+                    beginExportSettings()
+                }
+
+                Divider().opacity(0.4)
+
+                dataRow(
+                    title: L10n.t("settings.import_settings"),
+                    subtitle: L10n.t("settings.import_settings_subtitle"),
+                    actionTitle: L10n.t("action.import"),
+                    disabled: maintenance.isCompacting || backup.operation != nil
+                ) {
+                    beginImportSettings()
+                }
+
+                if let notice = settingsNotice {
+                    Divider().opacity(0.4)
+
+                    Text(notice)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             Divider().opacity(0.4)
@@ -1849,8 +2074,8 @@ struct SettingsView: View {
                     disabled: store.favorites.isEmpty
                         || maintenance.isCompacting
                         || backup.operation != nil
-                    ) {
-                        confirmClearFavorites = true
+                ) {
+                    confirmClearFavorites = true
                 }
             }
 
@@ -2225,7 +2450,11 @@ struct SettingsView: View {
     }
 
     private var diagnosticsSection: some View {
-        SettingsCard(title: L10n.t("settings.diagnostics")) {
+        SettingsCard(
+            title: L10n.t("settings.diagnostics"),
+            systemImage: "stethoscope",
+            tint: .orange
+        ) {
             toggleRow(
                 L10n.t("settings.logging"),
                 help: L10n.t("settings.logging_help"),

@@ -199,10 +199,8 @@ struct SnippetsView: View {
     }
 
     private var searchEmptyState: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 30, weight: .light))
-                .foregroundStyle(.tertiary)
+        VStack(spacing: 10) {
+            emptyStateIcon("magnifyingglass")
             Text(L10n.t("snippets.no_results"))
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.secondary)
@@ -211,6 +209,22 @@ struct SnippetsView: View {
                 .foregroundStyle(.tertiary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func emptyStateIcon(_ icon: String) -> some View {
+        Image(systemName: icon)
+            .font(.system(size: 22, weight: .medium))
+            .foregroundStyle(Color.accentColor.opacity(0.85))
+            .frame(width: 54, height: 54)
+            .background(
+                Color.accentColor.opacity(0.10),
+                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.accentColor.opacity(0.14), lineWidth: 0.5)
+            )
+            .accessibilityHidden(true)
     }
 
     private var header: some View {
@@ -255,9 +269,7 @@ struct SnippetsView: View {
 
     private var emptyState: some View {
         VStack(spacing: 10) {
-            Image(systemName: "bookmark")
-                .font(.system(size: 34, weight: .light))
-                .foregroundStyle(.tertiary)
+            emptyStateIcon("bookmark")
             Text(L10n.t("snippets.empty.title"))
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.secondary)

@@ -130,7 +130,8 @@ automation, and build details. For a quick overview, see the
   longer text bodies are searched in the background, with matched snippets
   highlighted. The funnel menu beside the field filters by content type
   (text/image/file), rolling date range (today / last 7 days / last 30 days),
-  and source app, with a one-click clear. Search can be turned off in Settings.
+  and source app, with a one-click clear; active filters appear as removable
+  chips below the field. Search can be turned off in Settings.
 - **Advanced search syntax** — unquoted words are ANDed; `"quoted phrase"` keeps
   spaces; `-word` excludes a term; fields include `type:text|image|file`,
   `app:` / `source:`, `after:YYYY-MM-DD`, `before:YYYY-MM-DD`, and
@@ -212,6 +213,10 @@ automation, and build details. For a quick overview, see the
   and 日本語 (or follow the system language).
 - **Optional diagnostic logging** — off by default; copy, open, or clear the log
   from Settings. Diagnostics also includes a SQLite + FTS5 integrity check.
+- **Progressive settings** — Settings opens in Simple mode with everyday options
+  and a compact data overview; the Advanced toggle in the header reveals custom
+  layout, regex rules, cleanup tools, detailed backup options, diagnostics, and
+  other power-user controls, and remembers the choice.
 - **About** — reachable from the header, the status-bar menu, and Settings.
 
 SwiftPaste only writes copied content back to the system clipboard; it never
