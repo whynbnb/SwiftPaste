@@ -1801,6 +1801,21 @@ final class DiskStorage: @unchecked Sendable {
         return fileManager.fileExists(atPath: url.path)
     }
 
+    /// Pasteboard type matching the stored image payload's actual format.
+    nonisolated static func imagePasteboardType(
+        forRelativePath relativePath: String
+    ) -> NSPasteboard.PasteboardType {
+        let ext = URL(fileURLWithPath: relativePath).pathExtension.lowercased()
+        if ext == "png" { return .png }
+        if ext == "tiff" || ext == "tif" { return .tiff }
+        guard !ext.isEmpty, let type = UTType(filenameExtension: ext) else {
+            return .tiff
+        }
+        if type.conforms(to: .png) { return .png }
+        if type.conforms(to: .tiff) { return .tiff }
+        return NSPasteboard.PasteboardType(type.identifier)
+    }
+
     /// Existence check for arbitrary absolute paths referenced by file clips.
     func fileExists(atAbsolutePath path: String) -> Bool {
         fileManager.fileExists(atPath: path)

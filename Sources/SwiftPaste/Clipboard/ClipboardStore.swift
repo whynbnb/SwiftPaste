@@ -1515,7 +1515,10 @@ final class ClipboardStore: ObservableObject {
             guard let rel = item.payloadRelativePath,
                   let data = storage.readData(relativePath: rel),
                   !data.isEmpty else { return false }
-            payload = .image(data, rel.hasSuffix(".png") ? .png : .tiff)
+            payload = .image(
+                data,
+                DiskStorage.imagePasteboardType(forRelativePath: rel)
+            )
         case .file:
             let urls = item.filePaths
                 .filter { storage.fileExists(atAbsolutePath: $0) }

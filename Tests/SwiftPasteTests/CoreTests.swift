@@ -190,6 +190,17 @@ final class CoreTests: XCTestCase {
         )
     }
 
+    func testImagePasteboardTypeMatchesPayloadExtension() {
+        XCTAssertEqual(DiskStorage.imagePasteboardType(forRelativePath: "payloads/a.png"), .png)
+        XCTAssertEqual(DiskStorage.imagePasteboardType(forRelativePath: "payloads/a.tiff"), .tiff)
+        XCTAssertEqual(DiskStorage.imagePasteboardType(forRelativePath: "payloads/a.tif"), .tiff)
+        XCTAssertEqual(
+            DiskStorage.imagePasteboardType(forRelativePath: "payloads/a.jpg").rawValue,
+            "public.jpeg"
+        )
+        XCTAssertEqual(DiskStorage.imagePasteboardType(forRelativePath: "payloads/a"), .tiff)
+    }
+
     func testTextTransforms() {
         XCTAssertEqual(TextTransform.trim.apply(to: "  hello \n"), "hello")
         XCTAssertEqual(TextTransform.jsonCompact.apply(to: "{ \"a\" : 1 }"), "{\"a\":1}")

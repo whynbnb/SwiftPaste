@@ -170,7 +170,7 @@ enum SwiftPasteCLI {
             }
             wrote = pasteboard.setData(
                 data,
-                forType: relativePath.hasSuffix(".png") ? .png : .tiff
+                forType: DiskStorage.imagePasteboardType(forRelativePath: relativePath)
             )
         case .file:
             let urls = item.filePaths
