@@ -265,6 +265,14 @@ final class AppPreferences: ObservableObject {
         didSet { AppSettings.blacklistedApps = blacklistedApps }
     }
 
+    @Published var ignoredContentPatterns: [String] {
+        didSet { AppSettings.ignoredContentPatterns = ignoredContentPatterns }
+    }
+
+    @Published var ignoreSensitiveContent: Bool {
+        didSet { AppSettings.ignoreSensitiveContent = ignoreSensitiveContent }
+    }
+
     @Published var recordSourceApp: Bool {
         didSet { AppSettings.recordSourceApp = recordSourceApp }
     }
@@ -362,6 +370,8 @@ final class AppPreferences: ObservableObject {
         lockPanel = AppSettings.lockPanel
         clipboardClearMinutes = AppSettings.clipboardClearMinutes
         blacklistedApps = AppSettings.blacklistedApps
+        ignoredContentPatterns = AppSettings.ignoredContentPatterns
+        ignoreSensitiveContent = AppSettings.ignoreSensitiveContent
         recordSourceApp = AppSettings.recordSourceApp
         searchEnabled = AppSettings.searchEnabled
         recentSearches = AppSettings.normalizedRecentSearches(AppSettings.recentSearches)
@@ -407,6 +417,8 @@ final class AppPreferences: ObservableObject {
         lockPanel = AppSettings.lockPanel
         clipboardClearMinutes = AppSettings.clipboardClearMinutes
         blacklistedApps = AppSettings.blacklistedApps
+        ignoredContentPatterns = AppSettings.ignoredContentPatterns
+        ignoreSensitiveContent = AppSettings.ignoreSensitiveContent
         recordSourceApp = AppSettings.recordSourceApp
         searchEnabled = AppSettings.searchEnabled
         recentSearches = AppSettings.normalizedRecentSearches(AppSettings.recentSearches)
@@ -419,6 +431,17 @@ final class AppPreferences: ObservableObject {
     /// Toggles launch-at-login and re-reads the resulting system status.
     func setLaunchAtLogin(_ enabled: Bool) {
         launchAtLogin = LaunchAtLogin.setEnabled(enabled)
+    }
+
+    func addIgnoredContentPattern(_ pattern: String) {
+        let value = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard ContentPrivacyFilter.validates(pattern: value),
+              !ignoredContentPatterns.contains(value) else { return }
+        ignoredContentPatterns.append(value)
+    }
+
+    func removeIgnoredContentPattern(_ pattern: String) {
+        ignoredContentPatterns.removeAll { $0 == pattern }
     }
 
     func addBlacklistedApp(_ bundleID: String) {

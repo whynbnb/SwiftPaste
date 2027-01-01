@@ -45,6 +45,8 @@ struct SettingsBackup: Codable, Equatable, Sendable {
     var searchEngine: String?
     var searchEngineTemplate: String?
     var blacklistedApps: [String]?
+    var ignoredContentPatterns: [String]?
+    var ignoreSensitiveContent: Bool?
 }
 
 enum SettingsTransferError: LocalizedError {
@@ -109,7 +111,9 @@ enum SettingsTransfer {
             loggingEnabled: AppSettings.loggingEnabled,
             searchEngine: AppSettings.searchEngine.rawValue,
             searchEngineTemplate: AppSettings.searchEngineTemplate,
-            blacklistedApps: AppSettings.blacklistedApps
+            blacklistedApps: AppSettings.blacklistedApps,
+            ignoredContentPatterns: AppSettings.ignoredContentPatterns,
+            ignoreSensitiveContent: AppSettings.ignoreSensitiveContent
         )
     }
 
@@ -230,6 +234,17 @@ enum SettingsTransfer {
             prefs.searchEngine = value
         }
         if let value = settings.searchEngineTemplate { prefs.searchEngineTemplate = value }
+        if let value = settings.ignoreSensitiveContent {
+            prefs.ignoreSensitiveContent = value
+        }
+        if let patterns = settings.ignoredContentPatterns {
+            var seen = Set<String>()
+            prefs.ignoredContentPatterns = patterns.filter { pattern in
+                let value = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+                return ContentPrivacyFilter.validates(pattern: value)
+                    && seen.insert(value).inserted
+            }
+        }
         if let apps = settings.blacklistedApps {
             let current = Bundle.main.bundleIdentifier
             var seen = Set<String>()

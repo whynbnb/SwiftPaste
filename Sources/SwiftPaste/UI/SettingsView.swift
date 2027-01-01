@@ -119,6 +119,7 @@ struct SettingsView: View {
     @State private var backupRange: BackupRangePreset = .all
     @State private var backupImportMode: BackupImportMode = .merge
     @State private var backupPassword = ""
+    @State private var newContentPattern = ""
     @State private var backupCustomStart = Calendar.current.date(
         byAdding: .month,
         value: -1,
@@ -853,6 +854,18 @@ struct SettingsView: View {
 
             Divider().opacity(0.4)
 
+            toggleRow(
+                L10n.t("settings.ignore_sensitive"),
+                help: L10n.t("settings.ignore_sensitive_help"),
+                isOn: $prefs.ignoreSensitiveContent
+            )
+
+            Divider().opacity(0.4)
+
+            contentPatternRow
+
+            Divider().opacity(0.4)
+
             clearClipboardRow
 
             Divider().opacity(0.4)
@@ -897,6 +910,77 @@ struct SettingsView: View {
             .labelsHidden()
             .pickerStyle(.menu)
             .frame(maxWidth: 120, alignment: .trailing)
+        }
+    }
+
+    private var contentPatternRow: some View {
+        let trimmedPattern = newContentPattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        let patternValid = ContentPrivacyFilter.validates(pattern: trimmedPattern)
+        return VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L10n.t("settings.content_patterns"))
+                    .font(.system(size: 12))
+                Text(L10n.t("settings.content_patterns_help"))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !prefs.ignoredContentPatterns.isEmpty {
+                VStack(spacing: 2) {
+                    ForEach(prefs.ignoredContentPatterns, id: \.self) { pattern in
+                        HStack(spacing: 6) {
+                            Text(pattern)
+                                .font(.system(size: 11, design: .monospaced))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer(minLength: 4)
+                            Button {
+                                prefs.removeIgnoredContentPattern(pattern)
+                            } label: {
+                                Image(systemName: "minus.circle.fill")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help(L10n.t("action.delete"))
+                            .accessibilityLabel(L10n.t("action.delete"))
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .insetSurface(cornerRadius: 8, opacity: 0.05)
+                    }
+                }
+            }
+            HStack(spacing: 6) {
+                TextField(L10n.t("settings.content_patterns_placeholder"), text: $newContentPattern)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 11, design: .monospaced))
+                    .onSubmit {
+                        if patternValid {
+                            prefs.addIgnoredContentPattern(trimmedPattern)
+                            newContentPattern = ""
+                        }
+                    }
+                Button {
+                    prefs.addIgnoredContentPattern(trimmedPattern)
+                    newContentPattern = ""
+                } label: {
+                    Image(systemName: "plus.circle.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(patternValid ? Color.accentColor : Color.secondary.opacity(0.4))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!patternValid)
+                .help(L10n.t("settings.content_patterns_add"))
+                .accessibilityLabel(L10n.t("settings.content_patterns_add"))
+            }
+            if !trimmedPattern.isEmpty, !patternValid {
+                Text(L10n.t("settings.content_patterns_invalid"))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.red)
+            }
         }
     }
 

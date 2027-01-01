@@ -1197,6 +1197,9 @@ final class ClipboardStore: ObservableObject {
         case .image(let data, let type):
             return makeImageDraft(data, inputType: type)
         case .text(let text):
+            guard !ContentPrivacyFilter.shouldIgnore(text) else {
+                return nil
+            }
             return makeTextDraft(text)
         case nil:
             return nil

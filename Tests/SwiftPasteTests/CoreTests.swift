@@ -637,6 +637,16 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(storage.searchTextRegex(pattern: "^shipped$", flags: "c").isEmpty)
     }
 
+    func testSensitiveContentDetectorAndPatternValidation() {
+        XCTAssertTrue(SensitiveContentDetector.containsSensitiveContent("password = hunter2secret"))
+        XCTAssertTrue(SensitiveContentDetector.containsSensitiveContent("AKIAABCDEFGHIJKLMNOP"))
+        XCTAssertTrue(SensitiveContentDetector.containsSensitiveContent("card 4111 1111 1111 1111"))
+        XCTAssertFalse(SensitiveContentDetector.containsSensitiveContent("just a normal sentence"))
+        XCTAssertTrue(ContentPrivacyFilter.validates(pattern: "^secret-"))
+        XCTAssertFalse(ContentPrivacyFilter.validates(pattern: "["))
+        XCTAssertTrue(ContentPrivacyFilter.matches(text: "Secret-123", pattern: "^secret-"))
+    }
+
     func testRecentSearchNormalizationDeduplicatesAndTrims() {
         let raw = ["  alpha ", "ALPHA", "", "beta", " gamma ", "beta", "delta", "eps", "zeta", "eta", "theta", "iota"]
         let normalized = AppSettings.normalizedRecentSearches(raw, limit: 4)

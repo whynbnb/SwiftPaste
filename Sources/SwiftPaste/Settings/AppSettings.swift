@@ -103,6 +103,8 @@ enum AppSettings {
         static let clearClipboardOnQuit = "clearClipboardOnQuit"
         static let lockPanel = "lockPanel"
         static let blacklistedApps = "blacklistedApps"
+        static let ignoredContentPatterns = "ignoredContentPatterns"
+        static let ignoreSensitiveContent = "ignoreSensitiveContent"
         static let recordSourceApp = "recordSourceApp"
         static let searchEnabled = "searchEnabled"
         static let recentSearches = "recentSearches"
@@ -424,6 +426,18 @@ enum AppSettings {
     static var blacklistedApps: [String] {
         get { defaults.stringArray(forKey: Key.blacklistedApps) ?? [] }
         set { defaults.set(newValue, forKey: Key.blacklistedApps) }
+    }
+
+    /// Regular expressions for text content that should never be recorded.
+    static var ignoredContentPatterns: [String] {
+        get { defaults.stringArray(forKey: Key.ignoredContentPatterns) ?? [] }
+        set { defaults.set(newValue, forKey: Key.ignoredContentPatterns) }
+    }
+
+    /// Skip likely secrets/passwords/API keys when capturing text. Off by default.
+    static var ignoreSensitiveContent: Bool {
+        get { defaults.bool(forKey: Key.ignoreSensitiveContent) }
+        set { defaults.set(newValue, forKey: Key.ignoreSensitiveContent) }
     }
 
     /// Record and show the app each clip came from.
