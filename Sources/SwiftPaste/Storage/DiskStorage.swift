@@ -1240,6 +1240,7 @@ final class DiskStorage: @unchecked Sendable {
     private struct SnippetMetadata: Codable {
         var group: String?
         var tags: [String]?
+        var hotkey: Hotkey?
     }
 
     private static let snippetMetadataKey = "snippet_metadata_v1"
@@ -1275,6 +1276,7 @@ final class DiskStorage: @unchecked Sendable {
                 if let meta = metadata[snippets[index].id.uuidString] {
                     snippets[index].group = meta.group
                     snippets[index].tags = meta.tags
+                    snippets[index].hotkey = meta.hotkey
                 }
             }
         }
@@ -1337,10 +1339,12 @@ final class DiskStorage: @unchecked Sendable {
             guard sqlite3_step(statement) == SQLITE_DONE else { throw StorageError.sqlite }
         }
         var metadata: [String: SnippetMetadata] = [:]
-        for snippet in snippets where snippet.normalizedGroup != nil || !snippet.tagList.isEmpty {
+        for snippet in snippets
+        where snippet.normalizedGroup != nil || !snippet.tagList.isEmpty || snippet.hotkey != nil {
             metadata[snippet.id.uuidString] = SnippetMetadata(
                 group: snippet.normalizedGroup,
-                tags: snippet.tagList.isEmpty ? nil : snippet.tagList
+                tags: snippet.tagList.isEmpty ? nil : snippet.tagList,
+                hotkey: snippet.hotkey
             )
         }
         if metadata.isEmpty {

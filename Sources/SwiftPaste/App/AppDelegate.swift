@@ -22,6 +22,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.menuBar?.togglePanel(anchor: .mouseCursor)
             }
         }
+        hotkey.onSnippetTrigger = { id in
+            guard let snippet = SnippetStore.shared.snippets.first(where: { $0.id == id }) else { return }
+            let clipboard = NSPasteboard.general.string(forType: .string)
+            ClipboardStore.shared.copyText(
+                SnippetTemplate.expand(snippet.content, clipboard: clipboard)
+            )
+        }
         hotkey.applyFromSettings()
     }
 

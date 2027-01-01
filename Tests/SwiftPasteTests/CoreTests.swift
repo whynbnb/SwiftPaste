@@ -704,19 +704,30 @@ final class CoreTests: XCTestCase {
         let storage = DiskStorage(rootURL: root)
         let store = SnippetStore(storage: storage)
         store.bootstrap()
+        let shortcut = Hotkey(keyCode: 2, modifiers: 0x0100 | 0x0800)
         let added = store.add(
             title: "Reply",
             content: "Hello {year}",
             group: "Work",
-            tags: Snippet.parseTags("support, vip, Support")
+            tags: Snippet.parseTags("support, vip, Support"),
+            hotkey: shortcut
         )!
         XCTAssertEqual(added.normalizedGroup, "Work")
         XCTAssertEqual(added.tagList, ["support", "vip"])
-        store.update(id: added.id, title: "Reply", content: "Hello {year}", group: "Personal", tags: ["a"])
+        XCTAssertEqual(added.hotkey, shortcut)
+        store.update(
+            id: added.id,
+            title: "Reply",
+            content: "Hello {year}",
+            group: "Personal",
+            tags: ["a"],
+            hotkey: nil
+        )
         let reloaded = DiskStorage(rootURL: root).loadSnippets()
         XCTAssertEqual(reloaded.count, 1)
         XCTAssertEqual(reloaded[0].normalizedGroup, "Personal")
         XCTAssertEqual(reloaded[0].tagList, ["a"])
+        XCTAssertNil(reloaded[0].hotkey)
     }
 
     @MainActor

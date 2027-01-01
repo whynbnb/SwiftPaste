@@ -2167,6 +2167,7 @@ struct SettingsView: View {
         if pending.mode == .replace {
             let result = store.replaceWithImportedBackup(pending.backup)
             let snippetCount = snippets.replace(imported: pending.backup.snippets)
+            HotkeyManager.shared.applyFromSettings()
             backup.notice = L10n.format(
                 "backup.restore_done",
                 result.historyCount,
@@ -2179,6 +2180,7 @@ struct SettingsView: View {
         }
         let result = store.applyImportedBackup(pending.backup)
         let snippetResult = snippets.merge(imported: pending.backup.snippets)
+        HotkeyManager.shared.applyFromSettings()
         backup.notice = L10n.format(
             "backup.import_done",
             result.historyCount,

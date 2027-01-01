@@ -13,6 +13,8 @@ struct Snippet: Identifiable, Codable, Equatable, Sendable {
     var group: String? = nil
     /// Optional free-form tags.
     var tags: [String]? = nil
+    /// Optional global shortcut that copies this snippet.
+    var hotkey: Hotkey? = nil
 
     init(
         id: UUID,
@@ -21,7 +23,8 @@ struct Snippet: Identifiable, Codable, Equatable, Sendable {
         createdAt: Date,
         updatedAt: Date,
         group: String? = nil,
-        tags: [String]? = nil
+        tags: [String]? = nil,
+        hotkey: Hotkey? = nil
     ) {
         self.id = id
         self.title = title
@@ -30,6 +33,7 @@ struct Snippet: Identifiable, Codable, Equatable, Sendable {
         self.updatedAt = updatedAt
         self.group = group
         self.tags = tags
+        self.hotkey = hotkey
     }
 
     var normalizedGroup: String? {
@@ -169,7 +173,8 @@ final class SnippetStore: ObservableObject {
         title: String,
         content: String,
         group: String? = nil,
-        tags: [String]? = nil
+        tags: [String]? = nil,
+        hotkey: Hotkey? = nil
     ) -> Snippet? {
         guard !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return nil
@@ -183,7 +188,8 @@ final class SnippetStore: ObservableObject {
             createdAt: now,
             updatedAt: now,
             group: (cleanedGroup?.isEmpty ?? true) ? nil : cleanedGroup,
-            tags: (tags?.isEmpty ?? true) ? nil : tags
+            tags: (tags?.isEmpty ?? true) ? nil : tags,
+            hotkey: hotkey
         )
         snippets.insert(snippet, at: 0)
         persist()
@@ -198,7 +204,8 @@ final class SnippetStore: ObservableObject {
         title: String,
         content: String,
         group: String? = nil,
-        tags: [String]? = nil
+        tags: [String]? = nil,
+        hotkey: Hotkey? = nil
     ) -> Bool {
         guard let index = snippets.firstIndex(where: { $0.id == id }),
               !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -208,6 +215,7 @@ final class SnippetStore: ObservableObject {
         let cleanedGroup = group?.trimmingCharacters(in: .whitespacesAndNewlines)
         snippets[index].group = (cleanedGroup?.isEmpty ?? true) ? nil : cleanedGroup
         snippets[index].tags = (tags?.isEmpty ?? true) ? nil : tags
+        snippets[index].hotkey = hotkey
         snippets[index].updatedAt = Date()
         persist()
         return true

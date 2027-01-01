@@ -23,18 +23,26 @@ struct SnippetsView: View {
                 SnippetEditorView(
                     snippet: target.snippet,
                     onCancel: { editing = nil },
-                    onSave: { title, content, group, tags in
+                    onSave: { title, content, group, tags, hotkey in
                         if let existing = target.snippet {
                             snippets.update(
                                 id: existing.id,
                                 title: title,
                                 content: content,
                                 group: group,
-                                tags: tags
+                                tags: tags,
+                                hotkey: hotkey
                             )
                         } else {
-                            snippets.add(title: title, content: content, group: group, tags: tags)
+                            snippets.add(
+                                title: title,
+                                content: content,
+                                group: group,
+                                tags: tags,
+                                hotkey: hotkey
+                            )
                         }
+                        HotkeyManager.shared.applyFromSettings()
                         editing = nil
                     },
                     onDelete: {
@@ -58,6 +66,7 @@ struct SnippetsView: View {
             Button(L10n.t("action.cancel"), role: .cancel) {}
             Button(L10n.t("action.delete"), role: .destructive) {
                 snippets.delete(snippet)
+                HotkeyManager.shared.applyFromSettings()
                 if editing?.snippet?.id == snippet.id {
                     editing = nil
                 }
@@ -307,7 +316,7 @@ private struct SnippetRow: View {
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
-                    if snippet.normalizedGroup != nil || !snippet.tagList.isEmpty {
+                    if snippet.normalizedGroup != nil || !snippet.tagList.isEmpty || snippet.hotkey != nil {
                         HStack(spacing: 4) {
                             if let group = snippet.normalizedGroup {
                                 Label(group, systemImage: "folder")
@@ -319,6 +328,15 @@ private struct SnippetRow: View {
                                 Text("#\(tag)")
                                     .font(.system(size: 9, weight: .medium))
                                     .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            if let hotkey = snippet.hotkey {
+                                Text(HotkeyDisplay.string(hotkey))
+                                    .font(.system(size: 9, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 1)
+                                    .background(Color.primary.opacity(0.07), in: Capsule())
                                     .lineLimit(1)
                             }
                         }
@@ -383,19 +401,23 @@ private struct SnippetRow: View {
 private struct SnippetEditorView: View {
     let snippet: Snippet?
     var onCancel: () -> Void
-    var onSave: (String, String, String?, [String]?) -> Void
+    var onSave: (String, String, String?, [String]?, Hotkey?) -> Void
     var onDelete: () -> Void
 
     @State private var title: String
     @State private var content: String
     @State private var group: String
     @State private var tagsText: String
+    @State private var hotkey: Hotkey?
+    @State private var recordingHotkey = false
+    @State private var hotkeyError: String?
+    @State private var hotkeyMonitor: Any?
     @FocusState private var contentFocused: Bool
 
     init(
         snippet: Snippet?,
         onCancel: @escaping () -> Void,
-        onSave: @escaping (String, String, String?, [String]?) -> Void,
+        onSave: @escaping (String, String, String?, [String]?, Hotkey?) -> Void,
         onDelete: @escaping () -> Void
     ) {
         self.snippet = snippet
@@ -406,6 +428,58 @@ private struct SnippetEditorView: View {
         _content = State(initialValue: snippet?.content ?? "")
         _group = State(initialValue: snippet?.normalizedGroup ?? "")
         _tagsText = State(initialValue: (snippet?.tagList ?? []).joined(separator: ", "))
+        _hotkey = State(initialValue: snippet?.hotkey)
+    }
+
+    private func toggleHotkeyRecording() {
+        if recordingHotkey {
+            stopHotkeyRecording()
+            return
+        }
+        recordingHotkey = true
+        hotkeyError = nil
+        hotkeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [self] event in
+            if event.keyCode == 53 {
+                stopHotkeyRecording()
+                return nil
+            }
+            guard !event.isARepeat else { return nil }
+            let candidate = Hotkey(
+                keyCode: UInt32(event.keyCode),
+                modifiers: Hotkey.carbonModifiers(from: event.modifierFlags)
+            )
+            switch candidate.validate() {
+            case .ok:
+                if AppSettings.hotkeyEnabled,
+                   candidate == Hotkey(
+                       keyCode: UInt32(AppSettings.hotkeyKeyCode),
+                       modifiers: AppSettings.hotkeyModifiers
+                   ) {
+                    hotkeyError = L10n.t("snippets.hotkey_conflict")
+                } else if SnippetStore.shared.snippets.contains(where: {
+                    $0.id != snippet?.id && $0.hotkey == candidate
+                }) {
+                    hotkeyError = L10n.t("snippets.hotkey_conflict")
+                } else {
+                    hotkey = candidate
+                    hotkeyError = nil
+                    stopHotkeyRecording()
+                }
+            case .needsModifier:
+                hotkeyError = L10n.t("settings.hotkey_need_modifier")
+            case .reserved(let name):
+                hotkeyError = L10n.format("settings.hotkey_reserved", name)
+            }
+            return nil
+        }
+    }
+
+    private func stopHotkeyRecording() {
+        recordingHotkey = false
+        if let hotkeyMonitor {
+            NSEvent.removeMonitor(hotkeyMonitor)
+            self.hotkeyMonitor = nil
+        }
     }
 
     private var canSave: Bool {
@@ -438,6 +512,52 @@ private struct SnippetEditorView: View {
                         .padding(.horizontal, 8)
                         .padding(.vertical, 6)
                         .insetSurface(cornerRadius: 8, opacity: 0.05)
+                }
+
+                HStack(spacing: 6) {
+                    Text(L10n.t("snippets.hotkey"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if recordingHotkey {
+                        Text(L10n.t("snippets.hotkey_recording"))
+                            .font(.system(size: 10))
+                            .foregroundStyle(Color.accentColor)
+                    } else if let hotkey {
+                        Text(HotkeyDisplay.string(hotkey))
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    }
+                    Button {
+                        toggleHotkeyRecording()
+                    } label: {
+                        Text(L10n.t(recordingHotkey
+                                    ? "action.cancel"
+                                    : (hotkey == nil ? "snippets.hotkey_set" : "snippets.hotkey_change")))
+                            .font(.system(size: 10))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .insetSurface(cornerRadius: 999, opacity: 0.06)
+                    if hotkey != nil {
+                        Button {
+                            hotkey = nil
+                            hotkeyError = nil
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help(L10n.t("snippets.hotkey_clear"))
+                        .accessibilityLabel(L10n.t("snippets.hotkey_clear"))
+                    }
+                }
+                if let hotkeyError {
+                    Text(hotkeyError)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.red)
                 }
 
                 ZStack(alignment: .topLeading) {
@@ -499,6 +619,9 @@ private struct SnippetEditorView: View {
                 contentFocused = true
             }
         }
+        .onDisappear {
+            stopHotkeyRecording()
+        }
     }
 
     private var header: some View {
@@ -526,7 +649,7 @@ private struct SnippetEditorView: View {
 
             Button {
                 let tags = Snippet.parseTags(tagsText)
-                onSave(title, content, group, tags.isEmpty ? nil : tags)
+                onSave(title, content, group, tags.isEmpty ? nil : tags, hotkey)
             } label: {
                 Text(L10n.t("snippets.save"))
                     .font(.system(size: 12, weight: .semibold))

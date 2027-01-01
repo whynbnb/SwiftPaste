@@ -2,7 +2,7 @@ import AppKit
 import Carbon
 
 /// A global shortcut: a Carbon virtual key code plus Carbon modifier flags.
-struct Hotkey: Equatable, Sendable {
+struct Hotkey: Equatable, Sendable, Codable {
     var keyCode: UInt32
     var modifiers: UInt32
 
@@ -124,35 +124,86 @@ enum HotkeyDisplay {
     ]
 }
 
-/// Global hotkey backed by Carbon's `RegisterEventHotKey`, using the shortcut
-/// stored in settings (defaults to ⌘⇧C).
+/// Global hotkey backed by Carbon's `RegisterEventHotKey`. Supports the main
+/// panel shortcut plus optional per-snippet global shortcuts.
 @MainActor
 final class HotkeyManager {
     static let shared = HotkeyManager()
 
     var onTrigger: (() -> Void)?
+    /// Called with the snippet id when a snippet shortcut fires.
+    var onSnippetTrigger: ((UUID) -> Void)?
 
-    private var hotKeyRef: EventHotKeyRef?
+    private var mainHotKeyRef: EventHotKeyRef?
+    private var snippetHotKeyRefs: [UInt32: EventHotKeyRef] = [:]
+    private var snippetIDsByHotKeyID: [UInt32: UUID] = [:]
     private var handlerRef: EventHandlerRef?
-    private let hotKeyID = EventHotKeyID(signature: OSType(0x53505054), id: 1) // 'SPPT'
+    private var nextSnippetID: UInt32 = 100
+    private let signature = OSType(0x53505054) // 'SPPT'
+    private let mainHotKeyID = EventHotKeyID(signature: OSType(0x53505054), id: 1)
 
     private init() {}
 
     func applyFromSettings() {
+        unregister()
+        guard ensureHandler() else { return }
         if AppSettings.hotkeyEnabled {
-            register(keyCode: UInt32(AppSettings.hotkeyKeyCode), modifiers: AppSettings.hotkeyModifiers)
-        } else {
-            unregister()
+            registerMain(
+                keyCode: UInt32(AppSettings.hotkeyKeyCode),
+                modifiers: AppSettings.hotkeyModifiers
+            )
+        }
+        registerSnippetHotkeys()
+    }
+
+    private func registerMain(keyCode: UInt32, modifiers: UInt32) {
+        var ref: EventHotKeyRef?
+        let status = RegisterEventHotKey(
+            keyCode,
+            modifiers,
+            mainHotKeyID,
+            GetApplicationEventTarget(),
+            0,
+            &ref
+        )
+        if status == noErr { mainHotKeyRef = ref }
+    }
+
+    private func registerSnippetHotkeys() {
+        var used = Set<String>()
+        if AppSettings.hotkeyEnabled {
+            used.insert("\(AppSettings.hotkeyKeyCode):\(AppSettings.hotkeyModifiers)")
+        }
+        for snippet in SnippetStore.shared.snippets {
+            guard let hotkey = snippet.hotkey, hotkey.validate() == .ok else { continue }
+            let key = "\(hotkey.keyCode):\(hotkey.modifiers)"
+            guard used.insert(key).inserted else { continue }
+            let id = nextSnippetID
+            nextSnippetID += 1
+            var ref: EventHotKeyRef?
+            let status = RegisterEventHotKey(
+                hotkey.keyCode,
+                hotkey.modifiers,
+                EventHotKeyID(signature: signature, id: id),
+                GetApplicationEventTarget(),
+                0,
+                &ref
+            )
+            if status == noErr, let ref {
+                snippetHotKeyRefs[id] = ref
+                snippetIDsByHotKeyID[id] = snippet.id
+            }
         }
     }
 
-    func register(keyCode: UInt32, modifiers: UInt32) {
-        unregister()
-
-        var eventType = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+    private func ensureHandler() -> Bool {
+        if handlerRef != nil { return true }
+        var eventType = EventTypeSpec(
+            eventClass: OSType(kEventClassKeyboard),
+            eventKind: UInt32(kEventHotKeyPressed)
+        )
         let userData = UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque())
-
-        let handlerStatus = InstallEventHandler(
+        let status = InstallEventHandler(
             GetApplicationEventTarget(),
             { (_, event, userData) -> OSStatus in
                 guard let userData else { return noErr }
@@ -169,8 +220,11 @@ final class HotkeyManager {
                 )
                 // Carbon app event handlers run on the main thread.
                 MainActor.assumeIsolated {
-                    if hkID.signature == manager.hotKeyID.signature && hkID.id == manager.hotKeyID.id {
+                    guard hkID.signature == manager.signature else { return }
+                    if hkID.id == manager.mainHotKeyID.id {
                         manager.onTrigger?()
+                    } else if let snippetID = manager.snippetIDsByHotKeyID[hkID.id] {
+                        manager.onSnippetTrigger?(snippetID)
                     }
                 }
                 return noErr
@@ -180,35 +234,25 @@ final class HotkeyManager {
             userData,
             &handlerRef
         )
-        guard handlerStatus == noErr else {
+        guard status == noErr else {
             handlerRef = nil
-            return
+            return false
         }
-
-        let registerStatus = RegisterEventHotKey(
-            keyCode,
-            modifiers,
-            hotKeyID,
-            GetApplicationEventTarget(),
-            0,
-            &hotKeyRef
-        )
-        guard registerStatus == noErr else {
-            // Don't keep a handler around for a shortcut that wasn't registered.
-            if let handlerRef {
-                RemoveEventHandler(handlerRef)
-                self.handlerRef = nil
-            }
-            hotKeyRef = nil
-            return
-        }
+        return true
     }
 
+    /// Suspends all hotkeys (used while recording a new shortcut).
     func unregister() {
-        if let hotKeyRef {
-            UnregisterEventHotKey(hotKeyRef)
-            self.hotKeyRef = nil
+        if let mainHotKeyRef {
+            UnregisterEventHotKey(mainHotKeyRef)
+            self.mainHotKeyRef = nil
         }
+        for ref in snippetHotKeyRefs.values {
+            UnregisterEventHotKey(ref)
+        }
+        snippetHotKeyRefs.removeAll()
+        snippetIDsByHotKeyID.removeAll()
+        nextSnippetID = 100
         if let handlerRef {
             RemoveEventHandler(handlerRef)
             self.handlerRef = nil
