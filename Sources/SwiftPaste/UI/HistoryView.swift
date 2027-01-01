@@ -2061,16 +2061,20 @@ struct HistoryRow: View {
     private func renderedText(_ text: String) -> Text {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return Text(text) }
+        let parsed = SearchQueryParser.parse(q)
+        guard !parsed.invalidRegex, !parsed.terms.isEmpty else { return Text(text) }
         var attributed = AttributedString(text)
-        var searchRange = attributed.startIndex..<attributed.endIndex
-        while let found = attributed[searchRange].range(
-            of: q,
-            options: [.caseInsensitive, .diacriticInsensitive]
-        ) {
-            attributed[found].backgroundColor = Color.accentColor.opacity(0.30)
-            attributed[found].foregroundColor = Color.primary
-            searchRange = found.upperBound..<attributed.endIndex
-            if found.isEmpty { break }
+        for term in parsed.terms where !term.isEmpty {
+            var searchRange = attributed.startIndex..<attributed.endIndex
+            while let found = attributed[searchRange].range(
+                of: term,
+                options: [.caseInsensitive, .diacriticInsensitive]
+            ) {
+                attributed[found].backgroundColor = Color.accentColor.opacity(0.30)
+                attributed[found].foregroundColor = Color.primary
+                searchRange = found.upperBound..<attributed.endIndex
+                if found.isEmpty { break }
+            }
         }
         return Text(attributed)
     }

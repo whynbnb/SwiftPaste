@@ -93,9 +93,9 @@ enum SearchQueryParser {
         var regexInvalid = false
 
         for token in tokenize(trimmed) {
-            let (text, quoted) = token
+            let (text, _, startedQuoted) = token
             guard !text.isEmpty else { continue }
-            if !quoted {
+            if !startedQuoted {
                 let lower = text.lowercased()
                 if lower.hasPrefix("type:") {
                     let value = String(lower.dropFirst(5))
@@ -135,7 +135,7 @@ enum SearchQueryParser {
                     }
                 }
             }
-            if text.hasPrefix("-"), text.count > 1 {
+            if !startedQuoted, text.hasPrefix("-"), text.count > 1 {
                 excluded.append(String(text.dropFirst()))
             } else {
                 terms.append(text)
@@ -260,12 +260,15 @@ enum SearchQueryParser {
     }
 
     /// Splits on whitespace while preserving quoted phrases and `-"phrase"`
-    /// exclusions. Escaped quotes inside quotes are supported.
-    private static func tokenize(_ input: String) -> [(String, Bool)] {
-        var tokens: [(String, Bool)] = []
+    /// exclusions. Escaped quotes inside quotes are supported. The final flag
+    /// records whether the token began with a quote, so `"-foo"` stays literal
+    /// while `-"foo"` excludes `foo`.
+    private static func tokenize(_ input: String) -> [(String, Bool, Bool)] {
+        var tokens: [(String, Bool, Bool)] = []
         var current = ""
         var inQuote = false
         var quotedToken = false
+        var startedQuoted = false
         var escaped = false
         var tokenStarted = false
 
@@ -286,6 +289,9 @@ enum SearchQueryParser {
                     quotedToken = true
                     tokenStarted = true
                 } else {
+                    if !tokenStarted, current.isEmpty {
+                        startedQuoted = true
+                    }
                     inQuote = true
                     tokenStarted = true
                 }
@@ -293,9 +299,10 @@ enum SearchQueryParser {
             }
             if character.isWhitespace, !inQuote {
                 if tokenStarted || !current.isEmpty {
-                    tokens.append((current, quotedToken))
+                    tokens.append((current, quotedToken, startedQuoted))
                     current = ""
                     quotedToken = false
+                    startedQuoted = false
                     tokenStarted = false
                 }
                 continue
@@ -304,7 +311,7 @@ enum SearchQueryParser {
             tokenStarted = true
         }
         if tokenStarted || !current.isEmpty {
-            tokens.append((current, quotedToken))
+            tokens.append((current, quotedToken, startedQuoted))
         }
         return tokens
     }
