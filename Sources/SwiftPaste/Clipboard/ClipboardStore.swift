@@ -203,6 +203,10 @@ final class ClipboardStore: ObservableObject {
             path = nil
         }
 
+        if item.type == .text {
+            storage.copyRichFormats(fromItemID: item.id, toItemID: id)
+        }
+
         let fav = ClipboardItem(
             id: id,
             type: item.type,
@@ -358,6 +362,7 @@ final class ClipboardStore: ObservableObject {
         for raw in backup.history {
             guard seenHistory.insert(raw.contentHash).inserted else {
                 storage.deletePayload(relativePath: raw.payloadRelativePath)
+                if raw.type == .text { storage.deleteRichFormats(itemID: raw.id) }
                 skipped += 1
                 continue
             }
@@ -377,6 +382,7 @@ final class ClipboardStore: ObservableObject {
         for raw in backup.favorites {
             guard seenFavorites.insert(raw.contentHash).inserted else {
                 storage.deletePayload(relativePath: raw.payloadRelativePath)
+                if raw.type == .text { storage.deleteRichFormats(itemID: raw.id) }
                 skipped += 1
                 continue
             }
@@ -415,6 +421,7 @@ final class ClipboardStore: ObservableObject {
 
             for item in droppedNew {
                 storage.deletePayload(relativePath: item.payloadRelativePath)
+                if item.type == .text { storage.deleteRichFormats(itemID: item.id) }
             }
             if let currentID = currentClipboard?.id,
                droppedOld.contains(where: { $0.id == currentID }) {
@@ -868,11 +875,16 @@ final class ClipboardStore: ObservableObject {
     /// Deletes payload files off the main actor so bulk cleanup never stalls
     /// the panel or capture pipeline.
     private func deletePayloadsOffMain(for items: [ClipboardItem]) {
-        let paths = items.compactMap(\.payloadRelativePath)
-        guard !paths.isEmpty else { return }
+        guard !items.isEmpty else { return }
+        let entries = items.map { (path: $0.payloadRelativePath, id: $0.id, isText: $0.type == .text) }
         Task.detached(priority: .utility) {
-            for path in paths {
-                DiskStorage.shared.deletePayload(relativePath: path)
+            for entry in entries {
+                if let path = entry.path {
+                    DiskStorage.shared.deletePayload(relativePath: path)
+                }
+                if entry.isText {
+                    DiskStorage.shared.deleteRichFormats(itemID: entry.id)
+                }
             }
         }
     }
@@ -1146,6 +1158,7 @@ final class ClipboardStore: ObservableObject {
         let filePaths: [String]
         /// Pending payload bytes to write only when we decide to keep the item.
         let pendingText: String?
+        let pendingRich: RichClipboardFormats?
         let pendingImageData: Data?
         let pendingImageType: UTType?
     }
@@ -1157,7 +1170,7 @@ final class ClipboardStore: ObservableObject {
         enum Kind: Sendable {
             case file([String])
             case image(Data, UTType)
-            case text(String)
+            case text(String, RichClipboardFormats?)
         }
 
         let kind: Kind?
@@ -1200,7 +1213,17 @@ final class ClipboardStore: ObservableObject {
         }
 
         if let text = pasteboard.string(forType: .string), !text.isEmpty {
-            return PasteboardSnapshot(kind: .text(text), pasteboardIsEmpty: false)
+            var rich: RichClipboardFormats?
+            let html = pasteboard.string(forType: .html)
+            let rtf = pasteboard.data(forType: .rtf)
+            if html != nil || rtf != nil {
+                let formats = RichClipboardFormats(html: html, rtf: rtf)
+                if !formats.isEmpty { rich = formats }
+            }
+            return PasteboardSnapshot(
+                kind: .text(text, rich),
+                pasteboardIsEmpty: false
+            )
         }
 
         return PasteboardSnapshot(kind: nil, pasteboardIsEmpty: isEmpty)
@@ -1212,17 +1235,20 @@ final class ClipboardStore: ObservableObject {
             return makeFileDraft(paths)
         case .image(let data, let type):
             return makeImageDraft(data, inputType: type)
-        case .text(let text):
+        case .text(let text, let rich):
             guard !ContentPrivacyFilter.shouldIgnore(text) else {
                 return nil
             }
-            return makeTextDraft(text)
+            return makeTextDraft(text, rich: rich)
         case nil:
             return nil
         }
     }
 
-    private nonisolated static func makeTextDraft(_ raw: String) -> Draft? {
+    private nonisolated static func makeTextDraft(
+        _ raw: String,
+        rich: RichClipboardFormats? = nil
+    ) -> Draft? {
         guard !raw.isEmpty else { return nil }
         return Draft(
             type: .text,
@@ -1233,6 +1259,7 @@ final class ClipboardStore: ObservableObject {
             imagePixelHeight: nil,
             filePaths: [],
             pendingText: raw,
+            pendingRich: rich,
             pendingImageData: nil,
             pendingImageType: nil
         )
@@ -1263,6 +1290,7 @@ final class ClipboardStore: ObservableObject {
             imagePixelHeight: encoded.height,
             filePaths: [],
             pendingText: nil,
+            pendingRich: nil,
             pendingImageData: encoded.data,
             pendingImageType: encoded.utType
         )
@@ -1288,6 +1316,7 @@ final class ClipboardStore: ObservableObject {
             imagePixelHeight: nil,
             filePaths: paths,
             pendingText: nil,
+            pendingRich: nil,
             pendingImageData: nil,
             pendingImageType: nil
         )
@@ -1330,6 +1359,10 @@ final class ClipboardStore: ObservableObject {
 
         if ephemeral {
             ephemeralCurrentPath = path
+        }
+
+        if !ephemeral, draft.type == .text, let rich = draft.pendingRich, !rich.isEmpty {
+            _ = storage.writeRichFormats(rich, itemID: id)
         }
 
         let item = ClipboardItem(
@@ -1417,7 +1450,7 @@ final class ClipboardStore: ObservableObject {
         // Resolve the payload before touching the pasteboard so a missing or
         // unreadable payload can never wipe the user's current clipboard.
         enum Payload {
-            case text(String)
+            case text(String, RichClipboardFormats?)
             case image(Data, NSPasteboard.PasteboardType)
             case files([NSURL])
         }
@@ -1426,7 +1459,7 @@ final class ClipboardStore: ObservableObject {
         switch item.type {
         case .text:
             guard let text = loadFullText(for: item) else { return false }
-            payload = .text(text)
+            payload = .text(text, storage.readRichFormats(itemID: item.id))
         case .image:
             guard let rel = item.payloadRelativePath,
                   let data = storage.readData(relativePath: rel),
@@ -1442,10 +1475,16 @@ final class ClipboardStore: ObservableObject {
 
         let pb = NSPasteboard.general
         pb.clearContents()
-        let wrote: Bool
+        var wrote = false
         switch payload {
-        case .text(let text):
+        case .text(let text, let rich):
             wrote = pb.setString(text, forType: .string)
+            if let html = rich?.html, !html.isEmpty {
+                wrote = pb.setString(html, forType: .html) || wrote
+            }
+            if let rtf = rich?.rtf, !rtf.isEmpty {
+                wrote = pb.setData(rtf, forType: .rtf) || wrote
+            }
         case .image(let data, let type):
             wrote = pb.setData(data, forType: type)
         case .files(let urls):
@@ -1494,6 +1533,7 @@ final class ClipboardStore: ObservableObject {
         invalidateThumbnail(for: item)
         // History payload can go; favorites keep their own copy under favorites/.
         storage.deletePayload(relativePath: item.payloadRelativePath)
+        if item.type == .text { storage.deleteRichFormats(itemID: item.id) }
         storage.deleteItems(ids: [item.id], from: .history)
 
         if wasCurrent {
@@ -1762,6 +1802,7 @@ final class ClipboardStore: ObservableObject {
             imagePixelHeight: nil,
             filePaths: [],
             pendingText: text,
+            pendingRich: nil,
             pendingImageData: nil,
             pendingImageType: nil
         )

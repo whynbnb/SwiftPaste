@@ -34,6 +34,18 @@ struct DatabaseIntegrityResult: Sendable {
     let message: String
 }
 
+/// Optional rich representations captured alongside plain text, stored as a
+/// small JSON sidecar under `rich/<item-id>.json` so the SQLite schema stays
+/// untouched and large HTML/RTF payloads never stay in memory.
+struct RichClipboardFormats: Codable, Sendable, Equatable {
+    var html: String?
+    var rtf: Data?
+
+    var isEmpty: Bool {
+        (html?.isEmpty ?? true) && (rtf?.isEmpty ?? true)
+    }
+}
+
 /// Payload storage breakdown for Settings. Text is file-backed text only;
 /// inline bodies are counted as part of the database.
 struct StorageBreakdown: Sendable {
@@ -1414,6 +1426,82 @@ final class DiskStorage: @unchecked Sendable {
             self.bindText(statement, 2, value)
             _ = sqlite3_step(statement)
         }
+    }
+
+    // MARK: - Rich text sidecars
+
+    private var richDir: URL {
+        rootURL.appendingPathComponent("rich", isDirectory: true)
+    }
+
+    private func richURL(for itemID: UUID) -> URL {
+        richDir.appendingPathComponent("\(itemID.uuidString).json")
+    }
+
+    func writeRichFormats(_ formats: RichClipboardFormats?, itemID: UUID) -> Bool {
+        let url = richURL(for: itemID)
+        guard let formats, !formats.isEmpty else {
+            try? fileManager.removeItem(at: url)
+            return true
+        }
+        do {
+            try fileManager.createDirectory(at: richDir, withIntermediateDirectories: true)
+            let data = try JSONEncoder().encode(formats)
+            try data.write(to: url, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    func readRichFormats(itemID: UUID) -> RichClipboardFormats? {
+        let url = richURL(for: itemID)
+        guard fileManager.fileExists(atPath: url.path),
+              let data = try? Data(contentsOf: url),
+              let formats = try? JSONDecoder().decode(RichClipboardFormats.self, from: data),
+              !formats.isEmpty else { return nil }
+        return formats
+    }
+
+    func deleteRichFormats(itemID: UUID) {
+        try? fileManager.removeItem(at: richURL(for: itemID))
+    }
+
+    @discardableResult
+    func copyRichFormats(fromItemID sourceID: UUID, toItemID destinationID: UUID) -> Bool {
+        let source = richURL(for: sourceID)
+        guard fileManager.fileExists(atPath: source.path) else { return false }
+        do {
+            try fileManager.createDirectory(at: richDir, withIntermediateDirectories: true)
+            let destination = richURL(for: destinationID)
+            if fileManager.fileExists(atPath: destination.path) {
+                try fileManager.removeItem(at: destination)
+            }
+            try fileManager.copyItem(at: source, to: destination)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    @discardableResult
+    func copyImportedRichFormats(from source: URL, toItemID destinationID: UUID) -> Bool {
+        guard fileManager.fileExists(atPath: source.path) else { return false }
+        do {
+            try fileManager.createDirectory(at: richDir, withIntermediateDirectories: true)
+            let destination = richURL(for: destinationID)
+            if fileManager.fileExists(atPath: destination.path) {
+                try fileManager.removeItem(at: destination)
+            }
+            try fileManager.copyItem(at: source, to: destination)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    func richFormatsRelativePath(for itemID: UUID) -> String {
+        "rich/\(itemID.uuidString).json"
     }
 
     // MARK: - Payload files

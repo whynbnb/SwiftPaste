@@ -662,6 +662,35 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(DiskStorage(rootURL: root).loadItemExpiries().isEmpty)
     }
 
+    func testRichTextSidecarRoundTripsThroughBackup() throws {
+        let root = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let output = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: output) }
+        let storage = DiskStorage(rootURL: root)
+        let id = UUID()
+        let body = "rich text"
+        let item = makeTextItem(id: id, body: body)
+        let rich = RichClipboardFormats(html: "<b>rich text</b>", rtf: Data("{\\rtf1 rich}".utf8))
+        storage.insertItem(item, textBody: body, in: .history)
+        XCTAssertTrue(storage.writeRichFormats(rich, itemID: id))
+        XCTAssertEqual(storage.readRichFormats(itemID: id), rich)
+        storage.flushWrites()
+
+        let archive = output.appendingPathComponent("rich.zip")
+        _ = try BackupService.export(
+            history: [item],
+            favorites: [],
+            storage: storage,
+            to: archive
+        )
+        let imported = try BackupService.readBackup(from: archive, storage: storage)
+        let importedItem = try XCTUnwrap(imported.history.first)
+        XCTAssertEqual(storage.readRichFormats(itemID: importedItem.id), rich)
+        BackupService.discardImportedPayloads(imported, storage: storage)
+        XCTAssertNil(storage.readRichFormats(itemID: importedItem.id))
+    }
+
     func testRecentSearchNormalizationDeduplicatesAndTrims() {
         let raw = ["  alpha ", "ALPHA", "", "beta", " gamma ", "beta", "delta", "eps", "zeta", "eta", "theta", "iota"]
         let normalized = AppSettings.normalizedRecentSearches(raw, limit: 4)

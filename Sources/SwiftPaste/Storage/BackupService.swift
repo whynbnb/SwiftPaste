@@ -117,9 +117,11 @@ enum BackupService {
     ) {
         for item in imported.history {
             storage.deletePayload(relativePath: item.payloadRelativePath)
+            if item.type == .text { storage.deleteRichFormats(itemID: item.id) }
         }
         for item in imported.favorites {
             storage.deletePayload(relativePath: item.payloadRelativePath)
+            if item.type == .text { storage.deleteRichFormats(itemID: item.id) }
         }
     }
 
@@ -167,6 +169,13 @@ enum BackupService {
         )
         let exportedFavorites = try copyPayloads(
             for: favorites,
+            into: root,
+            copiedPaths: &copiedPaths,
+            storage: storage
+        )
+
+        try copyRichSidecars(
+            for: history + favorites,
             into: root,
             copiedPaths: &copiedPaths,
             storage: storage
@@ -246,6 +255,30 @@ enum BackupService {
             favoriteCount: exportedFavorites.count,
             snippetCount: snippets.count
         )
+    }
+
+    /// Copies optional rich-format sidecars into the archive under their
+    /// deterministic `rich/<id>.json` path.
+    private static func copyRichSidecars(
+        for items: [ClipboardItem],
+        into root: URL,
+        copiedPaths: inout Set<String>,
+        storage: DiskStorage
+    ) throws {
+        let fm = FileManager.default
+        for item in items where item.type == .text {
+            guard storage.readRichFormats(itemID: item.id) != nil else { continue }
+            let relativePath = storage.richFormatsRelativePath(for: item.id)
+            guard copiedPaths.insert(relativePath).inserted else { continue }
+            let source = storage.rootURL.appendingPathComponent(relativePath)
+            guard fm.fileExists(atPath: source.path) else { continue }
+            let destination = root.appendingPathComponent(relativePath)
+            try fm.createDirectory(
+                at: destination.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try fm.copyItem(at: source, to: destination)
+        }
     }
 
     /// Copies each item's payload into the staging folder, preserving its
@@ -461,6 +494,16 @@ enum BackupService {
             ) else { return nil }
             newPayloadPath = copied
             createdPaths.append(copied)
+        }
+
+        if item.type == .text {
+            let richSource = root.appendingPathComponent(
+                storage.richFormatsRelativePath(for: item.id)
+            )
+            if isContained(richSource, in: root), isRegularFile(richSource) {
+                _ = storage.copyImportedRichFormats(from: richSource, toItemID: newID)
+                createdPaths.append(storage.richFormatsRelativePath(for: newID))
+            }
         }
 
         return ClipboardItem(
