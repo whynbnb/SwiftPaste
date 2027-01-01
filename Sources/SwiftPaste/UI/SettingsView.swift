@@ -769,7 +769,8 @@ struct SettingsView: View {
                     toggleRow(
                         L10n.t("settings.custom_panel_size"),
                         help: L10n.t("settings.custom_panel_size_help"),
-                        isOn: $prefs.useCustomPanelSize
+                        isOn: $prefs.useCustomPanelSize,
+                        advanced: true
                     )
                     if prefs.useCustomPanelSize {
                         HStack(spacing: 10) {
@@ -792,7 +793,7 @@ struct SettingsView: View {
                 Divider().opacity(0.4)
 
                 VStack(alignment: .leading, spacing: 6) {
-                    labeledRow(L10n.t("settings.image_thumbnail")) {
+                    labeledRow(L10n.t("settings.image_thumbnail"), advanced: true) {
                         Picker("", selection: $prefs.imageThumbnailStrategy) {
                             ForEach(ImageThumbnailStrategy.allCases) { strategy in
                                 Text(strategy.displayName).tag(strategy)
@@ -810,7 +811,7 @@ struct SettingsView: View {
 
                 Divider().opacity(0.4)
 
-                labeledRow(L10n.t("settings.history_layout")) {
+                labeledRow(L10n.t("settings.history_layout"), advanced: true) {
                     Picker("", selection: $prefs.historyListLayout) {
                         ForEach(HistoryListLayout.allCases) { layout in
                             Text(layout.displayName).tag(layout)
@@ -865,8 +866,7 @@ struct SettingsView: View {
 
     private var menuBarIconRow: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(L10n.t("settings.menu_bar_icon"))
-                .font(.system(size: 12))
+            rowTitle(L10n.t("settings.menu_bar_icon"), advanced: true)
             HStack(spacing: 6) {
                 ForEach(MenuBarIcon.allCases) { icon in
                     menuBarIconButton(icon)
@@ -960,7 +960,8 @@ struct SettingsView: View {
                 toggleRow(
                     L10n.t("settings.record_source_app"),
                     help: L10n.t("settings.record_source_app_help"),
-                    isOn: $prefs.recordSourceApp
+                    isOn: $prefs.recordSourceApp,
+                    advanced: true
                 )
 
                 Divider().opacity(0.4)
@@ -968,7 +969,8 @@ struct SettingsView: View {
                 toggleRow(
                     L10n.t("settings.promote_on_copy"),
                     help: L10n.t("settings.promote_on_copy_help"),
-                    isOn: $prefs.promoteOnCopy
+                    isOn: $prefs.promoteOnCopy,
+                    advanced: true
                 )
 
                 Divider().opacity(0.4)
@@ -976,7 +978,8 @@ struct SettingsView: View {
                 toggleRow(
                     L10n.t("settings.favorites_enabled"),
                     help: L10n.t("settings.favorites_enabled_help"),
-                    isOn: $prefs.favoritesEnabled
+                    isOn: $prefs.favoritesEnabled,
+                    advanced: true
                 )
 
                 Divider().opacity(0.4)
@@ -984,7 +987,8 @@ struct SettingsView: View {
                 toggleRow(
                     L10n.t("settings.search_enabled"),
                     help: L10n.t("settings.search_enabled_help"),
-                    isOn: $prefs.searchEnabled
+                    isOn: $prefs.searchEnabled,
+                    advanced: true
                 )
             }
         }
@@ -1020,7 +1024,8 @@ struct SettingsView: View {
                 toggleRow(
                     L10n.t("settings.ignore_concealed"),
                     help: L10n.t("settings.ignore_concealed_help"),
-                    isOn: $prefs.ignoreConcealed
+                    isOn: $prefs.ignoreConcealed,
+                    advanced: true
                 )
 
                 Divider().opacity(0.4)
@@ -1032,7 +1037,8 @@ struct SettingsView: View {
                 toggleRow(
                     L10n.t("settings.clear_clipboard_sleep"),
                     help: L10n.t("settings.clear_clipboard_sleep_help"),
-                    isOn: $prefs.clearClipboardOnSleep
+                    isOn: $prefs.clearClipboardOnSleep,
+                    advanced: true
                 )
 
                 Divider().opacity(0.4)
@@ -1040,7 +1046,8 @@ struct SettingsView: View {
                 toggleRow(
                     L10n.t("settings.clear_clipboard_quit"),
                     help: L10n.t("settings.clear_clipboard_quit_help"),
-                    isOn: $prefs.clearClipboardOnQuit
+                    isOn: $prefs.clearClipboardOnQuit,
+                    advanced: true
                 )
 
                 Divider().opacity(0.4)
@@ -1078,8 +1085,7 @@ struct SettingsView: View {
         let patternValid = ContentPrivacyFilter.validates(pattern: trimmedPattern)
         return VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(L10n.t("settings.content_patterns"))
-                    .font(.system(size: 12))
+                rowTitle(L10n.t("settings.content_patterns"), advanced: true)
                 Text(L10n.t("settings.content_patterns_help"))
                     .font(.system(size: 10))
                     .foregroundStyle(.tertiary)
@@ -1148,8 +1154,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(L10n.t("settings.app_blacklist"))
-                        .font(.system(size: 12))
+                    rowTitle(L10n.t("settings.app_blacklist"), advanced: true)
                     Text(L10n.t("settings.app_blacklist_help"))
                         .font(.system(size: 10))
                         .foregroundStyle(.tertiary)
@@ -1285,7 +1290,7 @@ struct SettingsView: View {
             systemImage: "magnifyingglass",
             tint: .blue
         ) {
-            labeledRow(L10n.t("settings.search_engine")) {
+            labeledRow(L10n.t("settings.search_engine"), advanced: true) {
                 Picker("", selection: $prefs.searchEngine) {
                     ForEach(SearchEngine.allCases) { engine in
                         Text(engine.displayName).tag(engine)
@@ -1414,7 +1419,8 @@ struct SettingsView: View {
                     title: L10n.t("settings.manual_cleanup"),
                     subtitle: cleanupExpiredSubtitle,
                     actionTitle: L10n.t("action.clean_now"),
-                    disabled: backup.operation != nil || maintenance.isCompacting || expiredHistoryCount == 0
+                    disabled: backup.operation != nil || maintenance.isCompacting || expiredHistoryCount == 0,
+                    advanced: true
                 ) {
                     requestManualCleanup()
                 }
@@ -1466,7 +1472,8 @@ struct SettingsView: View {
                     disabled: backup.operation != nil
                         || maintenance.isCompacting
                         || storageLimitBusy
-                        || !storageLimitExceeded
+                        || !storageLimitExceeded,
+                    advanced: true
                 ) {
                     requestStorageLimitCleanup()
                 }
@@ -1478,7 +1485,8 @@ struct SettingsView: View {
                 toggleRow(
                     L10n.t("settings.storage_limit_no_auto_cleanup"),
                     help: L10n.t("settings.storage_limit_no_auto_cleanup_help"),
-                    isOn: $prefs.storageLimitAutoCleanupDisabled
+                    isOn: $prefs.storageLimitAutoCleanupDisabled,
+                    advanced: true
                 )
 
                 Divider().opacity(0.4)
@@ -1486,7 +1494,8 @@ struct SettingsView: View {
                 toggleRow(
                     L10n.t("settings.auto_compact"),
                     help: L10n.t("settings.auto_compact_help"),
-                    isOn: $prefs.autoCompactAfterCleanup
+                    isOn: $prefs.autoCompactAfterCleanup,
+                    advanced: true
                 )
 
                 Divider().opacity(0.4)
@@ -1495,7 +1504,8 @@ struct SettingsView: View {
                     title: L10n.t("settings.compact_database"),
                     subtitle: databaseSubtitle,
                     actionTitle: L10n.t("action.compact"),
-                    disabled: backup.operation != nil || maintenance.isCompacting
+                    disabled: backup.operation != nil || maintenance.isCompacting,
+                    advanced: true
                 ) {
                     beginCompactDatabase()
                 }
@@ -1508,7 +1518,8 @@ struct SettingsView: View {
                     actionTitle: L10n.t("action.clean_orphans"),
                     disabled: backup.operation != nil
                         || maintenance.isCompacting
-                        || (payloadBreakdown?.orphanCount ?? 0) == 0
+                        || (payloadBreakdown?.orphanCount ?? 0) == 0,
+                    advanced: true
                 ) {
                     requestOrphanCleanup()
                 }
@@ -1529,7 +1540,8 @@ struct SettingsView: View {
                     disabled: backup.operation != nil
                         || maintenance.isCompacting
                         || typeCleanupBusy
-                        || !store.items.contains { $0.type == .text }
+                        || !store.items.contains { $0.type == .text },
+                    advanced: true
                 ) {
                     requestTypeCleanup(.text)
                 }
@@ -1543,7 +1555,8 @@ struct SettingsView: View {
                     disabled: backup.operation != nil
                         || maintenance.isCompacting
                         || typeCleanupBusy
-                        || !store.items.contains { $0.type == .image }
+                        || !store.items.contains { $0.type == .image },
+                    advanced: true
                 ) {
                     requestTypeCleanup(.image)
                 }
@@ -1870,7 +1883,8 @@ struct SettingsView: View {
                 toggleRow(
                     L10n.t("settings.auto_backup"),
                     help: L10n.t("settings.auto_backup_help"),
-                    isOn: $prefs.autoBackupEnabled
+                    isOn: $prefs.autoBackupEnabled,
+                    advanced: true
                 )
 
                 Divider().opacity(0.4)
@@ -1879,7 +1893,8 @@ struct SettingsView: View {
                     title: L10n.t("settings.auto_backup_folder"),
                     subtitle: autoBackupFolderSubtitle,
                     actionTitle: L10n.t("settings.auto_backup_choose"),
-                    disabled: false
+                    disabled: false,
+                    advanced: true
                 ) {
                     chooseAutoBackupDirectory()
                 }
@@ -1887,8 +1902,7 @@ struct SettingsView: View {
                 Divider().opacity(0.4)
 
                 HStack(spacing: 8) {
-                    Text(L10n.t("settings.auto_backup_interval"))
-                        .font(.system(size: 12))
+                    rowTitle(L10n.t("settings.auto_backup_interval"), advanced: true)
                     Spacer(minLength: 6)
                     Picker("", selection: $prefs.autoBackupIntervalHours) {
                         ForEach(AppPreferences.autoBackupIntervalOptions, id: \.self) { hours in
@@ -1903,8 +1917,7 @@ struct SettingsView: View {
                 Divider().opacity(0.4)
 
                 HStack(spacing: 8) {
-                    Text(L10n.t("settings.auto_backup_keep"))
-                        .font(.system(size: 12))
+                    rowTitle(L10n.t("settings.auto_backup_keep"), advanced: true)
                     Spacer(minLength: 6)
                     Picker("", selection: $prefs.autoBackupKeepCount) {
                         ForEach(AppPreferences.autoBackupKeepOptions, id: \.self) { count in
@@ -1956,8 +1969,7 @@ struct SettingsView: View {
 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
-                        Text(L10n.t("backup.password"))
-                            .font(.system(size: 12))
+                        rowTitle(L10n.t("backup.password"), advanced: true)
                         Spacer(minLength: 6)
                         SecureField(L10n.t("backup.password_placeholder"), text: $backupPassword)
                             .textFieldStyle(.roundedBorder)
@@ -1977,7 +1989,8 @@ struct SettingsView: View {
                     title: L10n.t("settings.safety_backup"),
                     subtitle: safetyBackupSubtitle,
                     actionTitle: L10n.t("action.show_in_folder"),
-                    disabled: SafetyBackupService.latest() == nil
+                    disabled: SafetyBackupService.latest() == nil,
+                    advanced: true
                 ) {
                     let folder = SafetyBackupService.directory()
                     try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -1989,8 +2002,7 @@ struct SettingsView: View {
                 Divider().opacity(0.4)
 
                 HStack(spacing: 8) {
-                    Text(L10n.t("backup.import_mode"))
-                        .font(.system(size: 12))
+                    rowTitle(L10n.t("backup.import_mode"), advanced: true)
                     Spacer(minLength: 6)
                     Picker("", selection: $backupImportMode) {
                         ForEach(BackupImportMode.allCases) { mode in
@@ -2027,7 +2039,8 @@ struct SettingsView: View {
                     title: L10n.t("settings.export_settings"),
                     subtitle: L10n.t("settings.export_settings_subtitle"),
                     actionTitle: L10n.t("action.export"),
-                    disabled: maintenance.isCompacting || backup.operation != nil
+                    disabled: maintenance.isCompacting || backup.operation != nil,
+                    advanced: true
                 ) {
                     beginExportSettings()
                 }
@@ -2038,7 +2051,8 @@ struct SettingsView: View {
                     title: L10n.t("settings.import_settings"),
                     subtitle: L10n.t("settings.import_settings_subtitle"),
                     actionTitle: L10n.t("action.import"),
-                    disabled: maintenance.isCompacting || backup.operation != nil
+                    disabled: maintenance.isCompacting || backup.operation != nil,
+                    advanced: true
                 ) {
                     beginImportSettings()
                 }
@@ -2253,8 +2267,7 @@ struct SettingsView: View {
     private var backupRangeControls: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(L10n.t("backup.range"))
-                    .font(.system(size: 12))
+                rowTitle(L10n.t("backup.range"), advanced: true)
                 Spacer()
                 Picker("", selection: $backupRange) {
                     ForEach(BackupRangePreset.allCases) { preset in
@@ -2458,7 +2471,8 @@ struct SettingsView: View {
             toggleRow(
                 L10n.t("settings.logging"),
                 help: L10n.t("settings.logging_help"),
-                isOn: $prefs.loggingEnabled
+                isOn: $prefs.loggingEnabled,
+                advanced: true
             )
 
             Divider().opacity(0.4)
@@ -2494,8 +2508,7 @@ struct SettingsView: View {
 
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(L10n.t("settings.integrity"))
-                        .font(.system(size: 12))
+                    rowTitle(L10n.t("settings.integrity"), advanced: true)
                     Text(integrityNotice ?? L10n.t("settings.integrity_help"))
                         .font(.system(size: 10))
                         .foregroundStyle(integrityFailed ? Color.red : Color.secondary)
@@ -2603,12 +2616,12 @@ struct SettingsView: View {
         subtitle: String,
         actionTitle: String = L10n.t("action.clear"),
         disabled: Bool,
+        advanced: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 12))
+                rowTitle(title, advanced: advanced)
                 Text(subtitle)
                     .font(.system(size: 10))
                     .foregroundStyle(.tertiary)
@@ -2622,21 +2635,43 @@ struct SettingsView: View {
         }
     }
 
-    private func labeledRow<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+    private func labeledRow<Content: View>(
+        _ title: String,
+        advanced: Bool = false,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
         HStack {
-            Text(title)
-                .font(.system(size: 12))
+            rowTitle(title, advanced: advanced)
             Spacer()
             content()
         }
     }
 
+    /// Small, low-contrast marker shown on settings introduced by advanced mode.
+    private func rowTitle(_ title: String, advanced: Bool = false) -> some View {
+        HStack(spacing: 4) {
+            Text(title)
+                .font(.system(size: 12))
+            if advanced {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 7, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .help(L10n.t("settings.mode.advanced"))
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
     /// A toggle row with the label on the left and the switch right-aligned.
-    private func toggleRow(_ title: String, help: String? = nil, isOn: Binding<Bool>) -> some View {
+    private func toggleRow(
+        _ title: String,
+        help: String? = nil,
+        isOn: Binding<Bool>,
+        advanced: Bool = false
+    ) -> some View {
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 12))
+                rowTitle(title, advanced: advanced)
                 if let help {
                     Text(help)
                         .font(.system(size: 10))

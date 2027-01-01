@@ -216,7 +216,8 @@ automation, and build details. For a quick overview, see the
 - **Progressive settings** — Settings opens in Simple mode with everyday options
   and a compact data overview; the Advanced toggle in the header reveals custom
   layout, regex rules, cleanup tools, detailed backup options, diagnostics, and
-  other power-user controls, and remembers the choice.
+  other power-user controls, marked with a subtle small icon, and remembers the
+  choice.
 - **About** — reachable from the header, the status-bar menu, and Settings.
 
 SwiftPaste only writes copied content back to the system clipboard; it never
