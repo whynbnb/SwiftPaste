@@ -5,7 +5,8 @@
 [Back to README](../README.md)
 
 This guide covers the full feature set, usage, storage layout, memory design,
-and build details. For a quick overview, see the [README](../README.md).
+automation, and build details. For a quick overview, see the
+[README](../README.md).
 
 ## Features
 
@@ -14,10 +15,15 @@ and build details. For a quick overview, see the [README](../README.md).
 - **Clipboard history** records text, images, and files.
 - **Memory-first design** — the list holds only lightweight metadata; full text
   and images live on disk and are read on demand.
+- **Rich text preservation** — when a copied text offers HTML or RTF alongside
+  plain text, those formats are saved in a small sidecar and written back with
+  the plain text when pasted. Older tools that don't understand rich formats
+  still receive plain text.
 - **Menu bar app** (`LSUIElement`) — no Dock icon.
 - **Current clipboard** — a live strip shows what is on the clipboard right now,
   marked when it is already in history.
-- **Favorites** — star entries and browse them in a separate tab.
+- **Favorites** — star entries and browse them in a separate tab. Favorites have
+  their own disk copies, including rich text sidecars.
 - **Source app** — each entry shows a small icon of the app it was copied from
   (can be turned off).
 - **History limit** — presets 20 / 50 / 100 / 150 / 200 / 500 / 1000 / 2000 / 5000 /
@@ -25,6 +31,17 @@ and build details. For a quick overview, see the [README](../README.md).
   Older items beyond a finite limit are removed and their payloads deleted; lowering
   the limit enough to delete many items asks for confirmation. Settings shows the
   current item count and on-disk usage.
+- **Edit before copy** — right-click a text entry and choose **Edit text**; the
+  edited result becomes the newest history entry and is copied immediately.
+- **Per-item expiration** — right-click a history entry to set an expiration in
+  5 minutes, 1 hour, or 24 hours (or remove an existing deadline). Deadlines are
+  persisted, shown with an hourglass badge, and expired history items are removed
+  automatically. Favorites are not removed by per-item expiration.
+- **Multi-select batch actions** — the header checkmark enters selection mode:
+  select all/deselect all, favorite/unfavorite, delete with confirmation, or
+  export selected history items as a zip. On the Favorites tab, selected items
+  can be removed from favorites or exported. Selection mode exits on tab or
+  route changes and panel reopen.
 - **Age-based cleanup** — optional automatic cleanup by rolling months or years
   (checked at launch and hourly), plus a manual **Clean now** action with
   confirmation. The cutoff is calculated back from today, so reaching a new
@@ -37,6 +54,15 @@ and build details. For a quick overview, see the [README](../README.md).
   the panel instead; the banner refreshes when the panel opens and links to
   Settings. Favorites are never removed, and the database is compacted to
   reclaim inline text space after the cap removes items.
+- **Per-type cleanup** — Settings can clean all text history or all image
+  history separately with a confirmation showing the count and estimated bytes;
+  favorites are kept, and **Compact after cleanup** can compact the database
+  when enabled.
+- **Safety backups** — automatically created before destructive operations:
+  clearing history/favorites, purging invalid entries, trimming or bulk
+  cleanup, per-type/storage-limit cleanup, and replacing data from a backup.
+  They use the normal backup zip format, keep the newest three under `Safety/`,
+  and can be restored through **Import Backup…** or revealed from Settings.
 - **Database compaction** — **Compact** rebuilds SQLite (after merging the FTS5
   index) and truncates the WAL, reclaiming space left by deletions. Settings shows
   the current database footprint, reclaimable pages, and a text/image/favorites
@@ -55,10 +81,12 @@ and build details. For a quick overview, see the [README](../README.md).
 - **Clear confirmations** — clearing history or favorites asks for confirmation
   in both the panel and the status bar menu.
 
-### Panel and previews
+### Panel, previews, and layout
 
 - **Global hotkey** to toggle the panel; record your own, defaults to `⌘⇧C`
   (can be disabled).
+- **Panel size** — few / normal / many rows by preset height, or enable **Custom
+  panel size** for a width and height in the range 320–900 × 360–1200 pt.
 - **Keyboard navigation** — `↑`/`↓` to move, `Enter` to paste, `Space` to
   preview the selected entry with system Quick Look, and `⌘1`–`⌘9` to paste one
   of the first nine entries.
@@ -74,7 +102,6 @@ and build details. For a quick overview, see the [README](../README.md).
   ellipsis menu; all row actions remain available from the entry context menu.
 - **Row styles** — detailed, compact, or dense.
 - **Image thumbnails** — adaptive (whole image for wide/tall clips, crop for near-square), whole, or center crop; thumbnail resolution is unchanged.
-- **Panel height** — few, normal, or many rows visible.
 - **Color previews** — hex / `rgb()` / `hsl()` text shows a swatch.
 - **Invisible characters** — zero-width and other glyphless formatting characters
   are shown as a `◌` placeholder, so a clip that is only invisible characters no
@@ -87,7 +114,8 @@ and build details. For a quick overview, see the [README](../README.md).
 - **Click to copy** — clicking an entry writes it back to the system clipboard
   and closes the panel, ready to paste. Re-copying an existing item or pasting
   it from the panel bumps it back to the top (can be turned off in Settings);
-  merely selecting an item does not change the order.
+  merely selecting an item does not change the order. Rich text clips write
+  HTML/RTF plus plain text.
 - **Quick actions** — from an entry's menu or the hover preview: open links or
   files, reveal files in Finder, copy a file's path or name, open images in
   Preview, export text as `.txt`, and export images.
@@ -103,6 +131,14 @@ and build details. For a quick overview, see the [README](../README.md).
   highlighted. The funnel menu beside the field filters by content type
   (text/image/file), rolling date range (today / last 7 days / last 30 days),
   and source app, with a one-click clear. Search can be turned off in Settings.
+- **Advanced search syntax** — unquoted words are ANDed; `"quoted phrase"` keeps
+  spaces; `-word` excludes a term; fields include `type:text|image|file`,
+  `app:` / `source:`, `after:YYYY-MM-DD`, `before:YYYY-MM-DD`, and
+  `is:favorite`. Regex is available with `re:pattern` or `/pattern/flags`
+  (`i`/`m`/`s`/`c`, case-insensitive by default). Matches in snippets appear in
+  a compact strip above the list and can be copied directly.
+- **Recent searches** — the clock menu beside the search field keeps the latest
+  eight non-empty queries, deduplicated case-insensitively, and can clear them.
 - **Search in browser** — search a text entry from its preview or entry menu;
   the engine is configurable (Google, Bing, DuckDuckGo, Baidu, Yandex, or a
   custom URL template with `%@`).
@@ -112,44 +148,68 @@ and build details. For a quick overview, see the [README](../README.md).
 - **Snippets** — save common replies, addresses, and templates on their own
   page, reached from the header bookmark and the status menu. Create, edit,
   reorder, delete, search, and click to copy. Bodies may use `{date}`, `{time}`,
-  `{datetime}`, and `{clipboard}`, expanded at copy time. Copying a snippet uses
-  the normal clipboard path, so it is recorded and follows auto-clear.
+  `{datetime}`, `{clipboard}`, `{year}`, `{month}`, `{day}`, `{weekday}`, and
+  `{timestamp}`, expanded at copy time. Snippets can have an optional **group**,
+  comma-separated **tags**, and an optional **global shortcut**; groups can be
+  used to filter the snippet list. Copying a snippet uses the normal clipboard
+  path, so it is recorded and follows auto-clear.
 - **Backup and restore** — export history, favorites, and snippets as a zip from
   Settings (history/favorites optionally limited to a rolling last 30/90 days,
-  rolling last year, or a custom date range), then merge that backup on another
-  Mac. Import shows a preview of what will be added and skipped before merging
-  by content hash. Backups include history, favorites, snippets, and their
-  payloads; settings are not included. Optional **automatic backup** writes a
-  full backup at launch and then once a day to a chosen folder, keeping the
-  newest 3, 5, or 10 copies.
+  rolling last year, or a custom date range), then merge or replace on another
+  Mac. **Merge** preserves existing data and skips duplicates by content hash;
+  **Replace** deletes current data after confirmation and restores the archive
+  contents, creating a safety backup first. Import shows a preview of what will
+  be added, replaced, or skipped before proceeding. Backups include history,
+  favorites, snippets (including groups, tags, and shortcut metadata), rich text
+  sidecars, and payloads; settings are not included. A backup password can be
+  set in Settings to encrypt manual exports with AES-256-GCM (PBKDF2-HMAC-SHA256
+  key derivation, `.spbackup` extension); encrypted imports require the same
+  password. Optional **automatic backup** writes a full unencrypted backup at
+  launch and then every 6 / 12 / 24 / 72 / 168 hours to a chosen folder, keeping
+  the newest 3 / 5 / 10 / 20 / 30 copies.
 - **Settings export/import** — export portable preferences (appearance, row and
-  panel layout, shortcut, search, privacy, cleanup, storage limit, and app
-  blacklist) to a versioned JSON file, then import them after confirmation.
-  Machine-specific state such as login item, automatic-backup settings, and
-  recording pauses is not included.
+  panel layout including custom size, shortcut, search, privacy, content
+  patterns, cleanup, storage limit, and app blacklist) to a versioned JSON file,
+  then import them after confirmation. Machine-specific state such as login
+  item, automatic-backup settings, and recording pauses is not included.
 - **Pause / resume recording** at any time; pause for 5 / 15 / 60 minutes and it
   resumes automatically. Timed pauses persist across relaunch. The menu bar icon
   shows a slash while paused.
 - **Panel lock** (optional) — require Touch ID or the Mac password before the
   panel opens; if system authentication is unavailable the panel still opens so
   you are never locked out. Off by default.
-- **Privacy filters** (optional) — ignore pasteboard content marked
+- **Privacy filters** — optional ignore pasteboard content marked
   transient/concealed (off by default), never record copies from excluded apps
-  (empty by default; SwiftPaste itself is always excluded), and optionally clear
-  the system clipboard a few minutes after a copy. Optional switches also clear
-  the system clipboard when the Mac sleeps/screen locks or when SwiftPaste
-  quits. Auto-clear applies to every clipboard change and copied history items,
-  never deletes history or favorites, and its timers live in memory and stop on
-  quit.
+  (empty by default; SwiftPaste itself is always excluded), optional **Ignore
+  likely secrets** (conservative local detection for passwords, API keys,
+  tokens, private keys, and card numbers; off by default), and optional
+  **Ignored content patterns** (case-insensitive regex list, empty by default;
+  matches are skipped without logging). Also optionally clear the system
+  clipboard a few minutes after a copy, or on sleep/screen lock or quit.
+  Auto-clear applies to every clipboard change and copied history items, never
+  deletes history or favorites, and its timers live in memory and stop on quit.
 - **Drag out** — drag an entry into another app; images and files export the
   stored file, text exports as a string, and multi-file clips export as one
   folder (hard-linked where possible).
 
-### Customization
+### Automation and customization
 
+- **Menu bar recent items** — right-clicking the status icon shows a recent-items
+  submenu with up to eight entries; selecting one copies it back to the clipboard.
+- **Shortcuts App Intents** — `Copy Latest Clip` copies the newest history item
+  and returns its preview; `Search Clip History` searches recent previews and
+  returns matching lines. Both run without opening the panel.
+- **Command-line interface** — when launched from a terminal:
+  - `SwiftPaste --help` / `-h` shows usage
+  - `SwiftPaste --version` / `-v` prints version and build
+  - `SwiftPaste --list [count]` lists recent history previews (default 20)
+  - `SwiftPaste --search <query>` searches history using the panel search syntax
+  - `SwiftPaste --copy-latest` copies the newest item (including rich text)
+  - With no recognized options, the menu bar app launches normally.
 - **Selectable menu bar icons** — eight presets.
 - **Launch at login** (bundled build only).
-- **Appearance** — system / light / dark, and system / 简体中文 / English.
+- **Appearance** — system / light / dark; languages English, 简体中文, 繁體中文,
+  and 日本語 (or follow the system language).
 - **Optional diagnostic logging** — off by default; copy, open, or clear the log
   from Settings. Diagnostics also includes a SQLite + FTS5 integrity check.
 - **About** — reachable from the header, the status-bar menu, and Settings.
@@ -165,10 +225,16 @@ auto-pastes by synthesizing `⌘V` or modifies other system state.
 - Press `Space` to open the selected entry in system Quick Look; press `Space` or
   `Esc` again to close it. Use `↑`/`↓` to move between files in a multi-file clip.
 - Star an entry to add it to favorites.
+- Use the header checkmark button for multi-select batch actions.
+- Right-click an entry to edit text, set expiration, transform, export, favorite,
+  Quick Look, or delete.
 - Right-click the menu bar icon for quick actions:
+  - Recent items (submenu)
   - Record clipboard (checked when on)
+  - Pause for a while
   - Launch at login (checked when on; disabled in the SPM build)
   - Clear history
+  - Snippets
   - Settings
   - About
   - Restart
@@ -183,10 +249,14 @@ auto-pastes by synthesizing `⌘V` or modifies other system state.
 - `data.sqlite3` — SQLite database storing history, favorites, and snippets metadata, short/medium text bodies, and the FTS5 full-text index
 - `Legacy/` — old JSON metadata files moved here after the automatic migration
 - `payloads/` — image files and oversized text bodies (small/medium text lives in SQLite)
+- `rich/` — optional HTML/RTF sidecars for rich text clips (`<item-id>.json`)
 - `favorites/` — standalone copies of favorited image/oversized payloads
-- `DragExport/` — temporary folders for dragging multi-file clips out (cleared at
-  launch)
+- `Safety/` — automatic safety backup zips created before destructive operations (newest three kept)
+- `DragExport/` — temporary folders for dragging multi-file clips out (cleared at launch)
 - `Logs/SwiftPaste.log` — diagnostic log (only when logging is enabled)
+
+The data root can be overridden with the `SWIFTPASTE_DATA_DIR` environment
+variable for isolated testing.
 
 On first launch after upgrading from an older build, existing `index.json`,
 `favorites.json`, and `snippets.json` files are imported into `data.sqlite3` and
@@ -196,19 +266,20 @@ indexed with FTS5; larger text and image payloads remain in `payloads/`.
 Backup export can be limited to a time range: all time, rolling last 30/90 days,
 rolling last year, or a custom start/end date (inclusive by day). The filter is
 applied to both history and favorites by their recorded creation timestamps;
-import still merges the whole archive by content hash.
+import still merges or replaces by content hash.
 
 Age cleanup and compaction are separate: cleanup removes rows and payload files,
 while **Compact database** runs FTS5 `optimize`, SQLite `VACUUM`, and a WAL
 checkpoint truncate so the database file itself shrinks. Settings backups store
-history, favorites, snippets, and their payloads in a zip; settings are not
-included.
+history, favorites, snippets, rich sidecars, and payloads in a zip; settings are
+not included. Safety backups use the same zip format and can be imported with
+the normal import flow.
 
 ## Memory strategy
 
 | Type  | In memory                                              | On disk                                      |
 |-------|--------------------------------------------------------|----------------------------------------------|
-| Text  | preview (≤ 80 chars) + length                          | SQLite body + FTS5 index (≤ 256 KB), otherwise `.txt` |
+| Text  | preview (≤ 80 chars) + length                          | SQLite body + FTS5 index (≤ 256 KB), otherwise `.txt`; optional rich sidecar |
 | Image | label + optional 64 px thumbnail (released with row)   | original file                                |
 | File  | path strings                                           | none (references)                            |
 
@@ -217,7 +288,9 @@ and their payloads deleted. Optional age cleanup uses a rolling cutoff from toda
 and never touches favorites. Unlimited history never trims by count. The
 panel lazily renders large lists so memory stays bounded while scrolling, and
 can group them by day/month if configured. Images for hover previews are downsampled on demand
-(640 px at 2× display scale, down to 360 px at 1×). The panel stays initialized
+(640 px at 2× display scale, down to 360 px at 1×). Rich sidecars are only read
+when pasting a text item. Expiration deadlines and snippet metadata are stored
+in the metadata table rather than adding schema migrations. The panel stays initialized
 after its first open for instant reopening, so the process footprint after use
 is higher than a freshly launched one.
 
@@ -261,7 +334,8 @@ swift test
 ```
 
 Tests use isolated temporary storage directories and cover cleanup cutoffs,
-backup round-trips, storage maintenance, snippets, and text transforms.
+backup round-trips and encryption, storage maintenance, snippets, search syntax,
+rich text sidecars, privacy filters, expiration metadata, and text transforms.
 
 ### Swift Package Manager
 
@@ -270,7 +344,8 @@ swift run -c release
 ```
 
 SPM builds a bare executable with no app bundle, so a few bundled-only features
-are unavailable (app icon, launch at login). To locate the built binary:
+are unavailable (app icon, launch at login). CLI options work with the built
+binary as well. To locate the built binary:
 
 ```bash
 swift build -c release --show-bin-path

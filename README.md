@@ -26,31 +26,45 @@ macOS 15+.
 
 ## Highlights
 
-- **Clipboard history** for text, images, and files, with only metadata in memory.
+- **Clipboard history** for text, images, and files, with only metadata in
+  memory. Rich HTML/RTF is preserved alongside plain text when the source offers it.
 - **Menu bar app** with a recordable global hotkey (default `⌘⇧C`), keyboard
-  navigation, favorites, and a live current-clipboard strip.
-- **System Quick Look previews** on `Space`, plus hover previews, color swatches,
-  invisible-character markers, and three row styles.
-- **Quick actions and text transforms** — open or reveal files, copy paths,
-  clean up text, convert JSON/Base64/URLs, and run on-device Vision OCR on images.
-- **Search anything** as you type, filter by text/image/file, or search selected
-  text in your browser of choice.
-- **Snippets** for reusable replies and templates.
-- **Privacy controls** — optional transient/concealed filtering, an app
-  blacklist, timed recording pauses, and optional clipboard auto-clear.
+  navigation, favorites, a live current-clipboard strip, and a recent-items
+  status menu.
+- **Panel workflow** — click to copy, multi-select batch favorite/delete/export,
+  edit text before copying, per-item expiration, custom panel size, and lazy
+  grouping for large histories.
+- **Previews and actions** — system Quick Look on `Space`, hover previews, color
+  swatches, invisible-character markers, three row styles, text transforms,
+  JSON/Base64/URL tools, and on-device Vision OCR.
+- **Search** — full-text search while typing, type/date/source filters, recent
+  searches, quoted phrases, exclusions, field syntax (`type:`, `app:`, `after:`,
+  `before:`, `is:favorite`), regex, and matching snippets in the result strip.
+- **Snippets** — reusable replies and templates with groups, tags, search,
+  reordering, per-snippet global shortcuts, and `{date}` / `{time}` /
+  `{datetime}` / `{clipboard}` / `{year}` / `{month}` / `{day}` / `{weekday}` /
+  `{timestamp}` placeholders.
+- **Privacy controls** — optional transient/concealed filtering, app blacklists,
+  local sensitive-content detection, ignored-content regexes, timed recording
+  pauses, clipboard auto-clear, and sleep/lock/quit clearing. All off or empty
+  by default.
 - **Cleanup and storage** — optional rolling month/year age cleanup, total-size
-  cap, manual cleanup, orphan payload cleanup, and SQLite compaction (FTS5
+  cap, per-type history cleanup, manual cleanup, safety backups before
+  destructive operations, orphan payload cleanup, and SQLite compaction (FTS5
   optimize + VACUUM + WAL truncate).
-- **Backup and restore** history, favorites, and snippets as a zip, with an
-  export time range, optional daily automatic backup, and merge import on
-  another Mac. Preferences can be exported/imported as JSON.
+- **Backup and restore** — ranged zip export/import with merge or replace modes,
+  optional AES-256-GCM password encryption, scheduled automatic backups with
+  configurable interval and retention, and JSON settings export/import.
+- **Automation and languages** — Shortcuts App Intents, menu bar recent items,
+  CLI (`--list`, `--search`, `--copy-latest`), and English / 简体中文 / 繁體中文 /
+  日本語 interfaces.
 
 ## Quick start
 
 Click the menu bar icon or press `⌘⇧C` to open the panel. Click an entry to copy
 it and close the panel; hover an entry for details, press `Space` to open Quick
 Look, or star it to save it to favorites. Right-click the menu bar icon for
-recording controls, Settings, About, Restart, and Quit.
+recent items, recording controls, Settings, About, Restart, and Quit.
 
 ## Requirements and install
 
@@ -75,15 +89,14 @@ from the command line:
 swift run -c release
 ```
 
-The Xcode project is generated with
-[XcodeGen](https://github.com/yonaskolb/XcodeGen) from `project.yml`; run
-`xcodegen generate` after adding or moving source files.
+The Xcode project is generated with [XcodeGen](https://github.com/yonaskolb/XcodeGen)
+from `project.yml`; run `xcodegen generate` after adding or moving source files.
 
 ## Documentation
 
-- [Full guide](docs/guide.md) — complete features, shortcuts, data layout,
+- [Full guide](docs/guide.md) — complete features, shortcuts, CLI, data layout,
   memory design, and build details
-- [完整指南](docs/guide.zh-CN.md) — 完整功能说明、快捷键、数据位置、内存设计与构建细节
+- [完整指南](docs/guide.zh-CN.md) — 完整功能说明、快捷键、命令行、数据位置、内存设计与构建细节
 
 ## License
 
