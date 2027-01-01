@@ -406,7 +406,7 @@ struct HistoryRootView: View {
         ) {
             Button(L10n.t("action.cancel"), role: .cancel) {}
             Button(L10n.t("action.confirm"), role: .destructive) {
-                let targets = listSourceItems.filter { selectedIDs.contains($0.id) }
+                let targets = visibleItems.filter { selectedIDs.contains($0.id) }
                 store.deleteHistoryItems(targets)
                 selectedIDs.subtract(targets.map(\.id))
                 if selectedIDs.isEmpty { isSelecting = false }
@@ -414,7 +414,7 @@ struct HistoryRootView: View {
         } message: {
             Text(L10n.format(
                 "batch.delete_confirm_message",
-                listSourceItems.filter { selectedIDs.contains($0.id) }.count
+                visibleItems.filter { selectedIDs.contains($0.id) }.count
             ))
         }
         .alert(
@@ -551,6 +551,7 @@ struct HistoryRootView: View {
             hoveredItemID = nil
             hoveredCurrentItemID = nil
             keyboardSelectionID = nil
+            if isSelecting { selectedIDs.removeAll() }
             onHoverItem?(nil)
         }
         .onChange(of: typeFilter) { _, _ in
@@ -1259,6 +1260,7 @@ struct HistoryRootView: View {
         hoveredItemID = nil
         hoveredCurrentItemID = nil
         keyboardSelectionID = nil
+        if isSelecting { selectedIDs.removeAll() }
         onHoverItem?(nil)
     }
 
@@ -1816,7 +1818,7 @@ struct HistoryRootView: View {
     }
 
     private var selectionFooter: some View {
-        let activeItems = listSourceItems
+        let activeItems = visibleItems
         let selectedItems = activeItems.filter { selectedIDs.contains($0.id) }
         let allSelected = !activeItems.isEmpty && selectedItems.count == activeItems.count
         let allFavorites = !selectedItems.isEmpty && selectedItems.allSatisfy { store.isFavorite($0) }
@@ -1844,6 +1846,7 @@ struct HistoryRootView: View {
                 Button(L10n.t("batch.remove_favorites")) {
                     store.removeFavorites(selectedItems)
                     selectedIDs.subtract(selectedItems.map(\.id))
+                    if selectedIDs.isEmpty { isSelecting = false }
                 }
                 .font(.system(size: 10))
                 .buttonStyle(.plain)
