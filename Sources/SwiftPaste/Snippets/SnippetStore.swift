@@ -120,9 +120,6 @@ enum SnippetTemplate {
                 with: formatter.string(from: now)
             )
         }
-        if result.contains("{clipboard}") {
-            result = result.replacingOccurrences(of: "{clipboard}", with: clipboard ?? "")
-        }
         if result.contains("{year}") {
             formatter.dateFormat = "yyyy"
             result = result.replacingOccurrences(of: "{year}", with: formatter.string(from: now))
@@ -136,14 +133,25 @@ enum SnippetTemplate {
             result = result.replacingOccurrences(of: "{day}", with: formatter.string(from: now))
         }
         if result.contains("{weekday}") {
-            formatter.dateFormat = "EEE"
-            result = result.replacingOccurrences(of: "{weekday}", with: formatter.string(from: now))
+            let weekdayFormatter = DateFormatter()
+            weekdayFormatter.locale = .current
+            weekdayFormatter.timeZone = .current
+            weekdayFormatter.setLocalizedDateFormatFromTemplate("EEE")
+            result = result.replacingOccurrences(
+                of: "{weekday}",
+                with: weekdayFormatter.string(from: now)
+            )
         }
         if result.contains("{timestamp}") {
             result = result.replacingOccurrences(
                 of: "{timestamp}",
                 with: String(Int(now.timeIntervalSince1970))
             )
+        }
+        // Expand clipboard content last so placeholders appearing inside the
+        // clipboard text are treated as literal text, not expanded again.
+        if result.contains("{clipboard}") {
+            result = result.replacingOccurrences(of: "{clipboard}", with: clipboard ?? "")
         }
         return result
     }

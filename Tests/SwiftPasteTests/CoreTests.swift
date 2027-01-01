@@ -180,6 +180,14 @@ final class CoreTests: XCTestCase {
         let extra = SnippetTemplate.expand("{year}-{month}-{day} {weekday} {timestamp}", now: now)
         XCTAssertTrue(extra.hasPrefix("2026-06-15 "))
         XCTAssertTrue(extra.hasSuffix("\(Int(now.timeIntervalSince1970))"))
+        XCTAssertEqual(
+            SnippetTemplate.expand(
+                "{date} [{clipboard}] {year}",
+                now: now,
+                clipboard: "literal {year} {date} {timestamp}"
+            ),
+            "2026-06-15 [literal {year} {date} {timestamp}] 2026"
+        )
     }
 
     func testTextTransforms() {
