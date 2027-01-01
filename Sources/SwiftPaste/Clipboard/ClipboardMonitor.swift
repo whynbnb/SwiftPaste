@@ -13,9 +13,11 @@ final class ClipboardMonitor {
 
     func start() {
         stop()
-        // Force first sync so "current clipboard" is populated immediately.
-        lastChangeCount = -1
-        tick()
+        // The store performs the initial clipboard sync during bootstrap with
+        // its forced-refresh path. Record the current change count so that sync
+        // is not superseded by a normal capture here (which would promote an
+        // existing entry and attribute the clip to the launch-time frontmost app).
+        lastChangeCount = NSPasteboard.general.changeCount
         // Create unscheduled so it can be added to `.common` exactly once
         // (scheduledTimer + add would register it twice).
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
