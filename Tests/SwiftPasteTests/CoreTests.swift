@@ -279,6 +279,55 @@ final class CoreTests: XCTestCase {
         ))
     }
 
+    func testStorageLimitIgnoresSafetyBackupsAndKeepsHistoryWhenUnreachable() throws {
+        let root = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storage = DiskStorage(rootURL: root)
+        let payloadDir = root.appendingPathComponent("payloads", isDirectory: true)
+        let favoritesDir = root.appendingPathComponent("favorites", isDirectory: true)
+        let safetyDir = root.appendingPathComponent("Safety", isDirectory: true)
+        try FileManager.default.createDirectory(at: safetyDir, withIntermediateDirectories: true)
+        let historyID = UUID(), favoriteID = UUID()
+        let historyPath = "payloads/\(historyID.uuidString).txt"
+        try Data(repeating: 1, count: 1024).write(
+            to: payloadDir.appendingPathComponent("\(historyID.uuidString).txt")
+        )
+        try Data(repeating: 2, count: 8192).write(
+            to: favoritesDir.appendingPathComponent("\(favoriteID.uuidString).txt")
+        )
+        try Data(repeating: 3, count: 16384).write(
+            to: safetyDir.appendingPathComponent("Safety-backup.zip")
+        )
+        let history = makeTextItem(
+            id: historyID,
+            date: Date(),
+            body: "history",
+            payloadPath: historyPath
+        )
+        let liveTotal = storage.storageSizeOnDisk(
+            excludingTopLevelDirectories: DiskStorage.transientStorageDirectories
+        )
+        let fullTotal = storage.storageSizeOnDisk()
+        XCTAssertEqual(liveTotal + 16384, fullTotal)
+
+        // The limit is below live data but the only history item cannot cover
+        // the gap: keep history intact rather than delete it uselessly.
+        let unreachable = storage.planStorageLimitCleanup(
+            items: [history],
+            limitBytes: liveTotal - 4096
+        )
+        XCTAssertTrue(unreachable.itemIDs.isEmpty)
+        XCTAssertEqual(unreachable.estimatedBytes, 0)
+
+        // A reachable limit removes the oldest history item as usual.
+        let reachable = storage.planStorageLimitCleanup(
+            items: [history],
+            limitBytes: liveTotal - 1024
+        )
+        XCTAssertEqual(reachable.itemIDs, [history.id])
+        XCTAssertEqual(reachable.estimatedBytes, 1024)
+    }
+
     func testOrphanCleanupKeepsReferencedAndCurrentFiles() throws {
         let root = makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

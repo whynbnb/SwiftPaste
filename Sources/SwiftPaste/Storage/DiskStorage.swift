@@ -427,7 +427,9 @@ final class DiskStorage: @unchecked Sendable {
         items: [ClipboardItem],
         limitBytes: Int64
     ) -> StorageLimitPlanResult {
-        let total = storageSizeOnDisk()
+        let total = storageSizeOnDisk(
+            excludingTopLevelDirectories: Self.transientStorageDirectories
+        )
         guard limitBytes > 0, total > limitBytes else {
             return StorageLimitPlanResult(
                 itemIDs: [],
@@ -437,23 +439,43 @@ final class DiskStorage: @unchecked Sendable {
             )
         }
         let needed = total - limitBytes
-        var freed: Int64 = 0
-        var ids: [UUID] = []
         var inlineSizes: [UUID: Int64]?
+        var candidates: [(id: UUID, bytes: Int64)] = []
         for item in items.reversed() {
-            let bytes: Int64
+            var bytes: Int64 = 0
             if let path = item.payloadRelativePath {
-                bytes = payloadByteSize(relativePath: path) ?? 0
+                bytes += payloadByteSize(relativePath: path) ?? 0
             } else if item.type == .text {
                 if inlineSizes == nil {
                     inlineSizes = inlineTextByteSizes()
                 }
-                bytes = inlineSizes?[item.id] ?? 0
-            } else {
-                bytes = 0
+                bytes += inlineSizes?[item.id] ?? 0
             }
-            ids.append(item.id)
-            freed += bytes
+            if item.type == .text {
+                bytes += payloadByteSize(
+                    relativePath: richFormatsRelativePath(for: item.id)
+                ) ?? 0
+            }
+            guard bytes > 0 else { continue }
+            candidates.append((item.id, bytes))
+        }
+        // If removable history cannot cover the excess (for example, when
+        // favorites plus the database already exceed the limit), keep history
+        // intact instead of wiping everything without ever getting under it.
+        let removable = candidates.reduce(Int64(0)) { $0 + $1.bytes }
+        guard removable >= needed else {
+            return StorageLimitPlanResult(
+                itemIDs: [],
+                estimatedBytes: 0,
+                totalBytes: total,
+                limitBytes: limitBytes
+            )
+        }
+        var freed: Int64 = 0
+        var ids: [UUID] = []
+        for candidate in candidates {
+            ids.append(candidate.id)
+            freed += candidate.bytes
             if freed >= needed { break }
         }
         return StorageLimitPlanResult(
@@ -1826,18 +1848,36 @@ final class DiskStorage: @unchecked Sendable {
         )
     }
 
-    func storageSizeOnDisk() -> Int64 {
+    /// Top-level folders that hold internal backups, logs, migration archives,
+    /// or temporary drag exports. They are excluded from storage-limit math so
+    /// safety backups created during cleanup cannot make the limit unreachable.
+    static let transientStorageDirectories: Set<String> = [
+        "Safety", "Logs", "Legacy", "DragExport"
+    ]
+
+    func storageSizeOnDisk(
+        excludingTopLevelDirectories excluded: Set<String> = []
+    ) -> Int64 {
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
         guard let enumerator = fileManager.enumerator(
             at: rootURL,
             includingPropertiesForKeys: Array(keys),
             options: []
         ) else { return 0 }
+        let basePath = rootURL.standardizedFileURL.path + "/"
         var total: Int64 = 0
         for case let url as URL in enumerator {
             guard let values = try? url.resourceValues(forKeys: keys),
                   values.isRegularFile == true,
                   let size = values.fileSize else { continue }
+            if !excluded.isEmpty {
+                let fullPath = url.standardizedFileURL.path
+                if fullPath.hasPrefix(basePath) {
+                    let relative = fullPath.dropFirst(basePath.count)
+                    let top = relative.split(separator: "/", maxSplits: 1).first.map(String.init) ?? ""
+                    if excluded.contains(top) { continue }
+                }
+            }
             total += Int64(size)
         }
         return total

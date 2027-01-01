@@ -172,7 +172,9 @@ struct SettingsView: View {
             let currentPayloadPath = store.currentClipboard?.payloadRelativePath
             let result = await Task.detached(priority: .utility) {
                 (
-                    DiskStorage.shared.storageSizeOnDisk(),
+                    DiskStorage.shared.storageSizeOnDisk(
+                        excludingTopLevelDirectories: DiskStorage.transientStorageDirectories
+                    ),
                     DiskStorage.shared.databaseMaintenanceStats(),
                     DiskStorage.shared.storageBreakdown(
                         items: itemsSnapshot,
