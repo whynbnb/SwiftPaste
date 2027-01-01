@@ -25,7 +25,12 @@ enum SwiftPasteCLI {
                 fputs("Missing search query.\n\(usage)\n", stderr)
                 return 2
             }
-            return search(arguments.dropFirst().joined(separator: " "))
+            let rawQuery = arguments.dropFirst().joined(separator: " ")
+            guard !rawQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                fputs("Missing search query.\n\(usage)\n", stderr)
+                return 2
+            }
+            return search(rawQuery)
         case "--copy-latest":
             return copyLatest()
         default:
@@ -74,9 +79,15 @@ enum SwiftPasteCLI {
     private static func search(_ query: String) -> Int32 {
         let storage = DiskStorage.shared
         let parsed = SearchQueryParser.parse(query)
+        let favoriteHashes = Set(storage.loadFavorites().map(\.contentHash))
         var matches: [String] = []
         for item in storage.loadIndex() {
-            guard matchesItem(item, parsed, storage: storage) else { continue }
+            guard matchesItem(
+                item,
+                parsed,
+                favoriteHashes: favoriteHashes,
+                storage: storage
+            ) else { continue }
             let preview = item.preview
                 .replacingOccurrences(of: "\n", with: " ")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -93,9 +104,11 @@ enum SwiftPasteCLI {
     private static func matchesItem(
         _ item: ClipboardItem,
         _ query: SearchQuery,
+        favoriteHashes: Set<String>,
         storage: DiskStorage
     ) -> Bool {
         if query.invalidRegex { return false }
+        if query.favoriteOnly, !favoriteHashes.contains(item.contentHash) { return false }
         if let type = query.type, item.type != type { return false }
         if let source = query.sourceApp {
             guard let bundleID = item.sourceBundleID,
