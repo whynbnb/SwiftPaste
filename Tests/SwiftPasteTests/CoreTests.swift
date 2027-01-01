@@ -476,6 +476,44 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(AppPreferences.normalizedPanelHeight(10), Int(PanelMetrics.minHeight))
     }
 
+    func testSafetyBackupCreatesReadableArchiveAndKeepsNewestThree() throws {
+        let root = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storage = DiskStorage(rootURL: root)
+        let id = UUID()
+        let body = "safety copy"
+        let item = makeTextItem(id: id, body: body)
+        storage.insertItem(item, textBody: body, in: .history)
+        storage.flushWrites()
+
+        var urls: [URL] = []
+        for index in 0..<4 {
+            let url = SafetyBackupService.create(
+                reason: "test-\(index)",
+                history: [item],
+                favorites: [],
+                snippets: [],
+                storage: storage
+            )
+            XCTAssertNotNil(url)
+            if let url { urls.append(url) }
+            // Ensure distinct modification times so pruning is deterministic.
+            if index < 3 {
+                try FileManager.default.setAttributes(
+                    [.modificationDate: Date().addingTimeInterval(Double(index))],
+                    ofItemAtPath: urls.last!.path
+                )
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+        }
+        XCTAssertEqual(SafetyBackupService.backups(storage: storage).count, 3)
+        let latest = try XCTUnwrap(SafetyBackupService.latest(storage: storage))
+        let imported = try BackupService.readBackup(from: latest, storage: storage)
+        XCTAssertEqual(imported.history.count, 1)
+        XCTAssertEqual(storage.loadTextBody(itemID: imported.history[0].id), nil)
+        XCTAssertEqual(imported.history[0].preview, item.preview)
+    }
+
     func testRecentSearchNormalizationDeduplicatesAndTrims() {
         let raw = ["  alpha ", "ALPHA", "", "beta", " gamma ", "beta", "delta", "eps", "zeta", "eta", "theta", "iota"]
         let normalized = AppSettings.normalizedRecentSearches(raw, limit: 4)

@@ -535,6 +535,89 @@ private struct Manifest: Codable {
     let itemCount: Int
 }
 
+/// Automatic point-in-time backups written before destructive operations.
+/// They reuse the normal backup zip format, so they can be restored through
+/// the regular import flow. Only the newest few archives are kept.
+enum SafetyBackupService {
+    static let folderName = "Safety"
+    static let keepLimit = 3
+
+    static func directory(storage: DiskStorage = .shared) -> URL {
+        storage.rootURL.appendingPathComponent(folderName, isDirectory: true)
+    }
+
+    /// Writes a safety backup of the current data. Returns nil when there is
+    /// nothing to back up or the archive could not be created.
+    static func create(
+        reason: String,
+        history: [ClipboardItem],
+        favorites: [ClipboardItem],
+        snippets: [Snippet],
+        storage: DiskStorage = .shared
+    ) -> URL? {
+        guard !history.isEmpty || !favorites.isEmpty || !snippets.isEmpty else { return nil }
+        let fm = FileManager.default
+        let folder = directory(storage: storage)
+        do {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        } catch {
+            AppLog.shared.log("safety backup folder failed: \(error.localizedDescription)")
+            return nil
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss-SSS"
+        let safeReason = reason.map { $0.isLetter || $0.isNumber ? $0 : "-" }
+        let name = "Safety-\(formatter.string(from: Date()))-\(String(safeReason)).zip"
+        let url = folder.appendingPathComponent(name)
+        do {
+            _ = try BackupService.export(
+                history: history,
+                favorites: favorites,
+                snippets: snippets,
+                storage: storage,
+                to: url
+            )
+            prune(storage: storage)
+            AppLog.shared.log("safety backup created: \(name)")
+            return url
+        } catch {
+            AppLog.shared.log("safety backup failed: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    static func backups(storage: DiskStorage = .shared) -> [URL] {
+        let folder = directory(storage: storage)
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: folder,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        )) ?? []
+        return files
+            .filter { $0.pathExtension.lowercased() == "zip" }
+            .sorted { lhs, rhs in
+                let l = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey])
+                    .contentModificationDate) ?? .distantPast
+                let r = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey])
+                    .contentModificationDate) ?? .distantPast
+                return l > r
+            }
+    }
+
+    static func latest(storage: DiskStorage = .shared) -> URL? {
+        backups(storage: storage).first
+    }
+
+    private static func prune(storage: DiskStorage) {
+        let files = backups(storage: storage)
+        guard files.count > keepLimit else { return }
+        for url in files.dropFirst(keepLimit) {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+}
+
 enum BackupError: LocalizedError {
     case invalidArchive
     case unsupportedVersion

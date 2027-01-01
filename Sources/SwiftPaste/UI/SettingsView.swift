@@ -1511,6 +1511,21 @@ struct SettingsView: View {
             Divider().opacity(0.4)
 
             dataRow(
+                title: L10n.t("settings.safety_backup"),
+                subtitle: safetyBackupSubtitle,
+                actionTitle: L10n.t("action.show_in_folder"),
+                disabled: SafetyBackupService.latest() == nil
+            ) {
+                let folder = SafetyBackupService.directory()
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                NSWorkspace.shared.activateFileViewerSelecting(
+                    SafetyBackupService.latest().map { [$0] } ?? [folder]
+                )
+            }
+
+            Divider().opacity(0.4)
+
+            dataRow(
                 title: L10n.t("backup.import"),
                 subtitle: backup.operation == .importBackup
                     ? L10n.t("backup.importing")
@@ -1645,6 +1660,20 @@ struct SettingsView: View {
     }
 
     // MARK: - Backup
+
+    private var safetyBackupSubtitle: String {
+        let backups = SafetyBackupService.backups()
+        guard let latest = backups.first else {
+            return L10n.t("settings.safety_backup_none")
+        }
+        let date = (try? latest.resourceValues(forKeys: [.contentModificationDateKey])
+            .contentModificationDate) ?? Date()
+        return L10n.format(
+            "settings.safety_backup_latest",
+            backups.count,
+            date.formatted(date: .abbreviated, time: .shortened)
+        )
+    }
 
     private var autoBackupFolderSubtitle: String {
         prefs.autoBackupDirectoryPath.isEmpty

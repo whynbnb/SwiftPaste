@@ -236,6 +236,8 @@ final class ClipboardStore: ObservableObject {
 
     func clearFavorites() {
         let removed = favorites
+        guard !removed.isEmpty else { return }
+        createSafetyBackup(reason: "clear-favorites")
         let removedIDs = Set(removed.map(\.id))
         removed.forEach(invalidateThumbnail)
         favorites.removeAll()
@@ -365,6 +367,10 @@ final class ClipboardStore: ObservableObject {
             }
         }
 
+        if !newHistory.isEmpty || !newFavorites.isEmpty {
+            createSafetyBackup(reason: "import-backup")
+        }
+
         if !newHistory.isEmpty {
             let importedIDs = Set(newHistory.map(\.id))
             // Keep the list chronological so old archive entries don't jump
@@ -442,6 +448,22 @@ final class ClipboardStore: ObservableObject {
             historyCount: importedHistoryCount,
             favoriteCount: importedFavoriteCount,
             skippedCount: skipped
+        )
+    }
+
+    /// Writes a safety backup before an operation that removes multiple items.
+    /// Kept best-effort: backup failures must never block the requested action.
+    private func createSafetyBackup(reason: String) {
+        let history = items
+        let favorites = favorites
+        let snippets = SnippetStore.shared.snippets
+        let storage = self.storage
+        _ = SafetyBackupService.create(
+            reason: reason,
+            history: history,
+            favorites: favorites,
+            snippets: snippets,
+            storage: storage
         )
     }
 
@@ -737,6 +759,9 @@ final class ClipboardStore: ObservableObject {
         let max = AppSettings.maxItems
         guard max > 0, items.count > max else { return 0 }
         let removed = Array(items.suffix(from: max))
+        if removed.count > 1 {
+            createSafetyBackup(reason: "trim-history")
+        }
         items = Array(items.prefix(max))
         historyRevision &+= 1
         for item in removed {
@@ -765,6 +790,9 @@ final class ClipboardStore: ObservableObject {
     @discardableResult
     private func removeHistoryItems(_ removed: [ClipboardItem]) -> Int {
         guard !removed.isEmpty else { return 0 }
+        if removed.count > 1 {
+            createSafetyBackup(reason: "cleanup-history")
+        }
         let removedIDs = Set(removed.map(\.id))
         let wasCurrent = currentClipboard.map { removedIDs.contains($0.id) } ?? false
         items.removeAll { removedIDs.contains($0.id) }
@@ -1350,6 +1378,8 @@ final class ClipboardStore: ObservableObject {
 
     func clearAll() {
         let removed = items
+        guard !removed.isEmpty else { return }
+        createSafetyBackup(reason: "clear-history")
         items.removeAll()
         historyRevision &+= 1
         knownHashes.removeAll()
@@ -1421,6 +1451,7 @@ final class ClipboardStore: ObservableObject {
         let invalidHistory = items.filter { isInvalid($0) }
         let invalidFavorites = favorites.filter { isInvalid($0) }
         guard !invalidHistory.isEmpty || !invalidFavorites.isEmpty else { return 0 }
+        createSafetyBackup(reason: "purge-invalid")
 
         let historyIDs = Set(invalidHistory.map(\.id))
         let favoriteIDs = Set(invalidFavorites.map(\.id))
